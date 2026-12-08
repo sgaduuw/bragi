@@ -11,6 +11,10 @@
 
 {% extends "delivery/base.html" %}
 
+{# When the résumé header lists its own links, a theme's profile-links sidebar
+   (terminal) would repeat them; otherwise keep the theme's sidebar. #}
+{% block sidebar %}{% if not resume.header.profile_links %}{{ super() }}{% endif %}{% endblock %}
+
 {% block title %}{{ metadata.document_title }}{% endblock %}
 {% block social_meta %}
   {%- set _title = metadata.title -%}

@@ -71,8 +71,10 @@ def test_no_sidebar_markup_without_profile_links(db_session: Session) -> None:
     assert "<main>" in html
 
 
-def test_profile_page_has_no_sidebar(db_session: Session) -> None:
-    """The profile page's h-card already lists the links, so no sidebar repeats them."""
+def _page_html(
+    db_session: Session, kind: PageKind, resume_data: dict[str, Any] | None = None
+) -> str:
+    """Render a published `kind` page on a terminal-theme site whose owner has profile links."""
     owner = User(
         email="o@example.com",
         display_name="Owner",
@@ -100,11 +102,33 @@ def test_profile_page_has_no_sidebar(db_session: Session) -> None:
             body_excerpt="",
             author_id=owner.id,
             status=PageStatus.PUBLISHED,
-            kind=PageKind.PROFILE,
+            kind=kind,
+            resume_data=resume_data,
         )
     )
     db_session.commit()
     resp = create_delivery_app().test_client().get("/about/", headers={"Host": "t.example"})
-    html = resp.get_data(as_text=True)
-    assert 'class="h-card profile"' in html
+    assert resp.status_code == 200
+    return resp.get_data(as_text=True)
+
+
+def test_profile_page_has_no_sidebar(db_session: Session) -> None:
+    """The profile page's h-card already lists the links, so no sidebar repeats them."""
+    assert "<aside" not in _page_html(db_session, PageKind.PROFILE)
+
+
+def test_resume_with_header_links_has_no_sidebar(db_session: Session) -> None:
+    """The résumé's own header already lists links, so no sidebar repeats them."""
+    html = _page_html(
+        db_session,
+        PageKind.RESUME,
+        {"header": {"profile_links": [{"id": "l1", "label": "Me", "url": "https://x.test/me"}]}},
+    )
+    assert "https://x.test/me" in html
     assert "<aside" not in html
+
+
+def test_resume_without_header_links_keeps_sidebar(db_session: Session) -> None:
+    html = _page_html(db_session, PageKind.RESUME, {"header": {"profile_links": []}})
+    assert '<aside class="sidebar"' in html
+    assert "https://github.com/you" in html
