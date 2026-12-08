@@ -160,9 +160,11 @@ posts without a time need a time entered, or cancellation to Draft.
   attachment override and a per-site default OG image), so
   social shares render rich previews. Per-site `sitemap.xml`,
   `robots.txt`, `security.txt`. Atom 1.0 feeds at `/feed.xml`
-  (whole site) and `<post_index>/<tag_segment>/<slug>/feed.xml`
-  (per tag). Server-side Pygments highlighting for code blocks
-  (Ansible / Python / Terraform lexers in core).
+  (whole site, newest 50 by default; the per-site `feed_entry_limit`
+  setting changes that, 0 for all) and
+  `<post_index>/<tag_segment>/<slug>/feed.xml` (per tag).
+  Server-side Pygments highlighting for code blocks (Ansible /
+  Python / Terraform lexers in core).
 - **Redirects as a core subsystem.** Slug renames auto-301;
   moving a published page to a new parent inserts a 301 covering
   the page and its whole subtree; importers preserve source URLs

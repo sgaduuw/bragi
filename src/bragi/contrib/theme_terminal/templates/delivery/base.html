@@ -25,9 +25,20 @@
     {% include "delivery/_site_nav.html" %}
   </header>
   {% endif %}
-  <main>
-    {% block content %}{% endblock %}
-  </main>
+  <div class="layout">
+    <main>
+      {% block content %}{% endblock %}
+    </main>
+    {# The partial renders nothing without links; guard so no empty aside is left behind.
+       Pages override the block to drop it (the profile page's h-card already lists the links). #}
+    {% block sidebar %}
+    {% if profile_links() %}
+    <aside class="sidebar">
+      {% include 'delivery/_profile_links.html' %}
+    </aside>
+    {% endif %}
+    {% endblock %}
+  </div>
   {% if site %}
   <footer class="site">
     <p>&copy; {{ site.title }}</p>

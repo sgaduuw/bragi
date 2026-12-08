@@ -6,6 +6,10 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Add a per-site **"Feed entry limit"** setting (in the site's settings) for `/feed.xml`. The default stays 50; 0 lists every published post (#560).
+- Show the owner's profile links in a sidebar on every page of the terminal theme except the profile page, and résumé pages that list links of their own. The sidebar sits beside the content on wide screens and below it on narrow ones, and is left out when no links are set (#562).
+
 ## [1.54.1] - 2026-10-05
 
 Guarded outbound HTTP requests now require direct connections. If this
