@@ -4,7 +4,7 @@ Covers:
 - /feed.xml renders valid Atom 1.0.
 - Only published posts appear.
 - Per-site isolation.
-- Cap at FEED_ENTRY_LIMIT most-recent.
+- Cap at the per-site `feed_entry_limit` (default FEED_ENTRY_LIMIT, 0 = no limit).
 - Author display name lands in the <author><name> field.
 - The feed parses with stdlib's ElementTree (sanity for XML well-formedness).
 """
@@ -17,6 +17,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from flask import Flask
+from pydantic import TypeAdapter, ValidationError
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from bragi.apps.delivery import create_delivery_app
@@ -178,20 +180,16 @@ def test_feed_xml_unknown_host_404s(delivery_app: Flask) -> None:
     assert resp.status_code == 404
 
 
-def test_feed_caps_at_limit(
-    delivery_app: Flask,
-    db_session_factory: sessionmaker[Session],
+def _seed_bulk_posts(
+    db_session_factory: sessionmaker[Session], count: int, **settings: object
 ) -> None:
-    """Seed more than FEED_ENTRY_LIMIT posts; the feed shows exactly that many."""
+    """Add `count` published posts to the blog site, newest last, and set its extra_settings."""
     with db_session_factory() as db:
-        site = db.execute(
-            __import__("sqlalchemy").select(Site).where(Site.slug == "blog")
-        ).scalar_one()
-        author = db.execute(
-            __import__("sqlalchemy").select(User).where(User.email == "ada@example.com")
-        ).scalar_one()
+        site = db.execute(select(Site).where(Site.slug == "blog")).scalar_one()
+        author = db.execute(select(User).where(User.email == "ada@example.com")).scalar_one()
+        site.extra_settings = {**site.extra_settings, **settings}
         base = datetime(2026, 5, 14, tzinfo=UTC)
-        for i in range(FEED_ENTRY_LIMIT + 5):
+        for i in range(count):
             db.add(
                 Post(
                     site_id=site.id,
@@ -207,7 +205,61 @@ def test_feed_caps_at_limit(
             )
         db.commit()
 
-    resp = delivery_app.test_client().get("/feed.xml", headers={"Host": "blog.example.com"})
+
+def _feed_titles(app: Flask) -> list[str]:
+    resp = app.test_client().get("/feed.xml", headers={"Host": "blog.example.com"})
     root = ET.fromstring(resp.data)
-    entries = root.findall(f"{ATOM_NS}entry")
-    assert len(entries) == FEED_ENTRY_LIMIT
+    return [e.findtext(f"{ATOM_NS}title") or "" for e in root.findall(f"{ATOM_NS}entry")]
+
+
+def test_feed_caps_at_limit(
+    delivery_app: Flask,
+    db_session_factory: sessionmaker[Session],
+) -> None:
+    """Default site: more than FEED_ENTRY_LIMIT posts, the feed shows exactly that many."""
+    _seed_bulk_posts(db_session_factory, FEED_ENTRY_LIMIT + 5)
+    assert len(_feed_titles(delivery_app)) == FEED_ENTRY_LIMIT
+
+
+def test_feed_limit_zero_lists_every_published_post_newest_first(
+    delivery_app: Flask,
+    db_session_factory: sessionmaker[Session],
+) -> None:
+    n = FEED_ENTRY_LIMIT + 5
+    _seed_bulk_posts(db_session_factory, n, feed_entry_limit=0)
+    titles = _feed_titles(delivery_app)
+    # The fixture adds two older published posts (A and B) to the same site.
+    assert len(titles) == n + 2
+    assert titles[0] == f"Bulk {n - 1}"
+    assert titles[-1] == "Post A"
+
+
+def test_feed_limit_n_lists_n_entries(
+    delivery_app: Flask,
+    db_session_factory: sessionmaker[Session],
+) -> None:
+    _seed_bulk_posts(db_session_factory, 10, feed_entry_limit=3)
+    assert _feed_titles(delivery_app) == ["Bulk 9", "Bulk 8", "Bulk 7"]
+
+
+@pytest.mark.parametrize("bad", ["abc", -5, None])
+def test_feed_limit_bad_stored_value_falls_back_to_default(
+    delivery_app: Flask,
+    db_session_factory: sessionmaker[Session],
+    bad: object,
+) -> None:
+    """A hand-edited extra_settings value must not 500 the feed or lift the cap."""
+    _seed_bulk_posts(db_session_factory, FEED_ENTRY_LIMIT + 5, feed_entry_limit=bad)
+    assert len(_feed_titles(delivery_app)) == FEED_ENTRY_LIMIT
+
+
+def test_seo_plugin_registers_feed_entry_limit() -> None:
+    from bragi.contrib.seo.plugin import _register_feed_entry_limit
+
+    s = _register_feed_entry_limit()
+    assert s.key == "feed_entry_limit"
+    assert s.default == FEED_ENTRY_LIMIT
+    adapter = TypeAdapter(s.type)
+    assert adapter.validate_python(0) == 0
+    with pytest.raises(ValidationError):
+        adapter.validate_python(-1)

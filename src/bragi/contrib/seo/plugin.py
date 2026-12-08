@@ -9,9 +9,13 @@ Blueprint. The `specname=` argument lets later functions bind to
 
 from __future__ import annotations
 
-from flask import Blueprint
+from typing import Annotated
 
-from bragi.api import hookimpl
+from flask import Blueprint
+from pydantic import Field
+
+from bragi.api import SiteSetting, hookimpl
+from bragi.contrib.seo.feed import FEED_ENTRY_LIMIT
 from bragi.contrib.seo.feed import bp as feed_bp
 from bragi.contrib.seo.robots import bp as robots_bp
 from bragi.contrib.seo.security_txt import bp as security_txt_bp
@@ -40,3 +44,14 @@ def _register_security_txt_bp() -> Blueprint:
 def _register_feed_bp() -> Blueprint:
     """Mount /feed.xml on the delivery app."""
     return feed_bp
+
+
+@hookimpl(specname="register_site_setting")
+def _register_feed_entry_limit() -> SiteSetting:
+    return SiteSetting(
+        key="feed_entry_limit",
+        type=Annotated[int, Field(ge=0)],
+        default=FEED_ENTRY_LIMIT,
+        label="Feed entry limit",
+        help_text="How many of the newest posts /feed.xml lists. 0 lists every published post.",
+    )

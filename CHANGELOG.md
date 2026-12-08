@@ -6,6 +6,9 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Add a per-site **"Feed entry limit"** setting (in the site's settings) for `/feed.xml`. The default stays 50; 0 lists every published post (#560).
+
 ## [1.54.1] - 2026-10-05
 
 Guarded outbound HTTP requests now require direct connections. If this
