@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import io
+import logging
+import subprocess
+import sys
 
 import pytest
-from PIL import Image
+from PIL import Image, features
 
+from bragi.core import image_processor
 from bragi.core.image_processor import resize_and_encode
 
 
@@ -30,6 +34,64 @@ def test_resize_and_encode_round_trips(target_format: str) -> None:
     with Image.open(io.BytesIO(out)) as img:
         assert img.width == 32
         assert img.height == 16
+
+
+def test_pillow_encodes_avif_without_a_plugin() -> None:
+    # Pillow's own build must carry the AVIF encoder; nothing else registers one.
+    assert features.check("avif")
+    out = resize_and_encode(_make_png_bytes(64, 32), target_width=32, target_format="avif")
+    assert out is not None
+    assert out[4:12] == b"ftypavif"
+
+
+def test_warns_at_startup_when_pillow_lacks_avif(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(features, "check", lambda feature: False)
+    with caplog.at_level(logging.WARNING, logger=image_processor.LOG.name):
+        image_processor._warn_if_avif_unavailable()
+    assert "AVIF" in caplog.text
+
+
+def test_import_warns_when_pillow_lacks_avif() -> None:
+    # Fresh interpreter: the warning fires on import, and nothing leaks into this process.
+    code = (
+        "import sys, logging; sys.modules['PIL._avif'] = None; logging.basicConfig();"
+        "import bragi.core.image_processor"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert "Pillow has no AVIF support" in result.stderr
+
+
+def test_no_startup_warning_when_pillow_has_avif(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger=image_processor.LOG.name):
+        image_processor._warn_if_avif_unavailable()
+    assert caplog.text == ""
+
+
+def test_avif_rendition_drops_source_exif_and_xmp() -> None:
+    # Public renditions must not leak the source's GPS location or XMP.
+    exif = Image.Exif()
+    exif[0x010F] = "TestCam"
+    exif.get_ifd(0x8825)[1] = "N"  # GPS IFD
+    xmp = b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><secret>geo</secret></x:xmpmeta>'
+    out = io.BytesIO()
+    Image.new("RGB", (64, 32), "red").save(out, format="JPEG", exif=exif, xmp=xmp)
+    src = out.getvalue()
+    with Image.open(io.BytesIO(src)) as check:  # the fixture really carries both
+        assert check.getexif().get_ifd(0x8825)
+        assert check.info.get("xmp")
+
+    rendition = resize_and_encode(src, target_width=32, target_format="avif")
+
+    assert rendition is not None
+    assert b"TestCam" not in rendition
+    assert b"secret" not in rendition
+    with Image.open(io.BytesIO(rendition)) as img:
+        assert not img.getexif().get_ifd(0x8825)
+        assert "xmp" not in img.info
 
 
 def test_resize_and_encode_skips_when_source_smaller_than_target() -> None:

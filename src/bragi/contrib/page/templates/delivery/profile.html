@@ -10,6 +10,10 @@
 
 {% extends "delivery/base.html" %}
 
+{# The h-card below already lists the links; themes with a profile-links
+   sidebar (terminal) would repeat them. #}
+{% block sidebar %}{% endblock %}
+
 {% block title %}{{ metadata.document_title }}{% endblock %}
 {% block social_meta %}
   {%- set _title = metadata.title -%}
