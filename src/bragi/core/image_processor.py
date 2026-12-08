@@ -18,7 +18,7 @@ from __future__ import annotations
 import io
 import logging
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError, features
 
 from bragi.api import ImageMetadata, ImageProcessorSpec
 
@@ -120,18 +120,16 @@ PillowImageProcessor = ImageProcessorSpec(
 )
 
 
-# AVIF support: importing the plugin registers the codec with Pillow
-# at process startup. The dep is pinned in pyproject.toml so absence
-# is a deploy error; we WARN on missing-import so an operator sees
-# the misconfiguration on startup rather than discovering it via
-# stuck-pending AVIF renditions hours later. `pillow-avif-plugin`
-# ships no stubs / `py.typed`, hence the mypy ignore.
-try:
-    import pillow_avif  # type: ignore[import-untyped]  # noqa: F401  -- registers PIL.AvifImagePlugin
-except ImportError:
-    LOG.warning(
-        "pillow_avif not installed; AVIF rendition encoding will fail. Install pillow-avif-plugin."
-    )
+# AVIF encoding is built into Pillow's wheels. A Pillow built without
+# libavif (a distro or source build) lacks it, so WARN at import: an
+# operator sees the problem on startup, not hours later as
+# stuck-pending AVIF renditions.
+def _warn_if_avif_unavailable() -> None:
+    if not features.check("avif"):
+        LOG.warning("Pillow has no AVIF support; AVIF rendition encoding will fail.")
+
+
+_warn_if_avif_unavailable()
 
 
 _PIL_FORMAT_BY_TARGET = {
