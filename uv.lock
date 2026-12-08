@@ -229,7 +229,7 @@ requires-dist = [
     { name = "markdown-it-py", specifier = ">=4.2,<5.0" },
     { name = "markdownify", specifier = ">=1.2,<2.0" },
     { name = "mdit-py-plugins", specifier = ">=0.6,<0.7" },
-    { name = "pillow", specifier = ">=12.3.0,<14.0.0" },
+    { name = "pillow", specifier = ">=13.0.0,<14.0.0" },
     { name = "pillow-avif-plugin", specifier = ">=1.4,<2.0" },
     { name = "pluggy", specifier = ">=1.5,<2.0" },
     { name = "pydantic-settings", specifier = ">=2.14.2,<3.0" },
