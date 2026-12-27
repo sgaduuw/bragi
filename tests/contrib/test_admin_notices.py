@@ -44,6 +44,7 @@ def test_admin_notice_dataclass_fields_stable() -> None:
         "cta_endpoint",
         "cta_endpoint_kwargs",
         "dismissible",
+        "cta_permission",
     }
 
 

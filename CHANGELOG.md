@@ -6,6 +6,15 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- The post and page editors link to **Revisions**, which previously could only be reached by typing the address.
+- `NavItem.permission` accepts the site roles `"author"`, `"editor"` and `"admin"`, and `AdminNotice` has a matching `cta_permission`, so plugins can hide links from people who cannot open them.
+
+### Fixed
+- A post or page with a working copy now says so: its editor and its row in the list link to the copy, and the staging button reads "Replace working copy with these edits" and asks first. Before, staging again silently discarded the edits already staged.
+- The admin menu and notices no longer link people to pages that refuse them. Site settings shows only for superusers; Tags, 404s and Import only for editors and up; notices keep their text but drop the link.
+- Superusers see deactivated sites in the Sites list again, so a site can be reactivated.
+
 ## [1.55.0] - 2026-12-08
 
 This release requires Pillow 13. AVIF renditions are now encoded by Pillow
