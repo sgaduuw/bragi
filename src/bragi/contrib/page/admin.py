@@ -30,7 +30,7 @@ from flask import (
     url_for,
 )
 from flask.typing import ResponseReturnValue
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from bragi.api import Crumb, set_breadcrumbs
@@ -2362,34 +2362,21 @@ def patch_slug(site_slug: str, page_id: int) -> ResponseReturnValue:
         error = "Slug must be 255 characters or fewer."
 
     with SessionLocal() as db:
+        # Lock before the slug check: nothing else guards root pages.
+        db.execute(text("BEGIN IMMEDIATE"))
         site = resolve_site_or_abort(db, site_slug)
         require_role("editor", site.id)
         page = db.get(Page, page_id)
         if page is None or page.site_id != site.id:
             abort(404)
 
-        if error is None and raw != page.slug:
-            existing = db.execute(
-                select(Page.id).where(
-                    Page.site_id == site.id,
-                    Page.slug == raw,
-                    Page.id != page.id,
-                )
-            ).scalar_one_or_none()
-            if existing is not None:
-                suffix = 2
-                while True:
-                    candidate = f"{raw}-{suffix}"
-                    taken = db.execute(
-                        select(Page.id).where(
-                            Page.site_id == site.id,
-                            Page.slug == candidate,
-                        )
-                    ).scalar_one_or_none()
-                    if taken is None:
-                        break
-                    suffix += 1
-                error = f"Slug already taken: try {candidate}"
+        if error is None and _slug_in_use(
+            db, site.id, page.parent_id, raw, exclude_page_id=page.id
+        ):
+            suffix = 2
+            while _slug_in_use(db, site.id, page.parent_id, f"{raw}-{suffix}"):
+                suffix += 1
+            error = f"Slug already taken: try {raw}-{suffix}"
 
         if error is not None:
             return render_template(
@@ -2814,6 +2801,8 @@ def patch_parent(site_slug: str, page_id: int) -> ResponseReturnValue:
     new_parent_id = _normalized_parent_id((request.form.get("parent_id") or "").strip())
 
     with SessionLocal() as db:
+        # Lock before the slug check: nothing else guards root pages.
+        db.execute(text("BEGIN IMMEDIATE"))
         site = resolve_site_or_abort(db, site_slug)
         require_role("editor", site.id)
         page = db.get(Page, page_id)

@@ -569,9 +569,6 @@ def _renamed_with_old_slug_taken(
         "title": item.title,
         "slug": old_slug,
         "status": item.status,
-        "body_markdown": item.body_markdown,
-        "body_html": item.body_html,
-        "body_excerpt": item.body_excerpt,
     }
     revision: PostRevision | PageRevision = (
         PostRevision(post_id=item.id, **fields)
