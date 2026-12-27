@@ -29,6 +29,10 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Plugin API: `SearchHit` has an optional `url`, which the search view fills in from the content type. Search backends leave it unset; theme overrides of `delivery/_search_results.html` should link to `hit.url` instead of building an address from the slug.
 
 ### Fixed
+- Posts and pages imported from WordPress with a non-ASCII slug (`caf%c3%a9`) can be opened at their own address. They gave a 404, also from the blog index, the feed and the sitemap. The importer now stores such slugs and old permalinks decoded (`café`), and a migration converts existing ones. It leaves an item alone when its decoded address is already taken, or while the item has a working copy; change the slug of those in the editor.
+- The Tags list and the analytics pages no longer link to the public site when the site is inactive. Analytics also no longer links to the admin's own address when a site has no canonical URL.
+- The post and page editors refuse a status that does not exist instead of saving it.
+- Incoming webmentions are attached to posts with a non-ASCII slug.
 - The Pages list no longer shows its selection checkboxes before you press **Select** when opened from the menu.
 - A post or page with a working copy now says so: its editor and its row in the list link to the copy, and the staging button reads "Replace working copy with these edits" and asks first. Before, staging again silently discarded the edits already staged.
 - The admin menu and notices no longer link people to pages that refuse them. Site settings shows only for site admins and up; Tags, 404s and Import only for editors and up; notices keep their text but drop the link.

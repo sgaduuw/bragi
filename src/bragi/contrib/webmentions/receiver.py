@@ -32,7 +32,7 @@ actually act on.
 from __future__ import annotations
 
 import logging
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from flask import Blueprint, abort, jsonify, request
 from flask.typing import ResponseReturnValue
@@ -240,7 +240,7 @@ def _post_for_target(db: Session, site: Site, target_url: str) -> Post | None:
     path = urlparse(target_url).path.rstrip("/")
     if not path:
         return None
-    slug = path.rsplit("/", 1)[-1]
+    slug = unquote(path.rsplit("/", 1)[-1])
     if not slug:
         return None
     return db.execute(

@@ -40,7 +40,7 @@ import re
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from markdownify import markdownify
 from sqlalchemy import select
@@ -103,7 +103,7 @@ def _link_path(link: str) -> str | None:
     `<link>` carries the full URL with the source domain; we only
     want the path for the redirect-source row so the redirect
     matches whatever host the imported site eventually serves
-    on.
+    on. Decoded, because that is how request paths are matched.
     """
     if not link:
         return None
@@ -111,7 +111,7 @@ def _link_path(link: str) -> str | None:
         parsed = urlparse(link)
     except ValueError:
         return None
-    path = parsed.path or "/"
+    path = unquote(parsed.path) or "/"
     if not path.startswith("/"):
         path = "/" + path
     return path

@@ -27,6 +27,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 # Namespace URIs from a stock WP 1.2 export. WordPress has used
 # 1.0 and 1.1 in older exports; the leaf element names are the
@@ -178,7 +179,9 @@ def _parse_item(item: ET.Element) -> dict[str, Any] | None:
     guid = _plain_text(item, "guid")
     body_html = _content_encoded(item)
     excerpt_html = _excerpt_encoded(item)
-    slug = _text(item, "post_name") or ""
+    # WordPress stores non-ASCII slugs percent-encoded; delivery looks up the
+    # decoded path.
+    slug = unquote(_text(item, "post_name") or "")
     status = _text(item, "status") or "draft"
     post_date = _text(item, "post_date")
     post_date_gmt = _text(item, "post_date_gmt")

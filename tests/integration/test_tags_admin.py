@@ -186,6 +186,23 @@ def test_list_public_tag_link_uses_delivery_base_url_in_dev(
     assert 'href="http://localhost:8002/posts/tag/python/"' in body
 
 
+def test_list_has_no_public_link_for_an_inactive_site(
+    admin_app_file_db: Flask, file_db_session_factory: sessionmaker[Session]
+) -> None:
+    """Delivery answers only for active sites, so the link would be a 404."""
+    _seed(file_db_session_factory)
+    client = admin_app_file_db.test_client()
+    _login(client)
+    url = "/admin/sites/blog/tags/"
+    assert "/posts/tag/python/" in client.get(url, headers={"Host": HOST_A}).text
+    with file_db_session_factory() as db:
+        db.execute(select(Site).where(Site.slug == "blog")).scalar_one().active = False
+        db.commit()
+    page = client.get(url, headers={"Host": HOST_A})
+    assert page.status_code == 200 and "Python" in page.text
+    assert "/posts/tag/python/" not in page.text
+
+
 # --------------------------------------------------------------------------
 # Rename
 # --------------------------------------------------------------------------

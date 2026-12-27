@@ -669,6 +669,9 @@ def new_post(site_slug: str) -> ResponseReturnValue:
         if not form["title"] or not form["slug"]:
             flash("Title and slug are required.", "error")
             return _render_post_form(db, site_id, None, form)
+        if form["status"] not in _STATUS_TABS:
+            flash("Unknown status. Choose one from the list.", "error")
+            return _render_post_form(db, site_id, None, form)
         if _slug_in_use(db, site_id, form["slug"]):
             flash(f"A post with slug {form['slug']!r} already exists on this site.", "error")
             return _render_post_form(db, site_id, None, form)
@@ -816,6 +819,9 @@ def edit_post(site_slug: str, post_id: int) -> ResponseReturnValue:
             return _render_post_form(db, post.site_id, post, form)
         if not form["title"] or not form["slug"]:
             flash("Title and slug are required.", "error")
+            return _render_post_form(db, post.site_id, post, form)
+        if form["status"] not in _STATUS_TABS:
+            flash("Unknown status. Choose one from the list.", "error")
             return _render_post_form(db, post.site_id, post, form)
         if _slug_in_use(db, post.site_id, form["slug"], exclude_post_id=post.id):
             flash(f"A post with slug {form['slug']!r} already exists on this site.", "error")

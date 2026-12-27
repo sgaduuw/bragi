@@ -699,6 +699,32 @@ def test_inbox_accepts_valid_mention(
     assert row.post_id is not None
 
 
+def test_inbox_matches_a_post_with_a_non_ascii_slug(
+    delivery_app: Flask,
+    client: FlaskClient,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    post = db_session.scalars(select(Post).where(Post.slug == "hello")).one()
+    post.slug = "caf\u00e9"
+    db_session.commit()
+    target = "https://blog.example.com/posts/caf%C3%A9/"
+
+    class _Resp:
+        status_code = 200
+        content = f'<a href="{target}">link</a>'.encode()
+
+    monkeypatch.setattr("bragi.contrib.webmentions.receiver.safe_get", lambda *a, **kw: _Resp())
+    resp = client.post(
+        "/webmentions",
+        data={"source": "https://other.example/note", "target": target},
+        headers={"Host": "blog.example.com"},
+    )
+    assert resp.status_code == 202
+    db_session.rollback()
+    assert db_session.scalars(select(Webmention.post_id)).all() == [post.id]
+
+
 def test_inbox_dedupes_repeat_presentation_of_same_source_target(
     delivery_app: Flask,
     client: FlaskClient,
