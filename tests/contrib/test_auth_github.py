@@ -1,8 +1,11 @@
 """Tests for the GitHub OAuth flow (#8).
 
-The Authlib HTTP layer is patched at the `client.get` /
-`authorize_access_token` seam so the test does not hit the real
-GitHub. Two test surfaces:
+Most tests patch the Authlib client at the `client.get` /
+`authorize_access_token` seam. The round-trip tests run the real
+Authlib and fake only GitHub's HTTP responses, so an Authlib upgrade
+that changes the flow shows up. They bind Authlib to the app
+themselves, which bragi does not do yet; see
+`test_login_with_the_app_as_shipped`. Two test surfaces:
 
 - Unit tests for `fetch_user_info` (uses a mocked client).
 - Integration tests for the `/auth/github/callback` view.
@@ -10,17 +13,22 @@ GitHub. Two test surfaces:
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from typing import Any
 from unittest.mock import MagicMock
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import requests
+from authlib.integrations.flask_client import OAuth
 from flask import Flask
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from bragi.apps.admin import create_admin_app
 from bragi.contrib.auth_github import client as gh_client
+from bragi.contrib.auth_github import views as gh_views
 from bragi.core.models.site import Site
 from bragi.core.models.user import User
 from bragi.core.models.user_identity import UserIdentity
@@ -68,11 +76,13 @@ def _mock_authlib_client(
         return resp
 
     fake_client.get.side_effect = _get
+    # `gh_views` is imported at the top on purpose: if this function were
+    # the first to import it, it would keep the mock for the whole run.
     # Patch every name binding: the views module imports the
     # functions by-name from `client`, so the local reference in
     # views.py is a fresh symbol the test must replace separately.
     monkeypatch.setattr(gh_client, "build_github_client", lambda: fake_client)
-    monkeypatch.setattr("bragi.contrib.auth_github.views.build_github_client", lambda: fake_client)
+    monkeypatch.setattr(gh_views, "build_github_client", lambda: fake_client)
     # `fetch_user_info` calls `build_github_client()` internally, so
     # replacing it lazily through gh_client is enough; no extra
     # patch needed.
@@ -197,6 +207,87 @@ def test_callback_creates_user_and_identity(
     assert identity.provider_user_id == "42"
     assert identity.provider_username == "ada"
     assert identity.raw["login"] == "ada"
+
+
+@pytest.fixture
+def github_http(
+    admin_app: Flask, monkeypatch: pytest.MonkeyPatch
+) -> list[requests.PreparedRequest]:
+    """Run the real Authlib against canned GitHub responses; returns the requests sent."""
+    monkeypatch.setattr(gh_client, "_oauth", OAuth(admin_app))
+    monkeypatch.setattr(gh_client, "_REGISTERED", False)
+    replies = {
+        "https://github.com/login/oauth/access_token": {
+            "access_token": "test-token",
+            "token_type": "bearer",
+        },
+        "https://api.github.com/user": GH_PROFILE,
+    }
+    sent: list[requests.PreparedRequest] = []
+
+    def send(
+        self: requests.Session, request: requests.PreparedRequest, **kwargs: Any
+    ) -> requests.Response:
+        sent.append(request)
+        response = requests.Response()
+        response.status_code = 200
+        response.request = request
+        response.url = request.url or ""
+        response.headers["Content-Type"] = "application/json"
+        response._content = json.dumps(replies[response.url]).encode()
+        return response
+
+    monkeypatch.setattr(requests.Session, "send", send)
+    return sent
+
+
+@pytest.mark.xfail(
+    strict=True, reason="Authlib is never bound to the app, so GitHub sign-in answers 500"
+)
+def test_login_with_the_app_as_shipped(admin_app: Flask) -> None:
+    assert admin_app.test_client().get("/auth/github/login").status_code == 302
+
+
+def test_login_round_trip_through_authlib(
+    admin_app: Flask,
+    db_session_factory: sessionmaker[Session],
+    github_http: list[requests.PreparedRequest],
+) -> None:
+    client = admin_app.test_client()
+    location = urlsplit(client.get("/auth/github/login").headers["Location"])
+    query = parse_qs(location.query)
+    assert (location.netloc, location.path) == ("github.com", "/login/oauth/authorize")
+    assert query["client_id"] == ["test-client-id"]
+    assert query["scope"] == ["read:user user:email"]
+
+    resp = client.get(f"/auth/github/callback?code=abc&state={query['state'][0]}")
+    assert resp.status_code == 302
+    token_request, user_request = github_http
+    form = parse_qs(str(token_request.body))
+    assert form["code"] == ["abc"]
+    assert form["redirect_uri"] == query["redirect_uri"]
+    assert user_request.headers["Authorization"] == "Bearer test-token"
+    with db_session_factory() as db:
+        identity = db.execute(select(UserIdentity)).scalar_one()
+    with client.session_transaction() as sess:
+        assert sess["user_id"] == identity.user_id
+
+
+def test_callback_with_a_foreign_state_does_not_log_in(
+    admin_app: Flask,
+    db_session_factory: sessionmaker[Session],
+    github_http: list[requests.PreparedRequest],
+) -> None:
+    """Otherwise an attacker could sign a visitor in to the attacker's account."""
+    client = admin_app.test_client()
+    assert client.get("/auth/github/login").status_code == 302
+    resp = client.get("/auth/github/callback?code=abc&state=foreign")
+    assert resp.status_code >= 400
+    assert github_http == []
+    with db_session_factory() as db:
+        assert db.execute(select(UserIdentity)).first() is None
+    with client.session_transaction() as sess:
+        assert "user_id" not in sess
 
 
 def test_callback_reuses_existing_identity(
