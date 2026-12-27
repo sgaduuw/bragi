@@ -74,21 +74,13 @@ def _bulk_delete_posts(
     client: FlaskClient,
     site_slug: str,
     ids: list[int],
-    *,
-    htmx: bool = False,
 ) -> TestResponse:
-    """POST to bulk-delete with a valid CSRF token.
-
-    Pass `htmx=True` to include the HX-Request header so the route
-    returns the list partial instead of redirecting.
-    """
+    """POST to bulk-delete with a valid CSRF token."""
     token = csrf_token(client, path=f"/admin/sites/{site_slug}/posts/")
     pairs = [("_csrf_token", token)] + [("ids", str(i)) for i in ids]
-    headers = {"HX-Request": "true"} if htmx else {}
     return client.post(
         f"/admin/sites/{site_slug}/posts/bulk-delete",
         data=MultiDict(pairs),
-        headers=headers,
     )
 
 
@@ -202,18 +194,10 @@ def admin_app_author(
 # ---------------------------------------------------------------------------
 
 
-def test_bulk_delete_posts_htmx_returns_list_partial_and_flashes(
+def test_bulk_delete_posts_returns_to_the_list_and_flashes(
     admin_app_editor: Flask,
     db_session_factory: sessionmaker[Session],
 ) -> None:
-    """POST with HX-Request returns the wrapped list partial; flash
-    appears on the next GET.
-
-    The bulk-delete route calls `list_posts(site_slug)` on htmx, which
-    renders `admin/_post_list_table.html` (wrapped in `#post-list-table`).
-    The flash is session-mediated: it is set after the DB commit inside
-    the route and consumed on the next full-page GET.
-    """
     with db_session_factory() as db:
         site_id = db.execute(select(Site.id).where(Site.slug == "blog")).scalar_one()
         posts = _make_posts(db, site_id, 3)
@@ -223,9 +207,8 @@ def test_bulk_delete_posts_htmx_returns_list_partial_and_flashes(
     client = admin_app_editor.test_client()
     _login(client)
 
-    response = _bulk_delete_posts(client, "blog", ids, htmx=True)
-    assert response.status_code == 200
-    assert b'id="post-list-table"' in response.data
+    response = _bulk_delete_posts(client, "blog", ids)
+    assert response.status_code == 302
 
     next_page = client.get("/admin/sites/blog/posts/")
     assert b"Deleted 3 posts" in next_page.data

@@ -1,12 +1,12 @@
 /* Bulk-select admin behaviour.
  *
  * Vanilla JS, no framework, no build step. One module shared by the
- * Posts, Pages, and Attachments list pages.
+ * Posts and Pages lists. Media has its own, media_select.js.
  *
  * Init contract:
  *   window.bragiBulkSelect.init({
- *     wrapperSelector: "#post-list-table",
- *     barSelector: ".bulk-actions-bar[data-wrapper='#post-list-table']",
+ *     wrapperSelector: "#page-list-table",
+ *     barSelector: ".bulk-actions-bar[data-wrapper='#page-list-table']",
  *   })
  *
  * The module is event-delegated on the wrapper so htmx swaps that

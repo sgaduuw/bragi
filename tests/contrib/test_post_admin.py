@@ -680,7 +680,7 @@ def test_edit_post_form_clears_pinned_until_when_empty(
         assert reloaded.pinned_until is None
 
 
-def test_pin_toggle_htmx_returns_updated_cell(
+def test_pin_toggle_pins_and_returns_to_the_list(
     admin_app: Flask, db_session_factory: sessionmaker[Session]
 ) -> None:
     with db_session_factory() as db:
@@ -693,15 +693,12 @@ def test_pin_toggle_htmx_returns_updated_cell(
     client = admin_app.test_client()
     _login(client)
     token = csrf_token(client, path=f"/admin/sites/blog/posts/{pid}/edit")
-    resp = client.patch(
+    resp = client.post(
         f"/admin/sites/blog/posts/{pid}/pin-toggle",
         data={"_csrf_token": token},
-        headers={"HX-Request": "true"},
     )
-    assert resp.status_code == 200
-    body = resp.get_data(as_text=True)
-    assert f'id="pinned-cell-{pid}"' in body
-    assert "Unpin" in body
+    assert resp.status_code == 302
+    assert resp.location == "/admin/sites/blog/posts/"
 
     with db_session_factory() as db:
         assert db.get(Post, pid).is_pinned is True
@@ -722,10 +719,9 @@ def test_pin_toggle_writes_audit_log(
     client = admin_app.test_client()
     _login(client)
     token = csrf_token(client, path=f"/admin/sites/blog/posts/{pid}/edit")
-    client.patch(
+    client.post(
         f"/admin/sites/blog/posts/{pid}/pin-toggle",
         data={"_csrf_token": token},
-        headers={"HX-Request": "true"},
     )
 
     with db_session_factory() as db:
@@ -772,10 +768,9 @@ def test_pin_toggle_cross_site_404(
     client = admin_app.test_client()
     _login(client)
     token = csrf_token(client, path="/admin/sites/blog/posts/")
-    resp = client.patch(
+    resp = client.post(
         f"/admin/sites/blog/posts/{foreign_id}/pin-toggle",
         data={"_csrf_token": token},
-        headers={"HX-Request": "true"},
     )
     assert resp.status_code == 404
 
@@ -797,10 +792,9 @@ def test_pin_toggle_writes_unpin_audit_log(
     client = admin_app.test_client()
     _login(client)
     token = csrf_token(client, path=f"/admin/sites/blog/posts/{pid}/edit")
-    client.patch(
+    client.post(
         f"/admin/sites/blog/posts/{pid}/pin-toggle",
         data={"_csrf_token": token},
-        headers={"HX-Request": "true"},
     )
 
     with db_session_factory() as db:
@@ -853,52 +847,11 @@ def test_pin_toggle_forbidden_for_non_member(
     )
 
     token = csrf_token(client, path=f"/admin/sites/blog/posts/{pid}/edit")
-    resp = client.patch(
+    resp = client.post(
         f"/admin/sites/blog/posts/{pid}/pin-toggle",
         data={"_csrf_token": token},
-        headers={"HX-Request": "true"},
     )
     assert resp.status_code == 403
-
-
-def test_post_list_renders_pinned_column(
-    admin_app: Flask, db_session_factory: sessionmaker[Session]
-) -> None:
-    with db_session_factory() as db:
-        owner = db.execute(select(User).where(User.email == EMAIL)).scalar_one()
-        site_id = db.execute(select(Site.id).where(Site.slug == "blog")).scalar_one()
-        # Promote the seeded draft to published + pinned.
-        pinned = db.execute(select(Post).where(Post.slug == "hello")).scalar_one()
-        pinned.status = PostStatus.PUBLISHED
-        pinned.published_at = datetime(2026, 5, 1, 12, 0)
-        pinned.is_pinned = True
-        # Add a second published-but-unpinned row.
-        unpinned = Post(
-            site_id=site_id,
-            slug="b",
-            title="Unpinned B",
-            body_markdown="",
-            body_html="",
-            body_excerpt="",
-            author_id=owner.id,
-            status=PostStatus.PUBLISHED,
-            published_at=datetime(2026, 5, 2, 12, 0),
-        )
-        db.add(unpinned)
-        db.commit()
-        pinned_id, unpinned_id = pinned.id, unpinned.id
-
-    client = admin_app.test_client()
-    _login(client)
-    resp = client.get("/admin/sites/blog/posts/")
-    assert resp.status_code == 200
-    body = resp.get_data(as_text=True)
-    assert f'id="pinned-cell-{pinned_id}"' in body
-    assert f'id="pinned-cell-{unpinned_id}"' in body
-    pinned_idx = body.index(f"pinned-cell-{pinned_id}")
-    assert "Unpin" in body[pinned_idx : pinned_idx + 500]
-    unpinned_idx = body.index(f"pinned-cell-{unpinned_id}")
-    assert "Pin" in body[unpinned_idx : unpinned_idx + 500]
 
 
 def test_edit_form_shows_pin_fieldset_for_published_post(

@@ -48,6 +48,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
+from bs4 import BeautifulSoup
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import select, text
@@ -412,7 +413,7 @@ def test_internal_link_edge_persists_on_published_create(
 
 
 @pytest.mark.parametrize("hook_fails", [False, True], ids=["publish", "rollback"])
-def test_inline_publication_reconciles_links_atomically(
+def test_publication_reconciles_links_atomically(
     site_with_two_pages: tuple[Flask, sessionmaker[Session], int, int],
     hook_fails: bool,
 ) -> None:
@@ -442,6 +443,11 @@ def test_inline_publication_reconciles_links_atomically(
         assert f'data-bragi-link="page:{page_b_id}"' in post.body_html
         assert db.scalars(select(InternalLink)).all() == []
 
+    edit_url = f"/admin/sites/blog/posts/{post_id}/edit"
+    editor = BeautifulSoup(client.get(edit_url, headers={"Host": HOST}).data, "html.parser")
+    edit_token = editor.select_one('[name="_edit_token"]')
+    assert edit_token is not None
+
     completed_hooks: list[int] = []
 
     class PublicationProbe:
@@ -459,9 +465,16 @@ def test_inline_publication_reconciles_links_atomically(
     if hook_fails:
         pm.register(probe)
     try:
-        response = client.patch(
-            f"/admin/sites/blog/posts/{post_id}/patch/status",
-            data={"status": "published", "_csrf_token": token},
+        response = client.post(
+            edit_url,
+            data={
+                "title": "Linked draft",
+                "slug": "linked-draft",
+                "body_markdown": body,
+                "status": "published",
+                "_edit_token": edit_token["value"],
+                "_csrf_token": token,
+            },
             headers={"Host": HOST},
         )
     finally:
@@ -469,7 +482,7 @@ def test_inline_publication_reconciles_links_atomically(
             pm.unregister(probe)
 
     assert completed_hooks == ([post_id] if hook_fails else [])
-    assert response.status_code == (500 if hook_fails else 200)
+    assert response.status_code == (500 if hook_fails else 302)
     with session_factory() as db:
         post = db.get(Post, post_id)
         assert post is not None
