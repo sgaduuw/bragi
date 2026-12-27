@@ -25,6 +25,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Plugin API: `SearchHit` has an optional `url`, which the search view fills in from the content type. Search backends leave it unset; theme overrides of `delivery/_search_results.html` should link to `hit.url` instead of building an address from the slug.
 
 ### Fixed
+- **Sign in with GitHub** works. Before, the button and the **Link** button in Connections always gave a server error. Only a GitHub account that a user linked from Connections can sign in, and only while that user is active. Signing in never creates a user. bragi no longer asks GitHub for your email addresses.
+- Cancelling on GitHub, or GitHub not answering, returns to the login page or Connections with a message.
 - A post or page with a working copy now says so: its editor and its row in the list link to the copy, and the staging button reads "Replace working copy with these edits" and asks first. Before, staging again silently discarded the edits already staged.
 - The admin menu and notices no longer link people to pages that refuse them. Site settings shows only for site admins and up; Tags, 404s and Import only for editors and up; notices keep their text but drop the link.
 - Superusers see deactivated sites in the Sites list again, so a site can be reactivated.

@@ -3,9 +3,7 @@
 Most tests patch the Authlib client at the `client.get` /
 `authorize_access_token` seam. The round-trip tests run the real
 Authlib and fake only GitHub's HTTP responses, so an Authlib upgrade
-that changes the flow shows up. They bind Authlib to the app
-themselves, which bragi does not do yet; see
-`test_login_with_the_app_as_shipped`. Two test surfaces:
+that changes the flow shows up. Two test surfaces:
 
 - Unit tests for `fetch_user_info` (uses a mocked client).
 - Integration tests for the `/auth/github/callback` view.
@@ -21,14 +19,15 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
-from authlib.integrations.flask_client import OAuth
 from flask import Flask
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from bragi.apps.admin import create_admin_app
 from bragi.contrib.auth_github import client as gh_client
 from bragi.contrib.auth_github import views as gh_views
+from bragi.core.audit import AuditAction
+from bragi.core.models.audit_log import AuditLog
 from bragi.core.models.site import Site
 from bragi.core.models.user import User
 from bragi.core.models.user_identity import UserIdentity
@@ -43,20 +42,11 @@ GH_PROFILE = {
     "avatar_url": "https://avatars.example/ada.png",
 }
 
-GH_PROFILE_NO_EMAIL = {
-    "id": 42,
-    "login": "ada",
-    "name": "Ada Lovelace",
-    "email": None,
-    "avatar_url": "https://avatars.example/ada.png",
-}
-
 
 def _mock_authlib_client(
     monkeypatch: pytest.MonkeyPatch,
     *,
     profile: dict[str, Any] = GH_PROFILE,
-    emails: list[dict[str, Any]] | None = None,
     token: dict[str, Any] | None = None,
 ) -> MagicMock:
     """Replace the Authlib client with a mock that serves canned
@@ -69,8 +59,6 @@ def _mock_authlib_client(
         resp = MagicMock()
         if url == "user":
             resp.json.return_value = profile
-        elif url == "user/emails":
-            resp.json.return_value = emails or []
         else:
             raise AssertionError(f"unexpected GitHub call: {url}")
         return resp
@@ -104,43 +92,6 @@ def test_fetch_user_info_uses_profile_email(monkeypatch: pytest.MonkeyPatch) -> 
     assert ext.provider_username == "ada"
     assert ext.email == "ada@example.com"
     assert ext.raw["login"] == "ada"
-
-
-def test_fetch_user_info_falls_back_to_emails_endpoint(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """When /user returns email=None, we read /user/emails and pick
-    the primary+verified entry."""
-    _mock_authlib_client(
-        monkeypatch,
-        profile=GH_PROFILE_NO_EMAIL,
-        emails=[
-            {"email": "alt@example.com", "primary": False, "verified": True},
-            {"email": "ada@example.com", "primary": True, "verified": True},
-        ],
-    )
-    from bragi.contrib.auth_github.client import fetch_user_info
-
-    ext = fetch_user_info({"access_token": "x"})
-    assert ext.email == "ada@example.com"
-
-
-def test_fetch_user_info_skips_unverified_emails(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An unverified primary is ignored; first verified entry wins."""
-    _mock_authlib_client(
-        monkeypatch,
-        profile=GH_PROFILE_NO_EMAIL,
-        emails=[
-            {"email": "primary-unverified@example.com", "primary": True, "verified": False},
-            {"email": "secondary-verified@example.com", "primary": False, "verified": True},
-        ],
-    )
-    from bragi.contrib.auth_github.client import fetch_user_info
-
-    ext = fetch_user_info({"access_token": "x"})
-    assert ext.email == "secondary-verified@example.com"
 
 
 # ============================================================
@@ -189,33 +140,69 @@ def admin_app(
     yield create_admin_app()
 
 
-def test_callback_creates_user_and_identity(
+@pytest.fixture
+def linked_user(admin_app: Flask, db_session: Session) -> User:
+    """A bragi user whose linked GitHub account is `GH_PROFILE`."""
+    user = make_test_user(db_session, email="linked@example.com")
+    db_session.flush()
+    db_session.add(
+        UserIdentity(
+            user_id=user.id,
+            provider="github",
+            provider_user_id="42",
+            provider_username="old-login",
+            raw={},
+        )
+    )
+    db_session.commit()
+    return user
+
+
+def _assert_refused(client: Any, resp: Any) -> None:
+    assert resp.status_code == 302
+    assert urlsplit(resp.headers["Location"]).path == "/auth/login"
+    with client.session_transaction() as sess:
+        assert "user_id" not in sess
+    assert b"GitHub" in client.get("/auth/login").data.split(b"<form")[0]  # says why
+
+
+def test_callback_refuses_an_unknown_github_account(
     admin_app: Flask,
     db_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Anyone can have a GitHub account; that alone must not create a login."""
+    _mock_authlib_client(monkeypatch)
+    with db_session_factory() as db:
+        before = db.scalar(select(func.count(User.id)))
+    client = admin_app.test_client()
+    _assert_refused(client, client.get("/auth/github/callback?code=abc"))
+    with db_session_factory() as db:
+        assert db.scalar(select(func.count(User.id))) == before
+        assert db.scalar(select(func.count(UserIdentity.id))) == 0
+        failure = db.scalars(
+            select(AuditLog).where(AuditLog.action == AuditAction.AUTH_LOGIN_FAILURE)
+        ).one()
+    assert failure.extra["reason"] == "github-not-linked"
+    assert failure.extra["provider_username"] == "ada"
+
+
+def test_callback_refuses_a_deactivated_user(
+    admin_app: Flask,
+    db_session: Session,
+    linked_user: User,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    linked_user.is_active = False
+    db_session.commit()
     _mock_authlib_client(monkeypatch)
     client = admin_app.test_client()
-    resp = client.get("/auth/github/callback?code=abc", follow_redirects=False)
-    assert resp.status_code == 302
-    with db_session_factory() as db:
-        user = db.execute(select(User).where(User.email == "ada@example.com")).scalar_one()
-        identity = db.execute(
-            select(UserIdentity).where(UserIdentity.provider == "github")
-        ).scalar_one()
-    assert identity.user_id == user.id
-    assert identity.provider_user_id == "42"
-    assert identity.provider_username == "ada"
-    assert identity.raw["login"] == "ada"
+    _assert_refused(client, client.get("/auth/github/callback?code=abc"))
 
 
 @pytest.fixture
-def github_http(
-    admin_app: Flask, monkeypatch: pytest.MonkeyPatch
-) -> list[requests.PreparedRequest]:
+def github_http(monkeypatch: pytest.MonkeyPatch) -> list[requests.PreparedRequest]:
     """Run the real Authlib against canned GitHub responses; returns the requests sent."""
-    monkeypatch.setattr(gh_client, "_oauth", OAuth(admin_app))
-    monkeypatch.setattr(gh_client, "_REGISTERED", False)
     replies = {
         "https://github.com/login/oauth/access_token": {
             "access_token": "test-token",
@@ -241,16 +228,9 @@ def github_http(
     return sent
 
 
-@pytest.mark.xfail(
-    strict=True, reason="Authlib is never bound to the app, so GitHub sign-in answers 500"
-)
-def test_login_with_the_app_as_shipped(admin_app: Flask) -> None:
-    assert admin_app.test_client().get("/auth/github/login").status_code == 302
-
-
 def test_login_round_trip_through_authlib(
     admin_app: Flask,
-    db_session_factory: sessionmaker[Session],
+    linked_user: User,
     github_http: list[requests.PreparedRequest],
 ) -> None:
     client = admin_app.test_client()
@@ -258,7 +238,7 @@ def test_login_round_trip_through_authlib(
     query = parse_qs(location.query)
     assert (location.netloc, location.path) == ("github.com", "/login/oauth/authorize")
     assert query["client_id"] == ["test-client-id"]
-    assert query["scope"] == ["read:user user:email"]
+    assert query["scope"] == ["read:user"]
 
     resp = client.get(f"/auth/github/callback?code=abc&state={query['state'][0]}")
     assert resp.status_code == 302
@@ -267,106 +247,127 @@ def test_login_round_trip_through_authlib(
     assert form["code"] == ["abc"]
     assert form["redirect_uri"] == query["redirect_uri"]
     assert user_request.headers["Authorization"] == "Bearer test-token"
-    with db_session_factory() as db:
-        identity = db.execute(select(UserIdentity)).scalar_one()
     with client.session_transaction() as sess:
-        assert sess["user_id"] == identity.user_id
+        assert sess["user_id"] == linked_user.id
+    assert client.get("/admin/account/profile").status_code == 200
+
+
+def test_link_round_trip_then_sign_in(
+    admin_app: Flask,
+    db_session: Session,
+    db_session_factory: sessionmaker[Session],
+    github_http: list[requests.PreparedRequest],
+) -> None:
+    """Link GitHub from Connections, then use it from a fresh browser."""
+    user = make_test_user(db_session, email="linker@example.com")
+    db_session.commit()
+    uid = user.id
+
+    def through_github(client: Any, start: str) -> Any:
+        query = parse_qs(urlsplit(client.get(start).headers["Location"]).query)
+        return client.get(f"/auth/github/callback?code=abc&state={query['state'][0]}")
+
+    signed_in = admin_app.test_client()
+    _login_as(signed_in, uid)
+    resp = through_github(signed_in, "/auth/github/login?mode=link")
+    assert urlsplit(resp.headers["Location"]).path == "/admin/account/connections/"
+
+    fresh = admin_app.test_client()
+    resp = through_github(fresh, "/auth/github/login?next=/admin/account/profile")
+    assert resp.headers["Location"] == "/admin/account/profile"
+    with fresh.session_transaction() as sess:
+        assert sess["user_id"] == uid
 
 
 def test_callback_with_a_foreign_state_does_not_log_in(
     admin_app: Flask,
-    db_session_factory: sessionmaker[Session],
+    linked_user: User,
     github_http: list[requests.PreparedRequest],
 ) -> None:
     """Otherwise an attacker could sign a visitor in to the attacker's account."""
     client = admin_app.test_client()
     assert client.get("/auth/github/login").status_code == 302
-    resp = client.get("/auth/github/callback?code=abc&state=foreign")
-    assert resp.status_code >= 400
+    _assert_refused(client, client.get("/auth/github/callback?code=abc&state=foreign"))
     assert github_http == []
-    with db_session_factory() as db:
-        assert db.execute(select(UserIdentity)).first() is None
+
+
+def test_cancelling_on_github_returns_to_the_login_page(
+    admin_app: Flask, github_http: list[requests.PreparedRequest]
+) -> None:
+    client = admin_app.test_client()
+    client.get("/auth/github/login")
+    _assert_refused(client, client.get("/auth/github/callback?error=access_denied&state=x"))
+
+
+def test_cancelling_a_link_returns_to_connections(
+    admin_app: Flask, linked_user: User, github_http: list[requests.PreparedRequest]
+) -> None:
+    client = admin_app.test_client()
+    _login_as(client, linked_user.id)
+    client.get("/auth/github/login?mode=link")
+    resp = client.get("/auth/github/callback?error=access_denied&state=x")
+    assert urlsplit(resp.headers["Location"]).path == "/admin/account/connections/"
     with client.session_transaction() as sess:
-        assert "user_id" not in sess
+        assert "oauth_link" not in sess
 
 
-def test_callback_reuses_existing_identity(
+def test_github_being_unreachable_is_not_a_server_error(
+    admin_app: Flask, linked_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _mock_authlib_client(monkeypatch)
+    fake.authorize_access_token.side_effect = requests.ConnectionError("down")
+    client = admin_app.test_client()
+    _assert_refused(client, client.get("/auth/github/callback?code=abc"))
+
+
+def test_sign_in_refreshes_the_linked_profile(
     admin_app: Flask,
+    linked_user: User,
     db_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A second login with the same GitHub id reuses the User + identity.
-
-    Counts: the fixture pre-seeds a `seeded-owner` user, and the
-    first OAuth callback auto-creates the `ada@example.com` user
-    plus its identity. The second callback for the same GitHub id
-    must not create a duplicate.
-    """
     _mock_authlib_client(monkeypatch)
-    client = admin_app.test_client()
-    client.get("/auth/github/callback?code=abc")
-    client.get("/auth/github/callback?code=def")
+    admin_app.test_client().get("/auth/github/callback?code=abc")
     with db_session_factory() as db:
-        users = db.execute(select(User)).scalars().all()
-        identities = db.execute(select(UserIdentity)).scalars().all()
-    assert len(users) == 2  # seeded-owner + ada (auto-created)
-    assert len(identities) == 1
-    oauth_user = next(u for u in users if u.email == "ada@example.com")
-    assert identities[0].user_id == oauth_user.id
+        identity = db.scalars(select(UserIdentity)).one()
+    assert identity.provider_username == "ada"
+    assert identity.raw["login"] == "ada"
 
 
-def test_callback_rejects_oauth_email_colliding_with_existing_user(
+def test_callback_rejects_an_email_match_without_a_link(
     admin_app: Flask,
     db_session: Session,
     db_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """SEC-H1 regression: when no UserIdentity matches the inbound
-    GitHub id AND the OAuth profile's email already belongs to a
-    local User (e.g. a `cms user create` bootstrap admin row), the
-    callback MUST refuse rather than auto-link the identity to that
-    row. The previous behaviour was a one-step admin-takeover
-    primitive: an attacker who registers a GitHub account with the
-    operator's email gets logged in as that admin.
-    """
-    # Pre-seed a local user whose email matches the OAuth profile.
-    db_session.add(make_test_user(db_session, email="ada@example.com"))
+    """SEC-H1: a GitHub account with the operator's email must not
+    become the operator."""
+    make_test_user(db_session, email="ada@example.com")
     db_session.commit()
-
     _mock_authlib_client(monkeypatch)
     client = admin_app.test_client()
-    resp = client.get("/auth/github/callback?code=abc", follow_redirects=False)
-    # Redirects to the local-auth login form with a flash, not a
-    # successful OAuth login.
-    assert resp.status_code == 302
-    assert "/auth/login" in resp.headers.get("Location", "")
-
-    with client.session_transaction() as sess:
-        assert sess.get("user_id") is None
-
-    # No UserIdentity row was created; the existing local user is
-    # untouched.
+    _assert_refused(client, client.get("/auth/github/callback?code=abc"))
     with db_session_factory() as db:
-        identities = db.execute(select(UserIdentity)).scalars().all()
-    assert identities == []
+        assert db.scalars(select(UserIdentity)).all() == []
 
 
 def test_callback_sets_session_user_id(
     admin_app: Flask,
-    db_session_factory: sessionmaker[Session],
+    linked_user: User,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _mock_authlib_client(monkeypatch)
     client = admin_app.test_client()
     client.get("/auth/github/callback?code=abc")
     with client.session_transaction() as sess:
-        assert isinstance(sess.get("user_id"), int)
-        assert sess.get("user_email") == "ada@example.com"
+        assert sess.get("user_id") == linked_user.id
+        # The bragi address, not GitHub's: the admin menu hides without one.
+        assert sess.get("user_email") == "linked@example.com"
 
 
 def test_callback_rotates_session_id(
     admin_app: Flask,
-    db_session_factory: sessionmaker[Session],
+    linked_user: User,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The OAuth callback rotates the sid at the privilege
@@ -388,7 +389,7 @@ def test_callback_rotates_session_id(
 
 def test_callback_fires_on_user_login_hook(
     admin_app: Flask,
-    db_session_factory: sessionmaker[Session],
+    linked_user: User,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from bragi.api import hookimpl
@@ -412,7 +413,7 @@ def test_callback_fires_on_user_login_hook(
 
     assert len(captured) == 1
     assert captured[0]["method"] == "github"
-    assert captured[0]["email"] == "ada@example.com"
+    assert captured[0]["email"] == "linked@example.com"
 
 
 def test_login_returns_503_when_credentials_unset(

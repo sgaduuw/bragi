@@ -441,8 +441,8 @@ turned out to be unmaintained and broken on Python 3.14 (it imports
 Two auth paths:
 
 - **GitHub OAuth** via Authlib. The author already has a GitHub
-  account; the GitHub identity becomes the canonical link to a
-  `User` row in bragi. Technically GitHub does OAuth 2.0 + a
+  account, and links it to an existing `User` row from the
+  Connections page. Technically GitHub does OAuth 2.0 + a
   `/user` API call rather than full OIDC, but Authlib abstracts
   this; a later swap to Authentik or Keycloak (real OIDC
   providers) is a config change, not a rewrite.
@@ -495,7 +495,7 @@ Retry-After before the credential check runs. Three decisions:
   "no throttle" rather than "global lockout."
 - **Counts only login-form failures.** `auth.login.failure` is also
   written by the change-password wrong-current-password path and the
-  GitHub OAuth email-collision path; counting those would let a
+  GitHub callback for unlinked accounts; counting those would let a
   logged-in operator fumbling their current password throttle their
   own logins. The count filters on the login form's own
   `reason == "invalid-credentials"`, so only genuine login-form
@@ -543,6 +543,13 @@ adding the two front-door pieces, with a few decisions worth recording.
   to someone. Linking refuses an identity already owned by a different
   bragi user (the `(provider, provider_user_id)` unique key is the
   guard).
+- **GitHub sign-in never creates a user.** Anyone can have a GitHub
+  account, so creating a user on first sign-in made the admin open to
+  registration. Only a GitHub account linked from Connections can sign
+  in, and only while its user is active. This went unnoticed because
+  sign-in never worked before 1.56.0: Authlib was not bound to the app,
+  and every test replaced the Authlib client. The round-trip tests in
+  `test_auth_github.py` now run the real one.
 - **Unlink can't lock you out.** Removing an identity is refused when it
   would leave the user with no password and no other identity. The last
   remaining sign-in method is always protected; the button is disabled

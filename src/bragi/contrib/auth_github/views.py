@@ -7,13 +7,17 @@ Two routes, mounted under `/auth/github/`:
   `oauth_post_login_next` because Authlib's `authorize_redirect`
   does not let us round-trip arbitrary state without exposing it
   in the redirect URI.
-- `callback`: consumes the code, fetches the GitHub profile,
-  matches/creates the User + UserIdentity, sets the session, and
-  fires `pm.hook.on_user_login`.
+- `callback`: consumes the code and fetches the GitHub profile. It
+  signs in the user who linked that GitHub account, or, when started
+  from the Connections page, links it to the current user. It never
+  creates a user: anyone can have a GitHub account.
 """
 
 from __future__ import annotations
 
+import logging
+
+from authlib.common.errors import AuthlibBaseError
 from flask import (
     Blueprint,
     abort,
@@ -25,6 +29,7 @@ from flask import (
     url_for,
 )
 from flask.typing import ResponseReturnValue
+from requests import RequestException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -39,6 +44,8 @@ from bragi.core.models.user_identity import UserIdentity
 from bragi.core.safe_urls import safe_relative_path
 from bragi.core.security import current_user
 from bragi.settings import settings
+
+LOG = logging.getLogger(__name__)
 
 bp = Blueprint("auth_github", __name__, url_prefix="/auth/github")
 
@@ -66,15 +73,22 @@ def login() -> ResponseReturnValue:
 def callback() -> ResponseReturnValue:
     if not settings.github_client_id or not settings.github_client_secret:
         abort(503)
-    client = build_github_client()
-    token = client.authorize_access_token()
-    external = fetch_user_info(token)
+    # Set on the session by `login()`, only for a signed-in user who
+    # started from the Connections page.
+    linking = session.pop("oauth_link", False)
+    try:
+        token = build_github_client().authorize_access_token()
+        external = fetch_user_info(token)
+    except (AuthlibBaseError, RequestException) as exc:
+        # The visitor cancelled, the state is stale or not theirs, or GitHub
+        # refused or did not answer. %r, because the text can come from the URL.
+        LOG.warning("GitHub sign-in did not complete: %r", str(exc))
+        flash("GitHub sign-in did not complete. Please try again.", "error")
+        if linking and current_user() is not None:
+            return redirect(url_for("account_connections.list_connections"))
+        return redirect(url_for("auth_local.login"))
 
-    # Link flow (from the account Connections page): attach this GitHub
-    # identity to the already-logged-in user instead of logging in /
-    # creating a user. The flag was set on the session by `login()` only
-    # when a real user initiated it.
-    if session.pop("oauth_link", False):
+    if linking:
         # Drop the login-flow `next` so it can't dangle and hijack a later
         # real login's redirect (the link flow returns to Connections).
         session.pop("oauth_post_login_next", None)
@@ -86,115 +100,50 @@ def callback() -> ResponseReturnValue:
             return _link_identity(db, external, me.id)
 
     with SessionLocal() as db:
-        identity = db.execute(
-            select(UserIdentity).where(
+        # Only the linked GitHub id counts. Never match on email: whoever
+        # registers a GitHub account with the operator's address would
+        # become the operator (SEC-H1).
+        row = db.execute(
+            select(UserIdentity, User)
+            .join(User, User.id == UserIdentity.user_id)
+            .where(
                 UserIdentity.provider == external.provider,
                 UserIdentity.provider_user_id == external.provider_user_id,
+                User.is_active.is_(True),
             )
-        ).scalar_one_or_none()
-
-        user: User | None = None
-        if identity is not None:
-            user = db.get(User, identity.user_id)
-
-        # SECURITY (#H1 / audit pass 4): the previous email-match
-        # fallback ("user is None and external.email" -> pick the
-        # local User row whose `email` matches the OAuth profile)
-        # was a one-step admin-takeover primitive. An attacker
-        # who registered a GitHub account with the operator's
-        # email could click "Sign in with GitHub" and be linked
-        # to the local admin row. Auto-linking by email is the
-        # broader OAuth pitfall: trusting any external IdP's
-        # email-verification check for account *linking* (vs
-        # *creation*) means whoever last verified the address
-        # wins. We now never auto-link across identities; an
-        # operator who wants to bind a second auth method does
-        # so via a future "link my GitHub" admin affordance,
-        # not via the callback. Until then, an OAuth login that
-        # collides on email with an existing local user is
-        # refused with a clear message.
-        if user is None:
-            collision = (
-                db.execute(
-                    select(User).where(User.email == external.email.lower())
-                ).scalar_one_or_none()
-                if external.email
-                else None
+        ).one_or_none()
+        if row is None:
+            audit(
+                AuditAction.AUTH_LOGIN_FAILURE,
+                extra={
+                    "method": "github",
+                    "reason": "github-not-linked",
+                    "provider_username": external.provider_username,
+                },
             )
-            if collision is not None:
-                audit(
-                    AuditAction.AUTH_LOGIN_FAILURE,
-                    extra={
-                        "method": "github",
-                        "reason": "oauth-email-collides-with-existing-user",
-                        "email": external.email,
-                        "provider_username": external.provider_username,
-                    },
-                )
-                flash(
-                    "That GitHub account's email is already registered. "
-                    "Sign in with your existing credentials, then link GitHub "
-                    "from your account settings.",
-                    "error",
-                )
-                return redirect(url_for("auth_local.login"))
-
-            email = external.email or f"{external.provider_user_id}@github.local"
-            user = User(
-                email=email.lower(),
-                display_name=external.provider_username or email,
-                is_active=True,
+            flash(
+                "That GitHub account is not linked to an active user. Sign in with "
+                "your password, then link GitHub from Connections in your account menu.",
+                "error",
             )
-            db.add(user)
-            try:
-                db.flush()
-            except IntegrityError:
-                # Race window between the collision check above and
-                # the flush: two concurrent first-time OAuth logins
-                # for the same email-collision target could both
-                # pass the SELECT, then one fails UNIQUE on
-                # `users.email`. Treat as a collision (same outcome).
-                db.rollback()
-                audit(
-                    AuditAction.AUTH_LOGIN_FAILURE,
-                    extra={
-                        "method": "github",
-                        "reason": "oauth-email-collides-with-existing-user-race",
-                        "email": external.email,
-                    },
-                )
-                flash(
-                    "That GitHub account's email is already registered. "
-                    "Sign in with your existing credentials, then link GitHub "
-                    "from your account settings.",
-                    "error",
-                )
-                return redirect(url_for("auth_local.login"))
+            return redirect(url_for("auth_local.login"))
+        identity, user = row
 
-        if identity is None:
-            identity = UserIdentity(
-                user_id=user.id,
-                provider=external.provider,
-                provider_user_id=external.provider_user_id,
-                provider_username=external.provider_username,
-                raw=external.raw,
-            )
-            db.add(identity)
-        else:
-            # Refresh display fields each callback so a renamed
-            # GitHub login or new avatar URL stays current.
-            identity.provider_username = external.provider_username
-            identity.raw = external.raw
+        # Refresh display fields each callback so a renamed
+        # GitHub login or new avatar URL stays current.
+        identity.provider_username = external.provider_username
+        identity.raw = external.raw
 
         db.commit()
         user_id = user.id
+        email = user.email
         display_name = user.display_name
 
     # Rotate the sid at the privilege transition (defends against
     # session-fixation: a planted pre-auth sid is invalidated).
     rotate_sid()
     session["user_id"] = user_id
-    session["user_email"] = external.email or ""
+    session["user_email"] = email
     session["user_display_name"] = display_name
 
     audit(

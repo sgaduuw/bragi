@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from flask import Blueprint
+from flask import Blueprint, Flask
 
 from bragi.api import NavItem, OAuthProviderSpec, hookimpl
-from bragi.contrib.auth_github.client import build_github_client, fetch_user_info
+from bragi.contrib.auth_github.client import build_github_client, fetch_user_info, init_oauth
 from bragi.contrib.auth_github.connections import bp as connections_bp
 from bragi.contrib.auth_github.views import bp as auth_github_bp
 from bragi.settings import settings
@@ -13,6 +13,14 @@ from bragi.settings import settings
 
 def _github_configured() -> bool:
     return bool(settings.github_client_id and settings.github_client_secret)
+
+
+@hookimpl
+def on_app_init(app: Flask, registry: object) -> None:
+    """Bind Authlib to the admin app, the only one with sign-in routes."""
+    del registry  # not used here
+    if app.name == "bragi-admin":
+        init_oauth(app)
 
 
 @hookimpl
