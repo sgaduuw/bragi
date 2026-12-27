@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
+from bs4 import BeautifulSoup
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy.orm import Session, sessionmaker
@@ -64,6 +65,52 @@ def test_admin_chrome_css_served(admin_app: Flask) -> None:
     # The rail surface token is defined.
     assert "--rail-bg" in body
     assert "#1b1d22" in body
+
+
+def test_admin_base_loads_self_hosted_scripts(admin_app: Flask) -> None:
+    """htmx comes from the admin itself, so the CSP can keep `script-src` to
+    'self'; inline-edit.js moves focus into a swapped-in cell."""
+    client = admin_app.test_client()
+    _login(client)
+    page = client.get("/admin/sites/blog/pages/").text
+    for name in ("htmx.min.js", "inline-edit.js"):
+        assert f"/admin/static/{name}" in page
+    assert "unpkg.com" not in page
+    script = client.get("/admin/static/inline-edit.js")
+    assert script.status_code == 200
+    assert "htmx:afterSwap" in script.text and "[autofocus]" in script.text
+
+
+def test_rail_links_are_boosted_but_logout_is_not(admin_app: Flask) -> None:
+    """Section links swap only `.admin-content`, so the rail stays. A boosted
+    logout would look for that column in the login page, which has none, and
+    leave the page blank."""
+    client = admin_app.test_client()
+    _login(client)
+    soup = BeautifulSoup(client.get("/admin/sites/blog/posts/").data, "html.parser")
+    navs = soup.select('nav[hx-boost="true"]')
+    assert len(navs) == 2
+    for nav in navs:
+        assert nav["hx-target"] == nav["hx-select"] == ".admin-content"
+        assert nav.select("a.rail-link")
+    logout = soup.select_one('form[action*="logout"]')
+    assert logout is not None
+    assert logout.find_parent(attrs={"hx-boost": "true"}) is None
+
+
+@pytest.mark.parametrize("boosted", [False, True])
+def test_pages_list_returns_a_partial_only_for_in_page_swaps(
+    admin_app: Flask, boosted: bool
+) -> None:
+    """A boosted link needs the whole page to pick `.admin-content` from."""
+    client = admin_app.test_client()
+    _login(client)
+    headers = {"HX-Request": "true"} | ({"HX-Boosted": "true"} if boosted else {})
+    soup = BeautifulSoup(
+        client.get("/admin/sites/blog/pages/", headers=headers).data, "html.parser"
+    )
+    assert soup.select_one("#page-list-table") is not None
+    assert (soup.select_one(".admin-content") is not None) is boosted
 
 
 def test_admin_chrome_css_resets_hidden_attribute(admin_app: Flask) -> None:

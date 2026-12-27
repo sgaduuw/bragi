@@ -5,8 +5,8 @@
  *
  * Init contract:
  *   window.bragiBulkSelect.init({
- *     wrapperSelector: "#post-list-table",
- *     barSelector: ".bulk-actions-bar[data-wrapper='#post-list-table']",
+ *     wrapperSelector: "#page-list-table",
+ *     barSelector: ".bulk-actions-bar[data-wrapper='#page-list-table']",
  *   })
  *
  * The module is event-delegated on the wrapper so htmx swaps that

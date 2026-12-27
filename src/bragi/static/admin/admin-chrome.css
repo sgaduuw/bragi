@@ -217,10 +217,8 @@ body.admin {
 .row-actions .dropdown-panel form {
   margin: 0;
 }
-.row-actions .dropdown-panel button.danger {
-  background: transparent;
-  color: #b22;
-}
+.row-actions .dropdown-panel button.danger { background: transparent; color: #b22; }
+.row-actions .dropdown-panel button.danger:hover { background: #f3f3f3; }
 .user-avatar {
   display: inline-block;
   width: 1.5em;
@@ -436,7 +434,7 @@ td.is-editing .inline-edit-error { font-size: 0.75em; color: #b22; margin-top: 0
   border: 1px solid #bbb; border-radius: 4px;
 }
 
-.bulk-row-title { font-weight: 600; text-decoration: none; }
+.bulk-row-title { font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
 a.bulk-row-title:hover { text-decoration: underline; }
 .row-sub { display: block; font-size: 0.85em; color: var(--dim); overflow-wrap: anywhere; }
 td.col-date { white-space: nowrap; color: var(--dim); }
@@ -463,6 +461,7 @@ a.badge:hover { text-decoration: underline; }
 
 @media (max-width: 768px) {
   .col-date { display: none; }
+  .col-status { width: 1%; } /* Leave the width to the title. */
   .list-search, .list-search input[type="search"] { width: 100%; }
 }
 

@@ -593,12 +593,15 @@ def list_posts(site_slug: str) -> ResponseReturnValue:
             .limit(POSTS_PER_PAGE)
             .offset((page - 1) * POSTS_PER_PAGE)
         ).all()
-        # The admin runs on another host, so a bare path would 404 here.
+        # The admin runs on another host, so a bare path would 404 here, and
+        # delivery answers only for active sites.
         origin = (settings.delivery_base_url or site.canonical_url or "").rstrip("/")
         public_urls = {
             post.id: origin + path
             for post in posts
-            if post.status in (PostStatus.PUBLISHED, PostStatus.UNLISTED)
+            if origin
+            and site.active
+            and post.status in (PostStatus.PUBLISHED, PostStatus.UNLISTED)
             and (path := post_url_for(site, post.slug, published_at=post.published_at, db=db))
         }
         return render_template(

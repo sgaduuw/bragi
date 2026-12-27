@@ -122,6 +122,8 @@ def test_tabs_count_and_filter(
         assert current is not None and current["href"] == href
     assert _titles(_soup(client, "?status=staged")) == ["Staged-Post"]
     assert _titles(_soup(client, "?status=draft")) == ["Draft-Post"]
+    # Empty filters are left out, except the one in use.
+    assert set(_tabs(_soup(client, "?q=draft&status=archived"))) == {"All", "Drafts", "Archived"}
     # An unknown filter shows everything instead of failing.
     assert len(_titles(_soup(client, "?status=bogus"))) == 6
 
@@ -188,6 +190,11 @@ def test_paging_covers_every_post_once(
         a.get_text(strip=True): str(a["href"]) for a in _soup(client, "?page=2").select(".pager a")
     }
     assert nav == {"Newer": URL + "?page=1", "Older": URL + "?page=3"}
+    # The links keep the filter and the search.
+    soup = _soup(client, "?status=published&q=n&page=2")
+    assert [a["href"] for a in soup.select(".pager a")] == [URL + "?status=published&q=n&page=1"]
+    soup = _soup(client, "?status=published&q=n")
+    assert [a["href"] for a in soup.select(".pager a")] == [URL + "?status=published&q=n&page=2"]
     # Past the end (the last post on it was just deleted) is the last page.
     for past in ("4", "9" * 30):
         assert _titles(_soup(client, f"?page={past}")) == pages[2]
@@ -225,6 +232,23 @@ def test_view_on_site_only_for_posts_with_an_address(
     assert set(shown) == {"published", "unlisted", "staged"}
     assert str(shown["unlisted"]).endswith("/unlisted-post/")
     assert str(shown["unlisted"]).startswith("http")
+
+
+@pytest.mark.parametrize("change", [{"canonical_url": ""}, {"active": False}])
+def test_no_view_link_when_the_site_cannot_serve_it(
+    admin_app: Flask, db_session: Session, posts: dict[str, Post], change: dict[str, object]
+) -> None:
+    """Without an origin the path would resolve against the admin host, and
+    delivery answers only for active sites."""
+    client = links._client(admin_app, db_session, "superuser")
+    assert _soup(client).select("main a[target=_blank]")
+    site = db_session.execute(select(Site).where(Site.slug == "blog")).scalar_one()
+    for name, value in change.items():
+        setattr(site, name, value)
+    db_session.commit()
+    soup = _soup(client)
+    assert len(_titles(soup)) == 6
+    assert soup.select("main a[target=_blank]") == []
 
 
 @pytest.mark.parametrize("role", ["author", "editor", "admin", "owner", "superuser"])
@@ -283,7 +307,7 @@ def test_actions_return_to_the_same_view(
     admin_app: Flask, db_session: Session, posts: dict[str, Post], action: str
 ) -> None:
     client = links._client(admin_app, db_session, "editor")
-    soup = _soup(client, "?status=published&q=post")
+    soup = _soup(client, "?status=published&q=post&page=1")
     row = _row(soup, posts["staged"])
     selector = {"pin": "form[action*=pin]", "delete": "form[action*=delete]"}
     form = (
@@ -298,13 +322,15 @@ def test_actions_return_to_the_same_view(
         str(form["action"]), data={"_csrf_token": token["value"], "ids": str(posts["staged"].id)}
     )
     assert resp.status_code == 302
-    assert resp.location == URL + "?status=published&q=post"
+    assert resp.location == URL + "?status=published&q=post&page=1"
     db_session.expire_all()
     if action == "pin":
         assert posts["staged"].is_pinned is False
     else:
         assert db_session.scalars(select(Post).where(Post.slug == "staged-post")).all() == []
-    assert len(_titles(_soup(client, "?status=published&q=post"))) == (2 if action == "pin" else 1)
+    assert len(_titles(_soup(client, "?status=published&q=post&page=1"))) == (
+        2 if action == "pin" else 1
+    )
 
 
 def test_an_empty_site_invites_a_first_post(admin_app: Flask, db_session: Session) -> None:

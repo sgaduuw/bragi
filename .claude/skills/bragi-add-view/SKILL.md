@@ -21,7 +21,7 @@ Views in bragi follow a specific dispatch convention (per bragi/CLAUDE.md "htmx 
 
 5. **Full page `{% include %}`s the partial.** Markup is NOT duplicated. The full-page template wraps the partial with the surrounding chrome (header, nav, footer).
 
-6. **Canonical reference**: post admin list. Read `src/bragi/contrib/post/` (views + templates) before deviating.
+6. **Canonical reference**: page admin list. Read `src/bragi/contrib/page/` (views + templates) before deviating.
 
 ## Skeleton
 

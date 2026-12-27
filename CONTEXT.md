@@ -120,17 +120,18 @@ is *required*. Operators who disable JavaScript get a degraded
 admin experience and that is accepted. The line shifted there
 because:
 
-- Every admin mutation already routes through htmx partials, so
-  there is no rendered no-JS alternative for an htmx-only flow to
-  fall back to. The redirect-on-non-htmx branches that lingered in
-  some views (`pin_toggle`, the attachments alt-text update) gave
-  the *appearance* of no-JS support without delivering it: the
-  surrounding page still required JS for any further interaction.
+- Where a mutation returns an htmx partial there is no rendered
+  no-JS alternative to fall back to. The redirect-on-non-htmx
+  branches that lingered in some views (the attachments alt-text
+  update) gave the *appearance* of no-JS support without
+  delivering it: the surrounding page still required JS for any
+  further interaction.
 - Inline-edit cells, picker dialogs, and image-picker tabs are JS-
   only by construction. Once those landed, the partial no-JS
   paths became cosmetic vestiges.
 - New admin features land without a no-JS fallback by default.
-  Mutating routes return the partial unconditionally; htmx
+  A mutating route has one response shape, either the partial or
+  a redirect back to the list (as the Posts list does); htmx
   dispatch in *list views* still distinguishes full-page (cold
   load / direct nav / bookmark) from partial swap (htmx-driven
   pagination, filter changes). That is the canonical full-page
