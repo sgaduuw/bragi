@@ -273,6 +273,9 @@ class OAuthProviderSpec:
     # given a token dict, return a profile
     login_endpoint: str  # Flask endpoint that starts the flow
     is_configured: Callable[[], bool] = _always_configured
+    # POST endpoint that links an account to the signed-in user. Without
+    # one, the Connections page offers no Link button.
+    link_endpoint: str | None = None
 
 
 @dataclass

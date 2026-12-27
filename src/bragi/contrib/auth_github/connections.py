@@ -2,8 +2,8 @@
 
 Mounted at /admin/account/connections on the admin app. Lists every
 configured OAuth provider with its linked/not-linked status for the
-current user, a 'Link' button (which starts the provider's OAuth flow
-in link mode), and an 'Unlink' action guarded so a user can never
+current user, a 'Link' button (which posts to the provider's
+`link_endpoint`), and an 'Unlink' action guarded so a user can never
 remove their last remaining sign-in method.
 
 Reads the provider list from the registry generically, so a second
@@ -72,7 +72,7 @@ def list_connections() -> ResponseReturnValue:
         {
             "name": p.name,
             "label": p.label,
-            "login_endpoint": p.login_endpoint,
+            "link_endpoint": p.link_endpoint,
             "identity": linked.get(p.name),
         }
         for p in _configured_providers()

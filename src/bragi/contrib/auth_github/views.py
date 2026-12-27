@@ -1,21 +1,21 @@
 """GitHub OAuth views for bragi.
 
-Two routes, mounted under `/auth/github/`:
+Three routes, mounted under `/auth/github/`:
 
-- `login`: kicks off the OAuth flow via Authlib. The post-callback
-  redirect target (`next`) is preserved in the session under
-  `oauth_post_login_next` because Authlib's `authorize_redirect`
-  does not let us round-trip arbitrary state without exposing it
-  in the redirect URI.
-- `callback`: consumes the code and fetches the GitHub profile. It
-  signs in the user who linked that GitHub account, or, when started
-  from the Connections page, links it to the current user. It never
+- `login`: starts signing in. The post-callback redirect target
+  (`next`) is kept in the session under `oauth_post_login_next`.
+- `link`: starts linking a GitHub account to the current user, from
+  the Connections page. A POST, and not one of the public endpoints,
+  so the CSRF, login and change-password guards all apply.
+- `callback`: consumes the code, fetches the GitHub profile, and
+  finishes whichever of the two the OAuth state was made for. It never
   creates a user: anyone can have a GitHub account.
 """
 
 from __future__ import annotations
 
 import logging
+import secrets
 
 from authlib.common.errors import AuthlibBaseError
 from flask import (
@@ -50,36 +50,49 @@ LOG = logging.getLogger(__name__)
 bp = Blueprint("auth_github", __name__, url_prefix="/auth/github")
 
 
-@bp.route("/login", methods=["GET"])
-def login() -> ResponseReturnValue:
+def _send_to_github(purpose: str) -> ResponseReturnValue:
+    """Redirect to GitHub with a state that starts with `purpose`.
+
+    Authlib keeps the state in the session and refuses any other, so the
+    callback can trust what it says. A flag in the session could not tell
+    two tabs apart, or notice that another user signed in meanwhile.
+    """
     if not settings.github_client_id or not settings.github_client_secret:
         abort(503)
-    # Restrict `next` to same-host relative paths to prevent open redirects.
-    session["oauth_post_login_next"] = safe_relative_path(request.args.get("next")) or "/"
-    # Link mode: an already-logged-in user is attaching GitHub to their
-    # existing account from the Connections page, not logging in. The
-    # intent lives in the SESSION and is only honoured when the current
-    # user is real, so a crafted `?mode=link` from an anonymous browser
-    # can't turn a login into a silent link to someone else's account.
-    session["oauth_link"] = request.args.get("mode") == "link" and current_user() is not None
-    client = build_github_client()
-    redirect_uri = url_for("auth_github.callback", _external=True)
     # Authlib's authorize_redirect returns a Flask Response; cast
     # for the typed view return.
-    return client.authorize_redirect(redirect_uri)  # type: ignore[no-any-return]
+    return build_github_client().authorize_redirect(  # type: ignore[no-any-return]
+        url_for("auth_github.callback", _external=True),
+        state=purpose + secrets.token_urlsafe(32),
+    )
+
+
+@bp.route("/login", methods=["GET"])
+def login() -> ResponseReturnValue:
+    # Restrict `next` to same-host relative paths to prevent open redirects.
+    session["oauth_post_login_next"] = safe_relative_path(request.args.get("next")) or "/"
+    return _send_to_github("login-")
+
+
+@bp.route("/link", methods=["POST"])
+def link() -> ResponseReturnValue:
+    user = current_user()
+    if user is None:
+        abort(403)
+    return _send_to_github(f"link-{user.id}-")
 
 
 @bp.route("/callback", methods=["GET"])
 def callback() -> ResponseReturnValue:
     if not settings.github_client_id or not settings.github_client_secret:
         abort(503)
-    # Set on the session by `login()`, only for a signed-in user who
-    # started from the Connections page.
-    linking = session.pop("oauth_link", False)
+    # Only trusted once Authlib has accepted it; see `_send_to_github`.
+    state = request.args.get("state", "")
+    linking = state.startswith("link-")
     try:
         token = build_github_client().authorize_access_token()
         external = fetch_user_info(token)
-    except (AuthlibBaseError, RequestException) as exc:
+    except (AuthlibBaseError, RequestException, ValueError) as exc:
         # The visitor cancelled, the state is stale or not theirs, or GitHub
         # refused or did not answer. %r, because the text can come from the URL.
         LOG.warning("GitHub sign-in did not complete: %r", str(exc))
@@ -89,13 +102,13 @@ def callback() -> ResponseReturnValue:
         return redirect(url_for("auth_local.login"))
 
     if linking:
-        # Drop the login-flow `next` so it can't dangle and hijack a later
-        # real login's redirect (the link flow returns to Connections).
-        session.pop("oauth_post_login_next", None)
         me = current_user()
         if me is None:
             flash("Your session expired; sign in again to link GitHub.", "error")
             return redirect(url_for("auth_local.login"))
+        if not state.startswith(f"link-{me.id}-"):
+            flash("You signed in as someone else meanwhile. GitHub was not linked.", "error")
+            return redirect(url_for("account_connections.list_connections"))
         with SessionLocal() as db:
             return _link_identity(db, external, me.id)
 
@@ -142,6 +155,9 @@ def callback() -> ResponseReturnValue:
     # Rotate the sid at the privilege transition (defends against
     # session-fixation: a planted pre-auth sid is invalidated).
     rotate_sid()
+    # The session may hold a forced password change of whoever was signed in before.
+    session.pop("must_change_password", None)
+    session.pop("post_change_next", None)
     session["user_id"] = user_id
     session["user_email"] = email
     session["user_display_name"] = display_name
@@ -222,7 +238,7 @@ def _link_identity(db: Session, external: ExternalUser, user_id: int) -> Respons
     except IntegrityError:
         # Concurrent double-submit of the same identity: the
         # (provider, provider_user_id) unique key rejects the second write.
-        # Treat as already-linked rather than 500 (mirrors the login path).
+        # Treat as already-linked rather than 500.
         db.rollback()
         flash("Your GitHub account is already linked.", "success")
         return redirect(connections_url)

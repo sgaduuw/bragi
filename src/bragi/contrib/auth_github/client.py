@@ -46,17 +46,26 @@ def build_github_client() -> Any:
             access_token_url="https://github.com/login/oauth/access_token",
             authorize_url="https://github.com/login/oauth/authorize",
             api_base_url="https://api.github.com/",
-            client_kwargs={"scope": "read:user"},
+            # No scope: the public profile has all we need. The timeout is in
+            # seconds; without one a stalled GitHub would hold the worker.
+            client_kwargs={"default_timeout": 5},
         )
         _REGISTERED = True
     return _oauth.github
 
 
 def fetch_user_info(token: dict[str, Any]) -> ExternalUser:
-    """Use the access token to fetch /user and return an `ExternalUser`."""
+    """Use the access token to fetch /user and return an `ExternalUser`.
+
+    Raises `RequestException` or `ValueError` when GitHub does not
+    answer with a profile.
+    """
     client = build_github_client()
     profile_resp = client.get("user", token=token)
+    profile_resp.raise_for_status()
     profile = profile_resp.json()
+    if not isinstance(profile, dict) or "id" not in profile:
+        raise ValueError("GitHub did not return a user profile")
     return ExternalUser(
         provider="github",
         provider_user_id=str(profile["id"]),

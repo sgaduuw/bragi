@@ -26,12 +26,14 @@ from sqlalchemy.orm import Session, sessionmaker
 from bragi.apps.admin import create_admin_app
 from bragi.contrib.auth_github import client as gh_client
 from bragi.contrib.auth_github import views as gh_views
+from bragi.contrib.auth_local.passwords import hash_password
 from bragi.core.audit import AuditAction
 from bragi.core.models.audit_log import AuditLog
+from bragi.core.models.local_credential import LocalCredential
 from bragi.core.models.site import Site
 from bragi.core.models.user import User
 from bragi.core.models.user_identity import UserIdentity
-from tests.conftest import make_test_user
+from tests.conftest import csrf_token, make_test_user
 
 # Sample GitHub /user response (trimmed to the fields the plugin reads).
 GH_PROFILE = {
@@ -106,12 +108,6 @@ def admin_app(
     patched_session_locals: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[Flask]:
-    # Pre-seed an owner under a DIFFERENT email than the OAuth mock
-    # profile (`ada@example.com`). After the SEC-H1 fix the callback
-    # no longer auto-links a new OAuth identity onto a local User
-    # whose email happens to match; a separate `seeded-owner` row
-    # keeps the site shape valid for non-OAuth-callback tests while
-    # leaving the OAuth profile's email free to auto-create.
     owner = make_test_user(db_session, email="seeded-owner@example.com")
     db_session.add(
         Site(
@@ -200,28 +196,36 @@ def test_callback_refuses_a_deactivated_user(
     _assert_refused(client, client.get("/auth/github/callback?code=abc"))
 
 
+TOKEN_URL = "https://github.com/login/oauth/access_token"
+USER_URL = "https://api.github.com/user"
+
+
 @pytest.fixture
-def github_http(monkeypatch: pytest.MonkeyPatch) -> list[requests.PreparedRequest]:
-    """Run the real Authlib against canned GitHub responses; returns the requests sent."""
-    replies = {
-        "https://github.com/login/oauth/access_token": {
-            "access_token": "test-token",
-            "token_type": "bearer",
-        },
-        "https://api.github.com/user": GH_PROFILE,
+def github_replies() -> dict[str, tuple[int, Any]]:
+    """Status and body GitHub answers with, per address. A str is sent as it is."""
+    return {
+        TOKEN_URL: (200, {"access_token": "test-token", "token_type": "bearer"}),
+        USER_URL: (200, GH_PROFILE),
     }
+
+
+@pytest.fixture
+def github_http(
+    github_replies: dict[str, tuple[int, Any]], monkeypatch: pytest.MonkeyPatch
+) -> list[requests.PreparedRequest]:
+    """Run the real Authlib against canned GitHub responses; returns the requests sent."""
     sent: list[requests.PreparedRequest] = []
 
     def send(
         self: requests.Session, request: requests.PreparedRequest, **kwargs: Any
     ) -> requests.Response:
+        assert kwargs["timeout"], "a stalled GitHub would hold the worker"
         sent.append(request)
         response = requests.Response()
-        response.status_code = 200
         response.request = request
         response.url = request.url or ""
-        response.headers["Content-Type"] = "application/json"
-        response._content = json.dumps(replies[response.url]).encode()
+        response.status_code, body = github_replies[response.url]
+        response._content = (body if isinstance(body, str) else json.dumps(body)).encode()
         return response
 
     monkeypatch.setattr(requests.Session, "send", send)
@@ -238,7 +242,7 @@ def test_login_round_trip_through_authlib(
     query = parse_qs(location.query)
     assert (location.netloc, location.path) == ("github.com", "/login/oauth/authorize")
     assert query["client_id"] == ["test-client-id"]
-    assert query["scope"] == ["read:user"]
+    assert "scope" not in query  # the public profile is enough
 
     resp = client.get(f"/auth/github/callback?code=abc&state={query['state'][0]}")
     assert resp.status_code == 302
@@ -252,6 +256,27 @@ def test_login_round_trip_through_authlib(
     assert client.get("/admin/account/profile").status_code == 200
 
 
+def _state(resp: Any) -> str:
+    """The OAuth state in a redirect to GitHub."""
+    location = urlsplit(resp.headers["Location"])
+    assert location.netloc == "github.com"
+    return parse_qs(location.query)["state"][0]
+
+
+def _start_link(client: Any) -> Any:
+    token = csrf_token(client, path="/admin/account/connections/")
+    return client.post("/auth/github/link", data={"_csrf_token": token})
+
+
+def _finish(client: Any, state: str) -> Any:
+    return client.get(f"/auth/github/callback?code=abc&state={state}")
+
+
+def _linked_ids(factory: sessionmaker[Session]) -> list[int]:
+    with factory() as db:
+        return list(db.scalars(select(UserIdentity.user_id)))
+
+
 def test_link_round_trip_then_sign_in(
     admin_app: Flask,
     db_session: Session,
@@ -263,20 +288,160 @@ def test_link_round_trip_then_sign_in(
     db_session.commit()
     uid = user.id
 
-    def through_github(client: Any, start: str) -> Any:
-        query = parse_qs(urlsplit(client.get(start).headers["Location"]).query)
-        return client.get(f"/auth/github/callback?code=abc&state={query['state'][0]}")
-
     signed_in = admin_app.test_client()
     _login_as(signed_in, uid)
-    resp = through_github(signed_in, "/auth/github/login?mode=link")
+    resp = _finish(signed_in, _state(_start_link(signed_in)))
     assert urlsplit(resp.headers["Location"]).path == "/admin/account/connections/"
+    assert _linked_ids(db_session_factory) == [uid]
 
     fresh = admin_app.test_client()
-    resp = through_github(fresh, "/auth/github/login?next=/admin/account/profile")
-    assert resp.headers["Location"] == "/admin/account/profile"
+    state = _state(fresh.get("/auth/github/login?next=/admin/account/profile"))
+    assert _finish(fresh, state).headers["Location"] == "/admin/account/profile"
     with fresh.session_transaction() as sess:
         assert sess["user_id"] == uid
+
+
+def test_link_attaches_only_to_the_user_who_started_it(
+    admin_app: Flask,
+    db_session: Session,
+    db_session_factory: sessionmaker[Session],
+    github_http: list[requests.PreparedRequest],
+) -> None:
+    """Someone else signs in in the same browser before GitHub answers."""
+    first = make_test_user(db_session, email="first@example.com")
+    second = make_test_user(db_session, email="second@example.com")
+    db_session.commit()
+    first_id, second_id = first.id, second.id
+    client = admin_app.test_client()
+    _login_as(client, first_id)
+    state = _state(_start_link(client))
+    _login_as(client, second_id)
+    _finish(client, state)
+    assert _linked_ids(db_session_factory) == []
+
+
+def test_two_tabs_keep_their_own_purpose(
+    admin_app: Flask,
+    db_session: Session,
+    db_session_factory: sessionmaker[Session],
+    github_http: list[requests.PreparedRequest],
+) -> None:
+    user = make_test_user(db_session, email="tabs@example.com")
+    db_session.commit()
+    uid = user.id
+    client = admin_app.test_client()
+    sign_in = _state(client.get("/auth/github/login"))
+    _login_as(client, uid)
+    linking = _state(_start_link(client))
+    client.get("/auth/github/login")  # a later sign-in must not cancel the link
+
+    _finish(client, sign_in)
+    assert _linked_ids(db_session_factory) == []
+    _finish(client, linking)
+    assert _linked_ids(db_session_factory) == [uid]
+
+
+def test_link_cannot_be_started_from_another_site(admin_app: Flask, linked_user: User) -> None:
+    client = admin_app.test_client()
+    _login_as(client, linked_user.id)
+    assert client.post("/auth/github/link").status_code == 400  # no CSRF token
+    assert client.get("/auth/github/link").status_code == 405
+
+
+def test_temporary_password_cannot_link_github(admin_app: Flask, linked_user: User) -> None:
+    """Else whoever saw the temporary password keeps access after it is changed."""
+    client = admin_app.test_client()
+    _login_as(client, linked_user.id)
+    token = csrf_token(client, path="/admin/account/connections/")
+    with client.session_transaction() as sess:
+        sess["must_change_password"] = True
+    resp = client.post("/auth/github/link", data={"_csrf_token": token})
+    assert resp.headers["Location"] == "/auth/change-password"
+
+
+@pytest.mark.parametrize("method", ["github", "password"])
+def test_sign_in_drops_the_previous_users_password_gate(
+    admin_app: Flask,
+    db_session: Session,
+    linked_user: User,
+    github_http: list[requests.PreparedRequest],
+    method: str,
+) -> None:
+    db_session.add(
+        LocalCredential(user_id=linked_user.id, password_hash=hash_password("pw-strong-enough"))
+    )
+    db_session.commit()
+    client = admin_app.test_client()
+    with client.session_transaction() as sess:
+        sess["must_change_password"] = True
+        sess["post_change_next"] = "/elsewhere"
+    if method == "github":
+        _finish(client, _state(client.get("/auth/github/login")))
+    else:
+        client.post(
+            "/auth/login",
+            data={
+                "email": "linked@example.com",
+                "password": "pw-strong-enough",
+                "_csrf_token": csrf_token(client),
+            },
+        )
+    assert client.get("/admin/account/profile").status_code == 200
+    with client.session_transaction() as sess:
+        assert "post_change_next" not in sess
+
+
+def test_callback_refuses_another_github_account(
+    admin_app: Flask,
+    linked_user: User,
+    github_replies: dict[str, tuple[int, Any]],
+    github_http: list[requests.PreparedRequest],
+) -> None:
+    """A linked user exists, but this is not their GitHub account."""
+    github_replies[USER_URL] = (200, {"id": 99, "login": "mallory"})
+    client = admin_app.test_client()
+    _assert_refused(client, _finish(client, _state(client.get("/auth/github/login"))))
+
+
+@pytest.mark.parametrize(
+    ("url", "status", "body"),
+    [
+        (TOKEN_URL, 200, "<html>maintenance</html>"),
+        (TOKEN_URL, 200, {"error": "bad_verification_code"}),
+        (TOKEN_URL, 502, "<html>"),
+        (USER_URL, 401, {"message": "Bad credentials"}),
+        (USER_URL, 403, {"message": "API rate limit exceeded"}),
+        (USER_URL, 503, {"message": "Service unavailable"}),
+        (USER_URL, 200, []),
+        (USER_URL, 200, {}),
+    ],
+)
+def test_a_bad_github_answer_is_not_a_server_error(
+    admin_app: Flask,
+    linked_user: User,
+    github_replies: dict[str, tuple[int, Any]],
+    github_http: list[requests.PreparedRequest],
+    url: str,
+    status: int,
+    body: Any,
+) -> None:
+    github_replies[url] = (status, body)
+    client = admin_app.test_client()
+    _assert_refused(client, _finish(client, _state(client.get("/auth/github/login"))))
+
+
+@pytest.mark.parametrize(
+    "target", ["https://evil.example", "//evil.example", "/%5Cevil.example", "/%0aevil"]
+)
+def test_sign_in_stays_on_this_host(
+    admin_app: Flask,
+    linked_user: User,
+    github_http: list[requests.PreparedRequest],
+    target: str,
+) -> None:
+    client = admin_app.test_client()
+    resp = _finish(client, _state(client.get(f"/auth/github/login?next={target}")))
+    assert resp.headers["Location"] == "/"
 
 
 def test_callback_with_a_foreign_state_does_not_log_in(
@@ -304,11 +469,9 @@ def test_cancelling_a_link_returns_to_connections(
 ) -> None:
     client = admin_app.test_client()
     _login_as(client, linked_user.id)
-    client.get("/auth/github/login?mode=link")
-    resp = client.get("/auth/github/callback?error=access_denied&state=x")
+    state = _state(_start_link(client))
+    resp = client.get(f"/auth/github/callback?error=access_denied&state={state}")
     assert urlsplit(resp.headers["Location"]).path == "/admin/account/connections/"
-    with client.session_transaction() as sess:
-        assert "oauth_link" not in sess
 
 
 def test_github_being_unreachable_is_not_a_server_error(
@@ -446,22 +609,17 @@ def test_auth_github_blueprint_registered(admin_app: Flask) -> None:
 # First-class: provider spec, login button, link / unlink
 # ============================================================
 
-from bragi.contrib.auth_local.passwords import hash_password  # noqa: E402
-from bragi.core.models.local_credential import LocalCredential  # noqa: E402
-from tests.conftest import csrf_token  # noqa: E402
 
-
-def _login_as(client: Any, user_id: int, *, link: bool = False) -> None:
+def _login_as(client: Any, user_id: int) -> None:
     with client.session_transaction() as sess:
         sess["user_id"] = user_id
-        if link:
-            sess["oauth_link"] = True
 
 
 def test_oauth_provider_spec_carries_login_endpoint_and_configured(admin_app: Flask) -> None:
     registry = admin_app.extensions["registry"]
     gh = next(p for p in registry.oauth_providers if p.name == "github")
     assert gh.login_endpoint == "auth_github.login"
+    assert gh.link_endpoint == "auth_github.link"
     assert gh.is_configured() is True  # fixture sets client id/secret
 
 
@@ -483,9 +641,9 @@ def test_callback_link_attaches_identity_to_current_user(
     uid = user.id
     _mock_authlib_client(monkeypatch)  # GitHub id 42 / login "ada"
     client = admin_app.test_client()
-    _login_as(client, uid, link=True)
+    _login_as(client, uid)
 
-    resp = client.get("/auth/github/callback?code=abc", follow_redirects=False)
+    resp = client.get(f"/auth/github/callback?code=abc&state=link-{uid}-x", follow_redirects=False)
     assert resp.status_code == 302
     assert "/admin/account/connections" in resp.headers["Location"]
 
@@ -522,9 +680,11 @@ def test_callback_link_refuses_identity_owned_by_another_user(
 
     _mock_authlib_client(monkeypatch)  # GitHub id 42 == owner's identity
     client = admin_app.test_client()
-    _login_as(client, other_id, link=True)  # logged in as OTHER, tries to grab it
+    _login_as(client, other_id)  # logged in as OTHER, tries to grab it
 
-    resp = client.get("/auth/github/callback?code=abc", follow_redirects=False)
+    resp = client.get(
+        f"/auth/github/callback?code=abc&state=link-{other_id}-x", follow_redirects=False
+    )
     assert resp.status_code == 302
     assert "/admin/account/connections" in resp.headers["Location"]
 
@@ -542,7 +702,7 @@ def test_connections_page_lists_github(admin_app: Flask, db_session: Session) ->
     resp = client.get("/admin/account/connections/")
     assert resp.status_code == 200
     assert b"GitHub" in resp.data
-    assert b"Link" in resp.data  # not linked -> Link affordance
+    assert b'action="/auth/github/link"' in resp.data
 
 
 def test_unlink_removes_identity_when_password_present(
@@ -631,9 +791,9 @@ def test_link_refuses_second_github_account(
     other = {"id": 99, "login": "grace", "name": "Grace", "email": "grace@example.com"}
     _mock_authlib_client(monkeypatch, profile=other)
     client = admin_app.test_client()
-    _login_as(client, uid, link=True)
+    _login_as(client, uid)
 
-    resp = client.get("/auth/github/callback?code=abc", follow_redirects=False)
+    resp = client.get(f"/auth/github/callback?code=abc&state=link-{uid}-x", follow_redirects=False)
     assert resp.status_code == 302
     assert "/admin/account/connections" in resp.headers["Location"]
     with db_session_factory() as db:

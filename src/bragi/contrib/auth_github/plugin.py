@@ -32,6 +32,7 @@ def register_oauth_provider() -> OAuthProviderSpec:
         authlib_client_factory=build_github_client,
         fetch_user_info=fetch_user_info,
         login_endpoint="auth_github.login",
+        link_endpoint="auth_github.link",
         is_configured=_github_configured,
     )
 

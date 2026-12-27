@@ -537,10 +537,12 @@ adding the two front-door pieces, with a few decisions worth recording.
   SEC-H1 admin-takeover primitive). That left a dead-end: an operator
   whose GitHub email matched their local account could never combine
   the two. The Connections page is the sanctioned path: log in with
-  your password, then link GitHub. The link intent is carried in the
-  *session* (set only when a real user starts it), never a query param,
-  so a crafted `?mode=link` callback can't silently attach an identity
-  to someone. Linking refuses an identity already owned by a different
+  your password, then link GitHub. Linking starts with a POST,
+  so another site can't start it, and the route is not public, so a user
+  who still has to change a temporary password can't use it to get
+  around that. The OAuth state carries the purpose and the user who
+  started, because a flag in the session mixed up tabs and users.
+  Linking refuses an identity already owned by a different
   bragi user (the `(provider, provider_user_id)` unique key is the
   guard).
 - **GitHub sign-in never creates a user.** Anyone can have a GitHub
