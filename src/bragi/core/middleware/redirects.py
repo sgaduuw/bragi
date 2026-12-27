@@ -63,6 +63,9 @@ def register_redirect_handler(app: Flask) -> None:
 
         for _ in range(MAX_REDIRECT_HOPS):
             result = pm.hook.resolve_redirect(site=site, path=current_path)
+            if result is None and final_target and final_target not in seen:
+                # Slug-change rules on imported content hold encoded sources.
+                result = pm.hook.resolve_redirect(site=site, path=final_target)
             if result is None:
                 break
             if first_status is None:
@@ -72,7 +75,7 @@ def register_redirect_handler(app: Flask) -> None:
             if result.status_code == 410:
                 return render_error(410)
             final_target = result.target
-            # Targets are URLs; sources are matched as decoded paths.
+            # Targets are URLs; the next lookup needs a path, as in a request.
             current_path = unquote(final_target)
             # Direct or indirect loop: a target already in the chain
             # means another step would revisit it. Serve 500 with a

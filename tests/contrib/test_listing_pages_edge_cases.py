@@ -24,7 +24,7 @@ from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag
 from bragi.core.redirects import upsert_redirect
-from bragi.core.url import post_index_page_for, tag_url_for
+from bragi.core.url import post_index_page_for, post_url_for, tag_url_for
 from tests.conftest import make_test_site, seed_blog_index
 
 BASE = "https://blog.example.com"
@@ -433,6 +433,8 @@ def test_label_shared_by_two_tags_keeps_the_one_on_the_post(
         return [tag.slug for tag in _resolve_tags_from_csv(db_session, raw, site.id, now)]
 
     assert slugs("Py", [current]) == ["category:py"]
+    # A repeated label must not pull in the namesake.
+    assert slugs("Py, Py", [current]) == ["category:py"]
     # Otherwise the tag bragi itself would have made for that label.
     assert slugs("Py", []) == ["py"]
     # Its own slug beats an older namesake, and an exact label beats a slug match
@@ -449,3 +451,99 @@ def test_label_shared_by_two_tags_keeps_the_one_on_the_post(
     assert slugs("Go", []) == ["go"]
     # Another spelling still finds the tag by slug, once.
     assert slugs("PY, py, , !!!, New", []) == ["py", "new"]
+
+
+def test_post_with_same_named_tag_and_category_keeps_both(db_session: Session, site: Site) -> None:
+    raw = {"slug": "news", "name": "News"}
+    tags = list(wp_tags(db_session, {"tags": [raw], "categories": [raw]}, site.id).values())
+    assert {t.slug for t in tags} == {"news", "category:news"}
+    kept = _resolve_tags_from_csv(db_session, "News, News", site.id, tags)
+    assert {t.slug for t in kept} == {"news", "category:news"}
+
+
+def test_renamed_percent_encoded_post_keeps_its_import_redirect(
+    client: FlaskClient, db_session: Session, site: Site
+) -> None:
+    """/archives/7/ (import) -> /writing/%e6%97%a5/ (raw slug) -> /writing/nihon/ (slug change)."""
+    post = db_session.query(Post).one()
+    old = post_url_for(site, "%e6%97%a5", db=db_session)
+    new = post_url_for(site, "nihon", db=db_session)
+    assert old and new
+    post.slug = "nihon"
+    for s, t in (("/archives/7/", old), (old, new)):
+        upsert_redirect(db_session, site_id=site.id, source_path=s, target=t, match_type="exact")
+    db_session.commit()
+    resp = client.get("/archives/7/", headers=HOST, follow_redirects=True)
+    assert resp.status_code == 200
+
+
+@pytest.mark.parametrize("noindex", [True, False])
+def test_unicode_page_at_tag_address(
+    client: FlaskClient, db_session: Session, site: Site, noindex: bool
+) -> None:
+    index = db_session.query(Page).filter_by(slug="writing").one()
+    parent = _page(db_session, site, "tag", index.id)
+    _page(db_session, site, "日本", parent.id, noindex=noindex)
+    db_session.query(Tag).one().slug = "日本"
+    db_session.commit()
+    _assert_sitemap_agrees(client)
+
+
+@pytest.mark.parametrize(
+    ("rules", "path", "expect"),
+    [
+        ([("/a/", "/b/?q=%2Fx#f", "exact")], "/a/", (301, "/b/?q=%2Fx#f")),
+        (
+            [("/a/", "https://x.example/%E6/?u=%2Fa%2F", "exact")],
+            "/a/",
+            (301, "https://x.example/%E6/?u=%2Fa%2F"),
+        ),
+        ([("/a/", "/b%zz/", "exact")], "/a/", (301, None)),
+        ([("/a/", "/x%2Fy/", "exact"), ("/x/y/", "/c/", "exact")], "/a/", (301, "/c/")),
+        ([("/a/", "/n%2525/", "exact"), ("/n%25/", "/c/", "exact")], "/a/", (301, "/c/")),
+        (
+            [("/old/", "/new/", "prefix"), ("/new/日/", "/c/", "exact")],
+            "/old/%E6%97%A5/",
+            (301, "/c/"),
+        ),
+        (
+            [("/old/", "/new/", "prefix"), ("/new/a b/", "/c/", "exact")],
+            "/old/a%20b/",
+            (301, "/c/"),
+        ),
+        (
+            [(r"/r/(.*)/", r"/q/\1/", "regex"), ("/q/日/", "/c/", "exact")],
+            "/r/%E6%97%A5/",
+            (301, "/c/"),
+        ),
+        ([("/a/", "/%E6/", "exact")], "/a/", (301, "/%E6/")),
+        ([("/p q/", "/p%20q/", "exact")], "/p%20q/", (500, None)),
+        ([("/p%20q/", "/p%20q/", "exact")], "/p%2520q/", (301, "/p%20q/")),
+    ],
+)
+def test_redirect_targets_are_matched_decoded_and_sent_verbatim(
+    client: FlaskClient,
+    db_session: Session,
+    site: Site,
+    rules: list[tuple[str, str, str]],
+    path: str,
+    expect: tuple[int, str | None],
+) -> None:
+    for s, t, m in rules:
+        upsert_redirect(db_session, site_id=site.id, source_path=s, target=t, match_type=m)
+    db_session.commit()
+    r = client.get(path, headers=HOST)
+    assert r.status_code == expect[0]
+    if expect[1]:
+        assert r.headers["Location"] == expect[1]
+
+
+def test_other_site_label_not_matched(db_session: Session, site: Site) -> None:
+    other = Site(slug="o", hostname="o.example.com", title="O", owner_user_id=site.owner_user_id)
+    other.canonical_url = ""
+    db_session.add(other)
+    db_session.flush()
+    db_session.add(Tag(site_id=other.id, slug="z", label="Zed"))
+    db_session.flush()
+    got = _resolve_tags_from_csv(db_session, "Zed", site.id, [])
+    assert [(t.site_id, t.slug) for t in got] == [(site.id, "zed")]

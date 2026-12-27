@@ -31,6 +31,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Any
+from urllib.parse import unquote
 from xml.sax.saxutils import escape
 
 from flask import Blueprint, Response, abort, current_app, g
@@ -134,7 +135,10 @@ def sitemap_xml() -> ResponseReturnValue:
             # Delivery serves a real page in place of a listing at the same
             # address, and that page may be noindex or redirect. Few paths
             # collide, so the chain walk is not run for every listing.
-            if path in page_paths and published_page_at(db, site.id, path.strip("/").split("/")):
+            page_path = unquote(path or "")
+            if page_path in page_paths and published_page_at(
+                db, site.id, page_path.strip("/").split("/")
+            ):
                 continue
             url = indexable_url(item=None, site=site, public_path=path)
             if url is not None:

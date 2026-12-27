@@ -228,7 +228,13 @@ def _resolve_tags_from_csv(
         )
         tag = max(
             matches,
-            key=lambda t: (t.label == label, t in current, t.slug == slug),
+            key=lambda t: (
+                t.label == label,
+                # Two of the item's tags can share a label; each keeps its place.
+                t in current and t not in tags,
+                t in current,
+                t.slug == slug,
+            ),
             default=None,
         )
         if tag is None:
