@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import datetime
-from typing import Any
 
 import pytest
 from flask import Flask
@@ -13,16 +11,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from bragi.apps.admin import create_admin_app
-from bragi.apps.delivery import create_delivery_app
 from bragi.contrib.auth_local.passwords import hash_password
 from bragi.core.models.local_credential import LocalCredential
 from bragi.core.models.page import Page, PageKind, PageStatus
-from bragi.core.models.post import Post
 from bragi.core.models.redirect import Redirect
 from bragi.core.models.site import Site
 from bragi.core.models.user import User
 from bragi.core.models.user_site_role import UserSiteRole
-from tests.conftest import csrf_token, seed_blog_index
+from tests.conftest import csrf_token
 
 EDITOR_EMAIL = "ada@example.com"
 AUTHOR_EMAIL = "bob@example.com"
@@ -703,42 +699,23 @@ def test_page_parent_prefix_helper_scopes_to_site(admin_app: Flask, db_session: 
     assert _page_parent_prefix("not-an-int", parent.site_id) is None
 
 
-def test_posts_survive_a_page_moved_onto_the_profile_slug(
-    admin_app: Flask, db_session: Session
+@pytest.mark.parametrize("to_root", [True, False])
+def test_patch_parent_rejects_taken_slug(
+    admin_app: Flask, db_session: Session, to_root: bool
 ) -> None:
-    """The list's parent cell can move a page onto another root page's slug."""
-    site = db_session.query(Site).one()
-    ada = db_session.query(User).filter_by(display_name="Ada").one()
-    about = db_session.query(Page).filter_by(slug="about").one()
-    seed_blog_index(db_session, site, commit=False)
-    common: dict[str, Any] = {
-        "site_id": site.id,
-        "author_id": ada.id,
-        "body_markdown": "",
-        "body_html": "",
-        "body_excerpt": "",
-        "status": "published",
-    }
-    db_session.add(Page(slug="ada", title="Ada", kind=PageKind.PROFILE, **common))
-    db_session.flush()  # The profile page is the older one.
-    child = Page(slug="ada", title="Child", kind=PageKind.STATIC, parent_id=about.id, **common)
-    db_session.add(child)
-    db_session.add(Post(slug="one", title="one", published_at=datetime(2026, 1, 1), **common))
-    db_session.commit()
-    host = {"Host": "blog.example.com"}
-    delivery = create_delivery_app().test_client()
-    assert delivery.get("/posts/one/", headers=host).status_code == 200
-    c = admin_app.test_client()
-    _login(c)
-    r = c.patch(
-        f"/admin/sites/blog/pages/{child.id}/patch/parent",
-        data={"_csrf_token": csrf_token(c), "parent_id": ""},
+    """Both levels: the constraint does not cover root, and a nested clash
+    would otherwise be a 500."""
+    docs_id = _make_page(db_session, slug="docs", title="Docs")
+    root_id = _make_page(db_session, slug="team", title="Team")
+    nested_id = _make_page(db_session, slug="team", title="Team", parent_id=docs_id)
+    moved, target, before = (nested_id, "", docs_id) if to_root else (root_id, str(docs_id), None)
+    client = admin_app.test_client()
+    _login(client)
+    resp = client.patch(
+        f"/admin/sites/blog/pages/{moved}/patch/parent",
+        data={"_csrf_token": csrf_token(client), "parent_id": target},
     )
-    assert r.status_code == 200
+    assert resp.status_code == 200
+    assert "inline-edit-error" in resp.get_data(as_text=True)
     db_session.expire_all()
-    moved = db_session.get(Page, child.id)
-    assert moved is not None and moved.parent_id is None  # precondition: duplicate exists
-    served = delivery.get("/ada/", headers=host)
-    assert served.status_code == 200
-    assert b"<title>Ada" in served.data
-    assert delivery.get("/posts/one/", headers=host).status_code == 200
+    assert db_session.scalar(select(Page.parent_id).where(Page.id == moved)) == before

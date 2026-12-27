@@ -539,3 +539,126 @@ def test_restore_revision_reapplies_pin_state(
         post = db.get(Post, post_id)
     assert post.is_pinned is True
     assert post.pinned_until == pinned_expiry
+
+
+# ============================================================
+# Restoring onto a slug something else took over
+# ============================================================
+
+
+def _renamed_with_old_slug_taken(
+    db: Session, kind: str, *, takers: int = 1, nested: bool = False
+) -> tuple[int, int]:
+    """Rename the seeded item, hand its old slug to new items, and return
+    (item id, id of the revision still holding the old slug)."""
+    model = Post if kind == "post" else Page
+    item = db.scalars(select(model)).one()
+    old_slug = item.slug
+    if nested:
+        parent = Page(
+            site_id=item.site_id,
+            slug="docs",
+            title="Docs",
+            author_id=item.author_id,
+            status=PageStatus.PUBLISHED,
+        )
+        db.add(parent)
+        db.flush()
+        item.parent_id = parent.id
+    fields = {
+        "title": item.title,
+        "slug": old_slug,
+        "status": item.status,
+    }
+    revision: PostRevision | PageRevision = (
+        PostRevision(post_id=item.id, **fields)
+        if kind == "post"
+        else PageRevision(page_id=item.id, parent_id=item.parent_id, **fields)
+    )
+    db.add(revision)
+    item.slug = "renamed"
+    item.title = "Renamed"
+    db.flush()
+    for _ in range(takers):
+        taker = model(
+            site_id=item.site_id,
+            slug=old_slug,
+            title="Taker",
+            author_id=item.author_id,
+            status=item.status,
+        )
+        if nested:
+            taker.parent_id = item.parent_id
+        db.add(taker)
+    db.commit()
+    return item.id, revision.id
+
+
+@pytest.mark.parametrize(
+    ("kind", "takers", "nested"),
+    [
+        ("post", 1, False),
+        ("page", 1, False),
+        ("page", 1, True),
+        # The missing check already let root pages share a slug, so the
+        # refusal has to survive finding more than one.
+        ("page", 2, False),
+    ],
+)
+def test_restore_refuses_a_slug_now_used_elsewhere(
+    admin_app: Flask,
+    db_session_factory: sessionmaker[Session],
+    kind: str,
+    takers: int,
+    nested: bool,
+) -> None:
+    model = Post if kind == "post" else Page
+    revision_model = PostRevision if kind == "post" else PageRevision
+    with db_session_factory() as db:
+        item_id, rev_id = _renamed_with_old_slug_taken(db, kind, takers=takers, nested=nested)
+        old_slug = db.get(revision_model, rev_id).slug
+    client = admin_app.test_client()
+    _login(client)
+    base = f"/admin/sites/blog/{kind}s/{item_id}/revisions"
+    resp = client.post(
+        f"{base}/{rev_id}/restore",
+        data={"_csrf_token": csrf_token(client, path=f"{base}/{rev_id}")},
+        follow_redirects=True,
+    )
+
+    assert resp.status_code == 200
+    assert resp.request.path.rstrip("/") == base
+    assert "Cannot restore this revision" in resp.get_data(as_text=True)
+    with db_session_factory() as db:
+        item = db.get(model, item_id)
+        assert (item.slug, item.title) == ("renamed", "Renamed")
+        assert len(db.scalars(select(model).where(model.slug == old_slug)).all()) == takers
+        # A refused restore changes nothing, so it leaves no revision.
+        assert len(db.scalars(select(revision_model)).all()) == 1
+
+
+def test_restore_page_allows_a_slug_used_under_another_parent(
+    admin_app: Flask, db_session_factory: sessionmaker[Session]
+) -> None:
+    with db_session_factory() as db:
+        page_id, rev_id = _renamed_with_old_slug_taken(db, "page")
+        page = db.get(Page, page_id)
+        parent = Page(
+            site_id=page.site_id,
+            slug="docs",
+            title="Docs",
+            author_id=page.author_id,
+            status=PageStatus.PUBLISHED,
+        )
+        db.add(parent)
+        db.flush()
+        db.get(PageRevision, rev_id).parent_id = parent.id
+        parent_id = parent.id
+        db.commit()
+    client = admin_app.test_client()
+    _login(client)
+    base = f"/admin/sites/blog/pages/{page_id}/revisions/{rev_id}"
+    client.post(f"{base}/restore", data={"_csrf_token": csrf_token(client, path=base)})
+    with db_session_factory() as db:
+        page = db.get(Page, page_id)
+        assert (page.slug, page.parent_id) == ("about", parent_id)

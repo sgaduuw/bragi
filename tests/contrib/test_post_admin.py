@@ -1214,3 +1214,36 @@ def test_single_vs_bulk_audit_via_differs(
         )
         assert single_extra["via"] == "single"
         assert bulk_extra["via"] == "bulk"
+
+
+@pytest.mark.parametrize("path", ["new", "edit"])
+def test_saving_a_taken_slug_keeps_the_form_and_explains(
+    admin_app: Flask, db_session_factory: sessionmaker[Session], path: str
+) -> None:
+    with db_session_factory() as db:
+        hello = db.scalars(select(Post).where(Post.slug == "hello")).one()
+        other = Post(site_id=hello.site_id, slug="other", title="Other", author_id=hello.author_id)
+        db.add(other)
+        db.commit()
+        other_id = other.id
+        count = len(db.scalars(select(Post)).all())
+    url = "/admin/sites/blog/posts/" + ("new" if path == "new" else f"{other_id}/edit")
+    client = admin_app.test_client()
+    _login(client)
+    resp = client.post(
+        url,
+        data={
+            "title": "Typed title",
+            "slug": "hello",
+            "body_markdown": "Typed body",
+            "status": "draft",
+            "_csrf_token": csrf_token(client, path=url),
+        },
+    )
+    assert resp.status_code == 200
+    page = resp.get_data(as_text=True)
+    assert "already exists on this site" in page
+    assert "Typed title" in page and "Typed body" in page
+    with db_session_factory() as db:
+        assert len(db.scalars(select(Post)).all()) == count
+        assert db.get(Post, other_id).title == "Other"

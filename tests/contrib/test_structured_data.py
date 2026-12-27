@@ -321,3 +321,12 @@ def test_profile_page_shadowed_by_an_older_page_is_not_linked(
     _page(db_session, site, "ada", PageKind.PROFILE)
     assert _jsonld(_soup(client, "/ada/"))["@type"] == "WebPage"
     assert _soup(client, "/posts/one/").find("a", rel="author") is None
+
+
+def test_younger_page_with_the_profile_slug_changes_nothing(
+    client: FlaskClient, db_session: Session, site: Site
+) -> None:
+    _page(db_session, site, "ada", PageKind.PROFILE)
+    _page(db_session, site, "ada", PageKind.STATIC)
+    assert _jsonld(_soup(client, "/ada/"))["@type"] == "Person"
+    assert _jsonld(_soup(client, "/posts/one/"))["author"]["url"] == f"{BASE}/ada/"

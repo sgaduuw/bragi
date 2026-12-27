@@ -36,8 +36,10 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Post structured data includes the social image, and links the author to their profile page when they have one.
 - Résumé structured data uses types that exist. Each job has its role and dates, so past employers no longer read as current ones; degrees, which were attached in an invalid place, are left out.
 - Posts no longer link the author to a profile page that is offline because a parent page is a draft. Cached posts are refreshed when the author's name, bio or profile page changes.
-- Two published top-level pages with the same slug no longer make that address fail with a 500; the older page is shown.
+- Two published top-level pages that already share a slug no longer make that address fail with a server error; the older page is shown.
 - The author link on posts goes straight to `/` when the author's profile page is the home page, instead of through a redirect.
+- A slug that is already taken now gives a message instead of a server error when you create or save a post, promote a working copy, restore a revision, or move a page to another parent. Nothing is changed, and what you typed is kept. Before, promoting, restoring or moving could also leave two top-level pages with the same address, which then failed with a server error for visitors when both were published. If a site already has such a pair, change the slug of one of them.
+- Changing a page's slug in the Pages list only refuses slugs used under the same parent, like the page editor. Before, it refused slugs used anywhere on the site, and failed with a server error when several pages had the slug.
 
 ## [1.55.0] - 2026-12-08
 
