@@ -19,7 +19,7 @@
         "@type": "WebPage",
         "name": page.title,
         "url": canonical_url,
-        "dateModified": page.updated_at.isoformat() if page.updated_at else None,
+        "dateModified": page.updated_at | utc_iso,
         "author": {"@type": "Person", "name": author_name} if author_name else None,
         "publisher": {"@type": "Organization", "name": site.title} if site else None,
         "description": page.meta_description or page.body_excerpt or None,

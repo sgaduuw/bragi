@@ -23,11 +23,13 @@ zero-cost pass-through until somebody wires it.
 from __future__ import annotations
 
 import hashlib
-from datetime import UTC, datetime
+from datetime import datetime
 from email.utils import format_datetime, parsedate_to_datetime
 from typing import TYPE_CHECKING
 
 from flask import g
+
+from bragi.core.time import as_utc
 
 if TYPE_CHECKING:
     from flask import Request
@@ -53,13 +55,6 @@ def fold_site_mtime(last_modified: datetime | None) -> datetime | None:
     if last_modified is None:
         return site_mtime
     return max(last_modified, site_mtime)
-
-
-def _as_utc(dt: datetime) -> datetime:
-    """SQLite drops tzinfo on round-trip; the project convention is
-    that every stored timestamp is UTC, so naive datetimes get the
-    timezone reattached here rather than at every caller."""
-    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 # Named policies. Short browser cache + longer shared cache by
@@ -107,7 +102,7 @@ def etag_for(scope: str, identifier: object, updated_at: datetime | None) -> str
 
 def _http_date(dt: datetime) -> str:
     """Format `dt` as an HTTP-date (RFC 7231)."""
-    return format_datetime(_as_utc(dt), usegmt=True)
+    return format_datetime(as_utc(dt), usegmt=True)
 
 
 def maybe_304(
@@ -145,7 +140,7 @@ def maybe_304(
         except TypeError, ValueError:
             return None
         # Both sides at second precision for a meaningful compare.
-        lm = _as_utc(last_modified).replace(microsecond=0)
+        lm = as_utc(last_modified).replace(microsecond=0)
         if lm <= since.replace(microsecond=0):
             resp = make_response("", 304)
             resp.headers["ETag"] = etag

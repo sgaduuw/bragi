@@ -119,7 +119,9 @@ def published_page_at(db: Session, site_id: int, slugs: list[str]) -> Page | Non
     """The page delivery serves at the path `slugs`, or None.
 
     Walks slugs left-to-right, each step rooted at the previous
-    page's id. An unpublished ancestor breaks the chain.
+    page's id. An unpublished ancestor breaks the chain. The database
+    lets root pages share a slug (NULL parents never clash), so the
+    oldest one wins.
 
     Tree depth is small in practice (CMS pages rarely nest beyond
     2-3 levels), so a per-step query is fine; CONTEXT.md's mention
@@ -139,22 +141,21 @@ def published_page_at(db: Session, site_id: int, slugs: list[str]) -> Page | Non
             if parent_id is None
             else stmt.where(Page.parent_id == parent_id)
         )
-        page = db.execute(stmt).scalar_one_or_none()
+        page = db.scalars(stmt.order_by(Page.id).limit(1)).first()
         if page is None:
             return None
         parent_id = page.id
     return page
 
 
-def author_profile_url_for(db: Session, site: Site, author_id: int) -> str | None:
-    """Public URL of the author's profile page on `site`, or None.
+def author_profile_page_for(db: Session, site: Site, author_id: int) -> tuple[Page, str] | None:
+    """The author's profile page on `site` and its public path, or None.
 
     An "author page" is a `Page` of kind PROFILE owned by the user. Returns
-    the URL of the published one (lowest id if somehow more than one exists),
-    or None when the author has no published profile page. Lives in core so
+    the first one that delivery serves, or None. Lives in core so
     the post byline (contrib.post) can linkify without importing contrib.page.
     """
-    page = db.execute(
+    pages = db.scalars(
         select(Page)
         .where(
             Page.site_id == site.id,
@@ -162,10 +163,16 @@ def author_profile_url_for(db: Session, site: Site, author_id: int) -> str | Non
             Page.kind == PageKind.PROFILE,
             Page.status == PageStatus.PUBLISHED,
         )
-        .order_by(Page.id.asc())
-        .limit(1)
-    ).scalar_one_or_none()
-    return page_url_for(page, db=db) if page is not None else None
+        .order_by(Page.id)
+    )
+    for page in pages:
+        if site.home_page_id == page.id:
+            return page, "/"
+        path = page_url_for(page, db=db)
+        # Offline under a draft ancestor, or shadowed by a page at its address.
+        if published_page_at(db, site.id, path.strip("/").split("/")) is page:
+            return page, path
+    return None
 
 
 def page_path_preview(

@@ -26,6 +26,7 @@ from bragi.core.registry import Registry
 from bragi.core.render.markdown import install_app_renderer
 from bragi.core.render.transforms import TransformRegistry
 from bragi.core.themes import ThemeAwareLoader
+from bragi.core.time import utc_iso
 from bragi.plugins import create_plugin_manager
 from bragi.settings import assert_secret_key_safe, settings
 
@@ -149,6 +150,7 @@ def create_delivery_app() -> Flask:
     for bp in pm.hook.register_delivery_blueprint():
         app.register_blueprint(bp)
 
+    app.jinja_env.filters["utc_iso"] = utc_iso
     pm.hook.register_template_globals(env=app.jinja_env)
     pm.hook.register_markdown_transform(registry=md_transforms)
     pm.hook.register_html_transform(registry=html_transforms)

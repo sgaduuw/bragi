@@ -13,8 +13,8 @@
   {% if meta_description %}<meta property="og:description" content="{{ meta_description }}">{% endif %}
   {% if site %}<meta property="og:site_name" content="{{ site.title }}">{% endif %}
   {% if og_image_url %}<meta property="og:image" content="{{ og_image_url }}">{% endif %}
-  {% if post.published_at %}<meta property="article:published_time" content="{{ post.published_at.isoformat() }}">{% endif %}
-  {% if post.updated_at %}<meta property="article:modified_time" content="{{ post.updated_at.isoformat() }}">{% endif %}
+  {% if post.published_at %}<meta property="article:published_time" content="{{ post.published_at | utc_iso }}">{% endif %}
+  {% if post.updated_at %}<meta property="article:modified_time" content="{{ post.updated_at | utc_iso }}">{% endif %}
   <meta name="twitter:card" content="{{ 'summary_large_image' if og_image_url else 'summary' }}">
   <meta name="twitter:title" content="{{ _title }}">
   {% if meta_description %}<meta name="twitter:description" content="{{ meta_description }}">{% endif %}
@@ -29,8 +29,9 @@
         "@type": "BlogPosting",
         "headline": post.title,
         "url": canonical_url,
-        "datePublished": post.published_at.isoformat() if post.published_at else None,
-        "dateModified": (post.updated_at or post.published_at).isoformat() if (post.updated_at or post.published_at) else None,
+        "image": og_image_url,
+        "datePublished": post.published_at | utc_iso,
+        "dateModified": (post.updated_at or post.published_at) | utc_iso,
         "author": author_jsonld,
         "publisher": {"@type": "Organization", "name": site.title} if site else None,
         "description": post.meta_description or post.body_excerpt or None,
@@ -46,10 +47,10 @@
       {% if author_name %}<span class="byline">by {% if author_url %}<a href="{{ author_url }}" rel="author">{{ author_name }}</a>{% else %}{{ author_name }}{% endif %}</span>{% endif %}
       {% if post.published_at %}
         {% if author_name %} &middot; {% endif %}
-        Published <time datetime="{{ post.published_at.isoformat() }}">{{ post.published_at.strftime('%Y-%m-%d') }}</time>
+        Published <time datetime="{{ post.published_at | utc_iso }}">{{ post.published_at.strftime('%Y-%m-%d') }}</time>
       {% endif %}
       {% if updated_visible %}
-         &middot; Updated <time datetime="{{ post.updated_at.isoformat() }}">{{ post.updated_at.strftime('%Y-%m-%d') }}</time>
+         &middot; Updated <time datetime="{{ post.updated_at | utc_iso }}">{{ post.updated_at.strftime('%Y-%m-%d') }}</time>
       {% endif %}
       {% if reading_time %}
          &middot; <span class="reading-time">{{ reading_time }} min read</span>
@@ -101,7 +102,7 @@
     <li>
       <a href="{{ url_for_post(r) }}">{{ r.title }}</a>
       {% if r.published_at %}
-      <time datetime="{{ r.published_at.isoformat() }}" class="meta">
+      <time datetime="{{ r.published_at | utc_iso }}" class="meta">
         {{ r.published_at.strftime('%Y-%m-%d') }}
       </time>
       {% endif %}
