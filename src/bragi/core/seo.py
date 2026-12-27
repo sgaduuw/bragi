@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from sqlalchemy.orm import Session
 
@@ -109,7 +109,7 @@ def _same_page(a: str, b: str) -> bool:
     """Whether two absolute URLs reach the same page on this site.
 
     Ignores what the URL standard calls equivalent (scheme and host case,
-    the default port), credentials, fragments, and the trailing slash
+    the default port), percent-encoding, credentials, fragments, and the trailing slash
     delivery treats as optional. A different scheme or query is a
     different URL.
     """
@@ -117,7 +117,7 @@ def _same_page(a: str, b: str) -> bool:
     def key(url: str) -> tuple[object, ...]:
         parts = urlsplit(url)
         port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
-        return parts.scheme, parts.hostname, port, parts.path.rstrip("/"), parts.query
+        return parts.scheme, parts.hostname, port, unquote(parts.path).rstrip("/"), parts.query
 
     try:
         return key(a) == key(b)

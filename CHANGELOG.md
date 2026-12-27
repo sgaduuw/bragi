@@ -30,6 +30,11 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Plugin API: `SearchHit` has an optional `url`, which the search view fills in from the content type. Search backends leave it unset; theme overrides of `delivery/_search_results.html` should link to `hit.url` instead of building an address from the slug.
 
 ### Fixed
+- Posts and pages imported from WordPress with a non-ASCII slug (`caf%c3%a9`) can be opened at their own address. They gave a 404, also from the blog index, the feed and the sitemap. The importer now stores such slugs and old permalinks decoded (`café`), and a migration converts existing ones. Their feed entries get a new id, so feed readers may show them once more. The importer and the migration leave a slug encoded when its decoded form is already taken, and the importer warns about it: change the encoded slug in the editor to make that item reachable. The migration also leaves an item with a working copy alone: change the slug in the working copy and promote it.
+- `[text](post:<slug>)` and `[text](page:<slug>)` links find slugs with non-ASCII characters.
+- The Tags list and the analytics pages no longer link to the public site when the site is inactive. Analytics also no longer links to the admin's own address when a site has no canonical URL.
+- The post and page editors refuse a status that does not exist instead of saving it.
+- Incoming webmentions are attached to posts with a non-ASCII slug.
 - **Sign in with GitHub** works. Before, the button and the **Link** button in Connections always gave a server error. Only a GitHub account that a user linked from Connections can sign in, and only while that user is active. Signing in never creates a user. bragi no longer asks GitHub for your email addresses.
 - Cancelling on GitHub, or GitHub not answering, returns to the login page or Connections with a message.
 - Signing in no longer inherits a forced password change from the user who was signed in before in the same browser.

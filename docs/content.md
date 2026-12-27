@@ -299,7 +299,9 @@ in place rather than duplicating them.
   the first user. Permalinks captured at export time become 301
   redirects to the bragi canonical (posts resolve through the
   site's `post_index` page; pages resolve through the static-page
-  chain). Idempotency keys on `(site_id, source_id)` via
+  chain). Percent-encoded post and page slugs (`caf%c3%a9`) are
+  stored decoded (`café`), unless another post or sibling page already
+  has that slug. Idempotency keys on `(site_id, source_id)` via
   `wp:post_id`. CLI: `bragi import wordpress --site <slug> [--author <email>] [--dry-run] <wxr.xml>`.
 - **LinkedIn** (`bragi.contrib.import_linkedin`). Reads the
   seven resume-relevant CSVs in LinkedIn's "Download your data"

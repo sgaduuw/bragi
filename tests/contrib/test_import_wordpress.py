@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from bragi.apps.delivery import create_delivery_app
 from bragi.contrib.import_wordpress.importer import apply, detect, plan
 from bragi.contrib.import_wordpress.loader import load_export, looks_like_wordpress
 from bragi.core.models.page import Page, PageStatus
@@ -336,6 +337,39 @@ def test_apply_inserts_permalink_redirects(
     for r in rows:
         assert r.source == RedirectSource.IMPORT_WORDPRESS
         assert r.status_code == 301
+
+
+def test_imported_non_ascii_addresses_work(
+    tmp_path: Path,
+    site_id: int,
+    db_session_factory: sessionmaker[Session],
+    patched_session_locals: sessionmaker[Session],
+) -> None:
+    """WordPress exports non-ASCII slugs and permalinks percent-encoded."""
+    p = _make_export(
+        tmp_path,
+        [
+            _item(post_id="1", slug="caf%c3%a9", link="https://blog.example.com/2024/caf%C3%A9/"),
+            _item(
+                post_id="2",
+                slug="%c3%bcber",
+                post_type="page",
+                link="https://blog.example.com/wp/%C3%BCber/",
+            ),
+        ],
+    )
+    site = _detached_site(db_session_factory, site_id)
+    apply(p, site, {})
+    again = apply(p, site, {})
+    assert (again.counts["posts_updated"], again.redirects_inserted) == (1, 0)
+    with db_session_factory() as db:
+        assert db.scalars(select(Post.slug)).all() == ["caf\u00e9"]
+        assert "\u00fcber" in db.scalars(select(Page.slug)).all()
+    client = create_delivery_app().test_client()
+    for old, new in (("/2024/caf%C3%A9/", "/posts/caf%C3%A9/"), ("/wp/%C3%BCber/", "/%C3%BCber/")):
+        moved = client.get(old, base_url="https://blog.example.com")
+        assert (moved.status_code, moved.location) == (301, new)
+        assert client.get(new, base_url="https://blog.example.com").status_code == 200
 
 
 def test_apply_is_idempotent_via_source_id(

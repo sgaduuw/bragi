@@ -868,6 +868,9 @@ def new_page(site_slug: str) -> ResponseReturnValue:
         if not form["title"] or not form["slug"]:
             flash("Title and slug are required.", "error")
             return _render_page_form(db, site, None, form, parents)
+        if form["status"] not in _VALID_PAGE_STATUSES:
+            flash("Unknown status. Choose one from the list.", "error")
+            return _render_page_form(db, site, None, form, parents)
 
         new_kind = str(form["kind"])
         if new_kind not in _SELECTABLE_PAGE_KINDS:
@@ -1137,6 +1140,9 @@ def edit_page(site_slug: str, page_id: int) -> ResponseReturnValue:
             return _render_page_form(db, site, page, form, parents)
         if not form["title"] or not form["slug"]:
             flash("Title and slug are required.", "error")
+            return _render_page_form(db, site, page, form, parents)
+        if form["status"] not in _VALID_PAGE_STATUSES:
+            flash("Unknown status. Choose one from the list.", "error")
             return _render_page_form(db, site, page, form, parents)
         new_kind = str(form["kind"])
         if new_kind not in _SELECTABLE_PAGE_KINDS:

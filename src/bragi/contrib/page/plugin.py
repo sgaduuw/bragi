@@ -82,18 +82,15 @@ def _resolve_internal_page_link(key: str, site_id: int) -> InternalLinkResolutio
     a slug. Site-scoped. The returned href is the page's effective
     URL (which may be `/` if the page has been promoted home).
     """
-    int_id: int | None
-    try:
-        int_id = int(key)
-    except ValueError:
-        int_id = None
+    int_id = int(key) if key.isascii() and key.isdigit() else None
     with SessionLocal() as db:
         stmt = select(Page).where(Page.site_id == site_id)
         if int_id is not None:
             stmt = stmt.where(or_(Page.id == int_id, Page.slug == key))
         else:
             stmt = stmt.where(Page.slug == key)
-        page = db.execute(stmt).scalar_one_or_none()
+        # Pages under different parents can share a slug.
+        page = db.scalars(stmt.order_by(Page.id).limit(1)).first()
         if page is None:
             return None
         href = _effective_url_for_page(page)

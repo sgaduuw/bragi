@@ -40,7 +40,7 @@ import re
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from markdownify import markdownify
 from sqlalchemy import select
@@ -103,7 +103,7 @@ def _link_path(link: str) -> str | None:
     `<link>` carries the full URL with the source domain; we only
     want the path for the redirect-source row so the redirect
     matches whatever host the imported site eventually serves
-    on.
+    on. Decoded, because that is how request paths are matched.
     """
     if not link:
         return None
@@ -111,7 +111,7 @@ def _link_path(link: str) -> str | None:
         parsed = urlparse(link)
     except ValueError:
         return None
-    path = parsed.path or "/"
+    path = unquote(parsed.path) or "/"
     if not path.startswith("/"):
         path = "/" + path
     return path
@@ -213,7 +213,9 @@ def apply(path: Any, site: Any, options: dict[str, Any]) -> ImportResult:
             excerpt = _compute_excerpt(item, body_md)
             resolved_author = _resolve_author(db, data, item, author_id, warnings, warned_multi)
             tags = _attach_terms(item, tag_lookup)
-            post, created = _upsert_post(db, site_id, item, tags, resolved_author, body_md, excerpt)
+            post, created = _upsert_post(
+                db, site_id, item, tags, resolved_author, body_md, excerpt, warnings
+            )
             if created:
                 posts_created += 1
             else:
@@ -240,7 +242,7 @@ def apply(path: Any, site: Any, options: dict[str, Any]) -> ImportResult:
             excerpt = _compute_excerpt(item, body_md)
             resolved_author = _resolve_author(db, data, item, author_id, warnings, warned_multi)
             page, created = _upsert_page(
-                db, site_id, item, parents_by_wp_id, resolved_author, body_md, excerpt
+                db, site_id, item, parents_by_wp_id, resolved_author, body_md, excerpt, warnings
             )
             parents_by_wp_id[item["post_id"]] = page.id
             if created:

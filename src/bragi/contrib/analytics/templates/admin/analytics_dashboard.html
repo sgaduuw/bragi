@@ -48,7 +48,7 @@
                  hx-get="{{ url_for('analytics_admin.page_detail', site_slug=site_slug, path=p.path) }}"
                  hx-target="#page-trend"
                  hx-swap="innerHTML">{{ p.title or p.path }}</a></td>
-          <td><a href="{{ site_base }}{{ p.path }}" target="_blank" rel="noopener"><code>{{ p.path }}</code></a></td>
+          <td>{% if site_base %}<a href="{{ site_base }}{{ p.path }}" target="_blank" rel="noopener"><code>{{ p.path }}</code></a>{% else %}<code>{{ p.path }}</code>{% endif %}</td>
           <td>{{ p.count }}</td>
         </tr>
         {% endfor %}

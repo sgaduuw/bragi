@@ -228,7 +228,7 @@ def list_analytics(site_slug: str) -> ResponseReturnValue:
         total_30d=total_30d,
         top_pages=top_pages,
         top_referrers=top_referrers,
-        site_base=base,
+        site_base=base if site.active else "",
         window=WINDOW_DAYS,
     )
 
@@ -289,6 +289,6 @@ def page_detail(site_slug: str) -> ResponseReturnValue:
         title=title,
         trend=trend,
         total=total,
-        site_base=base,
+        site_base=base if site.active else "",
         window=WINDOW_DAYS,
     )

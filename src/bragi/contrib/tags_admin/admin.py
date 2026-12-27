@@ -105,12 +105,13 @@ def list_tags(site_slug: str) -> ResponseReturnValue:
         # the admin page resolves against the admin host and 404s. Prefix
         # the delivery origin (dev: `delivery_base_url`; prod: the site's
         # own `canonical_url`), matching the working-copy preview link.
-        # Empty origin -> no public link (same as no post_index).
+        # Empty origin -> no public link (same as no post_index). Delivery
+        # serves active sites only.
         delivery_origin = (settings.delivery_base_url or site.canonical_url or "").rstrip("/")
 
         def _public_url(slug: str) -> str | None:
             path = tag_url_for(site, slug)
-            return f"{delivery_origin}{path}" if delivery_origin and path else None
+            return f"{delivery_origin}{path}" if site.active and delivery_origin and path else None
 
         entries = [
             {"tag": tag, "count": count, "public_url": _public_url(tag.slug)} for tag, count in rows
