@@ -319,6 +319,9 @@ def test_reimport_leaves_a_page_in_place_when_its_new_parent_has_that_slug(
         ],
         # A prefix rule that leads below its own source.
         [("/x%c3%a9/", "/x%c3%a9/new/", {"match_type": "prefix"})],
+        # Its own address, with a query or another scheme.
+        [("/x%c3%a9/", "/x%c3%a9/?a=1", {})],
+        [("/x%c3%a9/", "http://t.example/x%c3%a9/", {})],
     ],
 )
 def test_migration_closes_no_loop(
@@ -353,6 +356,32 @@ def test_migration_decodes_rules_that_close_no_loop(
         add(Redirect, source_path=source, target=target, **extra)
     migrate()
     assert _status(path) == expected
+
+
+def test_migration_ignores_what_another_site_leads_to(
+    site: Site,
+    add: Add,
+    migrate: Callable[[], None],
+    file_db_session_factory: sessionmaker[Session],
+) -> None:
+    add(Redirect, source_path="/a%c3%a9/", target="/b/")
+    with file_db_session_factory() as db:
+        other = make_test_site(
+            db, slug="o", hostname="o.example", title="O", owner_user_id=site.owner_user_id
+        )
+        db.add(Redirect(site_id=other.id, source_path="/c/", target="/a\u00e9/"))
+        db.commit()
+    migrate()
+    assert _status("/a%C3%A9/") == 301
+
+
+@KINDS
+def test_plain_reimport_warns_about_nothing(
+    site: Site, tmp_path: Path, model: Any, kind: str
+) -> None:
+    export = _make_export(tmp_path, [_item(post_id="1", slug=ENCODED, post_type=kind)])
+    apply(export, site, {})
+    assert apply(export, site, {}).warnings == []
 
 
 @pytest.mark.parametrize(("model", "prefix"), [(Post, "post"), (Page, "page")])
