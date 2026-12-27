@@ -74,20 +74,22 @@
       <h2>Experience</h2>
       {% for pos in resume.experience %}
         <article class="position" id="position-{{ pos.id }}"
-                 itemprop="worksFor" itemscope itemtype="https://schema.org/Organization">
+                 itemprop="worksFor" itemscope itemtype="https://schema.org/EmployeeRole">
+          {%- set role %}<span class="role" itemprop="roleName">{{ pos.role }}</span>{% endset %}
+          {%- set company %}<span itemprop="worksFor" itemscope itemtype="https://schema.org/Organization"><span itemprop="name">{{ pos.company }}</span>{% if pos.location %}<meta itemprop="location" content="{{ pos.location }}">{% endif %}</span>{% endset %}
           <h3>
             {% if resume.lead_with_role %}
-              <span class="role">{{ pos.role }}</span><span class="sep"> — </span><span itemprop="name">{{ pos.company }}</span>
+              {{ role }}<span class="sep"> — </span>{{ company }}
             {% else %}
-              <span itemprop="name">{{ pos.company }}</span><span class="sep"> — </span><span class="role">{{ pos.role }}</span>
+              {{ company }}<span class="sep"> — </span>{{ role }}
             {% endif %}
           </h3>
           <p class="meta">
-            {% if pos.location %}<span itemprop="location">{{ pos.location }}</span> · {% endif %}
-            {% if pos.start_date %}<time datetime="{{ pos.start_date }}">{{ pos.start_date }}</time>{% endif %}
+            {% if pos.location %}{{ pos.location }} · {% endif %}
+            {% if pos.start_date %}<time itemprop="startDate" datetime="{{ pos.start_date }}">{{ pos.start_date }}</time>{% endif %}
             {% if pos.start_date or pos.end_date %} – {% endif %}
             {% if pos.end_date %}
-              <time datetime="{{ pos.end_date }}">{{ pos.end_date }}</time>
+              <time itemprop="endDate" datetime="{{ pos.end_date }}">{{ pos.end_date }}</time>
             {% elif pos.start_date %}
               <span>Present</span>
             {% endif %}

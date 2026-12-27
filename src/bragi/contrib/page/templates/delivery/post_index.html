@@ -29,7 +29,7 @@
   <li>
     <h2><a href="{{ url_for_post(post) }}">{{ post.title }}</a></h2>
     {% if post.published_at %}
-      <time datetime="{{ post.published_at.isoformat() }}" class="meta">
+      <time datetime="{{ post.published_at | utc_iso }}" class="meta">
         {{ post.published_at.strftime('%Y-%m-%d') }}
       </time>
     {% endif %}

@@ -57,3 +57,16 @@ def to_naive_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value
     return value.astimezone(UTC).replace(tzinfo=None)
+
+
+def as_utc(dt: datetime) -> datetime:
+    """Reattach the timezone the database drops from a stored timestamp."""
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
+def utc_iso(dt: datetime | None) -> str | None:
+    """ISO 8601 with offset, for machine-readable output (Jinja filter).
+
+    Without the offset, a reader assumes a timezone of its own.
+    """
+    return as_utc(dt).isoformat() if dt else None

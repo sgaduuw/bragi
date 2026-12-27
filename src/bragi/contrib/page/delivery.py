@@ -77,6 +77,9 @@ from bragi.core.url import (
 
 DEFAULT_POSTS_PER_PAGE = 10
 
+# Bump when the page or resume markup changes shape, like ARCHIVE_ETAG_VERSION.
+PAGE_ETAG_VERSION = "v2"
+
 DEFAULT_PINNED_AUTOADVANCE_SECONDS = 7
 
 
@@ -132,7 +135,7 @@ def _posts_per_page(site: Site) -> int:
 def _render_static_page(page: Page) -> Response:
     """Render a STATIC page using the page content-type Spec."""
     last_modified = fold_site_mtime(page.updated_at)
-    etag = etag_for("page", page.id, last_modified)
+    etag = etag_for("page", f"{PAGE_ETAG_VERSION}|{page.id}", last_modified)
     not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
     if not_modified is not None:
         return not_modified

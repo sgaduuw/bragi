@@ -14,6 +14,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Themes that override `delivery/post.html` or `delivery/post_index.html` need to add these links themselves, from `tag_links` (label and address pairs) and `archive_url`.
 
 ### Changed
+- Theme overrides of delivery templates should write dates as `{{ post.published_at | utc_iso }}` instead of calling `.isoformat()`, which leaves out the timezone.
 - Plugin API: `SearchHit` has an optional `url`, which the search view fills in from the content type. Search backends leave it unset; theme overrides of `delivery/_search_results.html` should link to `hit.url` instead of building an address from the slug.
 
 ### Fixed
@@ -31,6 +32,10 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The "Tag URL segment" setting ignores `archive` and `page`, which clash with the archive and pagination, and uses `tag` instead. A site using either will see its tag pages move to `tag`, without redirects.
 - Archive links work when the page is opened without a trailing slash.
 - IndexNow submits the home page as `/` instead of its slug address, which only redirects.
+- Dates in post and page structured data, `article:*` tags and `<time>` elements state their timezone (UTC). Without it, Google assumed its own.
+- Post structured data includes the social image, and links the author to their profile page when they have one.
+- Résumé structured data uses types that exist. Each job has its role and dates, so past employers no longer read as current ones; degrees, which were attached in an invalid place, are left out.
+- The author link on posts goes straight to `/` when the author's profile page is the home page, instead of through a redirect.
 
 ## [1.55.0] - 2026-12-08
 

@@ -27,6 +27,7 @@ from bragi.api import (
 )
 from bragi.contrib.page.admin import bp as page_admin_bp
 from bragi.contrib.page.delivery import (
+    PAGE_ETAG_VERSION,
     _render_profile_page,
     render_or_redirect_post_index,
     render_post_index_page,
@@ -341,7 +342,7 @@ def resolve_home(site: Any) -> Response | None:
         # settings / title / theme / nav change busts the home cache too (the
         # home page is the most-visited URL). See core.cache.fold_site_mtime.
         last_modified = fold_site_mtime(page.updated_at)
-        etag = etag_for("page", page.id, last_modified)
+        etag = etag_for("page", f"{PAGE_ETAG_VERSION}|{page.id}", last_modified)
         not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
         if not_modified is not None:
             return not_modified

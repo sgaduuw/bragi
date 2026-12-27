@@ -146,11 +146,11 @@ def published_page_at(db: Session, site_id: int, slugs: list[str]) -> Page | Non
     return page
 
 
-def author_profile_url_for(db: Session, site: Site, author_id: int) -> str | None:
-    """Public URL of the author's profile page on `site`, or None.
+def author_profile_page_for(db: Session, site: Site, author_id: int) -> tuple[Page, str] | None:
+    """The author's profile page on `site` and its public path, or None.
 
     An "author page" is a `Page` of kind PROFILE owned by the user. Returns
-    the URL of the published one (lowest id if somehow more than one exists),
+    the published one (lowest id if somehow more than one exists),
     or None when the author has no published profile page. Lives in core so
     the post byline (contrib.post) can linkify without importing contrib.page.
     """
@@ -165,7 +165,9 @@ def author_profile_url_for(db: Session, site: Site, author_id: int) -> str | Non
         .order_by(Page.id.asc())
         .limit(1)
     ).scalar_one_or_none()
-    return page_url_for(page, db=db) if page is not None else None
+    if page is None:
+        return None
+    return page, "/" if site.home_page_id == page.id else page_url_for(page, db=db)
 
 
 def page_path_preview(

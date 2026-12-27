@@ -45,8 +45,8 @@ from bragi.core.models.user import User
 from bragi.core.profiles import ProfileView, profile_jsonld, profile_view
 from bragi.core.render.reading_time import reading_time_minutes
 from bragi.core.render.toc import build_toc_html
-from bragi.core.seo import effective_metadata
-from bragi.core.url import author_profile_url_for, post_url_for, tag_url_for
+from bragi.core.seo import canonical_url_for, effective_metadata
+from bragi.core.url import author_profile_page_for, post_url_for, tag_url_for
 
 # Re-publishing within this window of the initial publish doesn't
 # count as a meaningful "updated" event; suppresses noisy "updated
@@ -136,6 +136,7 @@ def _render_post(post: Any, _request: Any) -> str:
     author_name: str | None = None
     author_profile: ProfileView | None = None
     author_url: str | None = None
+    author_canonical: str | None = None
     related: list[Post] = []
     tag_links: list[tuple[str, str | None]] = []
     with SessionLocal() as db:
@@ -148,7 +149,12 @@ def _render_post(post: Any, _request: Any) -> str:
                 # Link the byline to the author's profile page when they
                 # have a published one on this site.
                 if site is not None:
-                    author_url = author_profile_url_for(db, site, post.author_id)
+                    found = author_profile_page_for(db, site, post.author_id)
+                    if found is not None:
+                        profile_page, author_url = found
+                        author_canonical = canonical_url_for(
+                            item=profile_page, site=site, public_path=author_url
+                        )
         if site is not None:
             tag_links = [
                 (tag.label, tag_url_for(site, tag.slug, db=db))
@@ -179,7 +185,7 @@ def _render_post(post: Any, _request: Any) -> str:
         author_url=author_url,
         author_profile=author_profile,
         show_author_bio=show_author_bio,
-        author_jsonld=profile_jsonld(author_profile, None) if author_profile else None,
+        author_jsonld=profile_jsonld(author_profile, author_canonical) if author_profile else None,
         reading_time=reading_time_minutes(post.body_markdown or ""),
         updated_visible=updated_visible,
         metadata=metadata,

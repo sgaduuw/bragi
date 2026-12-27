@@ -156,7 +156,7 @@ def test_full_resume_renders_all_sections_with_microdata(
     assert parsed["@type"] == "Person"
     assert parsed["name"] == "Eelco Wesemann"
     assert parsed["jobTitle"] == "Platform Engineer"
-    assert parsed["worksFor"][0]["name"] == "Logius"
+    assert parsed["worksFor"][0]["worksFor"]["name"] == "Logius"
     assert parsed["alumniOf"][0]["name"] == "Hogeschool Utrecht"
 
     # Project linked to position: annotation + anchor link
