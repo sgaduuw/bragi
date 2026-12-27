@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from sqlalchemy.orm import Session
 
@@ -103,6 +104,61 @@ class EffectiveMetadata:
     image_source: str
 
 
+def _same_page(a: str, b: str) -> bool:
+    """Whether two absolute URLs reach the same page on this site.
+
+    Ignores what the URL standard calls equivalent (scheme and host case,
+    the default port), credentials, fragments, and the trailing slash
+    delivery treats as optional. A different scheme or query is a
+    different URL.
+    """
+
+    def key(url: str) -> tuple[object, ...]:
+        parts = urlsplit(url)
+        port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+        return parts.scheme, parts.hostname, port, parts.path.rstrip("/"), parts.query
+
+    try:
+        return key(a) == key(b)
+    except ValueError:  # Legacy overrides can be malformed.
+        return False
+
+
+def canonical_url_for(
+    *, item: Any, site: Site | None, public_path: str | None, page_kind: str | None = None
+) -> str | None:
+    """The canonical URL `item`'s page declares, or None without an absolute address.
+
+    An override that is only another spelling of the page's own address
+    yields that address, so the head, sitemap and IndexNow repeat one
+    clean string and never the operator's raw text. Blog indexes always
+    self-canonicalize, so a stored override is ignored there. `getattr`
+    because third-party content types need no SEO columns.
+    """
+    own = f"{site.base_url}{public_path}" if site and site.canonical_url and public_path else None
+    override = None if page_kind == "post_index" else getattr(item, "canonical_url", None)
+    if override and not (own and _same_page(override, own)):
+        return str(override)
+    return own
+
+
+def indexable_url(*, item: Any, site: Site, public_path: str | None) -> str | None:
+    """The URL to advertise to search engines for `item`, or None to stay silent.
+
+    None when the page says noindex, declares another page canonical, or has
+    no absolute address. Anything that announces a URL (sitemap, IndexNow)
+    must ask here rather than join `base_url` and a path itself, so it can
+    never contradict the page's own head. Publication status is the
+    caller's concern.
+    """
+    if getattr(item, "noindex", False):
+        return None
+    canonical = canonical_url_for(
+        item=item, site=site, public_path=public_path, page_kind=getattr(item, "kind", None)
+    )
+    return canonical if canonical == f"{site.base_url}{public_path}" else None
+
+
 def effective_metadata(
     *,
     item: MetadataItem,
@@ -120,11 +176,11 @@ def effective_metadata(
         description = profile.bio_text
         description_source = "Author profile biography"
     description = description or item.body_excerpt or None
-    automatic = page_kind == "post_index"
-    canonical = None if automatic else item.canonical_url or None
-    canonical_source = "Canonical override" if canonical else "Public address"
-    if not canonical and site and site.canonical_url and public_path:
-        canonical = f"{site.base_url}{public_path}"
+    canonical = canonical_url_for(
+        item=item, site=site, public_path=public_path, page_kind=page_kind
+    )
+    overridden = page_kind != "post_index" and item.canonical_url
+    canonical_source = "Canonical override" if overridden else "Public address"
     image = featured_image_url_for(item=item, site=site, db=db)
     image_source = "Featured image" if item.featured_image_id else "Site default image"
     if page_kind == "profile" and profile and profile.avatar_url:

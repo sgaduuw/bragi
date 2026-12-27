@@ -10,10 +10,19 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The post and page editors link to **Revisions**, which previously could only be reached by typing the address.
 - `NavItem.permission` accepts the site roles `"author"`, `"editor"` and `"admin"`, and `AdminNotice` has a matching `cta_permission`, so plugins can hide links from people who cannot open them.
 
+### Changed
+- Plugin API: `SearchHit` has an optional `url`, which the search view fills in from the content type. Search backends leave it unset; theme overrides of `delivery/_search_results.html` should link to `hit.url` instead of building an address from the slug.
+
 ### Fixed
 - A post or page with a working copy now says so: its editor and its row in the list link to the copy, and the staging button reads "Replace working copy with these edits" and asks first. Before, staging again silently discarded the edits already staged.
 - The admin menu and notices no longer link people to pages that refuse them. Site settings shows only for superusers; Tags, 404s and Import only for editors and up; notices keep their text but drop the link.
 - Superusers see deactivated sites in the Sites list again, so a site can be reactivated.
+- Search results link to the real address of each post and page. They pointed at `/posts/<slug>/` and `/pages/<slug>/`, which returned 404 for pages, for blogs at another address, and for dated permalinks.
+- The search page shows the site's header, navigation, footer and language like every other page, and is marked noindex.
+- `sitemap.xml` leaves out posts and pages that are marked noindex or name another page as canonical, and lists the address the page itself declares. Imported posts that still name an old address as canonical therefore drop out; clear the canonical URL field to list them again. A site without a canonical URL gets an empty sitemap instead of invalid relative addresses.
+- IndexNow no longer submits posts and pages that are marked noindex or name another page as canonical. Marking a published item noindex, pointing it at another page, undoing either, or unpublishing it still sends a ping so search engines notice, unless that save skips the redirect or makes the item Unlisted.
+- A canonical URL override that is only another spelling of the page's own address (letter case, `:443`, a missing trailing slash, credentials) now shows as that address in the page head, instead of exactly as typed.
+- IndexNow submits the home page as `/` instead of its slug address, which only redirects.
 
 ## [1.55.0] - 2026-12-08
 

@@ -356,7 +356,8 @@ def _render_post_form(
 def _post_snapshot(post: Post) -> dict[str, object]:
     """The before/after field set every post mutation hands to
     `on_post_updated` (slug/title/status changes drive auto-301s and
-    the publish lifecycle). Read into a plain dict so the snapshot
+    the publish lifecycle; noindex/canonical changes drive IndexNow
+    re-crawls). Read into a plain dict so the snapshot
     survives the session close.
     """
     return {
@@ -366,6 +367,8 @@ def _post_snapshot(post: Post) -> dict[str, object]:
         "scheduled_for": post.scheduled_for.isoformat() if post.scheduled_for else None,
         "is_pinned": post.is_pinned,
         "pinned_until": post.pinned_until.isoformat() if post.pinned_until else None,
+        "noindex": post.noindex,
+        "canonical_url": post.canonical_url,
     }
 
 

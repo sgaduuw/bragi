@@ -35,6 +35,7 @@ from bragi.contrib.page.delivery import bp as page_delivery_bp
 from bragi.core.cache import attach_validators, etag_for, fold_site_mtime, maybe_304
 from bragi.core.db import SessionLocal
 from bragi.core.models.page import Page, PageKind, PageStatus
+from bragi.core.models.site import Site
 from bragi.core.models.user import User
 from bragi.core.seo import effective_metadata
 from bragi.core.url import page_url_for
@@ -61,7 +62,12 @@ def _effective_url_for_page(page: Page) -> str:
     parent chain via `page_url_for`.
     """
     site = g.get("site")
-    if site is not None and getattr(site, "home_page_id", None) == page.id:
+    if site is None:
+        # Admin app: no site_resolver populates `g`, but lifecycle hooks
+        # (IndexNow) still need the address the page's head declares.
+        with SessionLocal() as db:
+            site = db.get(Site, page.site_id)
+    if site is not None and site.home_page_id == page.id:
         return "/"
     return page_url_for(page)
 
