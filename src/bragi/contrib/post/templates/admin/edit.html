@@ -11,7 +11,17 @@
 {% if is_edit and not is_wc %}
 <p style="margin-top: -0.5em; color: #666;">
   <a href="{{ url_for('internal_links_admin.backlinks', target_type='post', target_id=post.id) }}">Backlinks &raquo;</a>
+  &middot; <a href="{{ url_for('post_admin.list_revisions', post_id=post.id) }}">Revisions &raquo;</a>
 </p>
+{% if can_stage and has_working_copy %}
+<div class="banner banner--info">
+  <p>
+    <strong>This post has a working copy with staged edits.</strong>
+    This editor shows the live post, not those edits.
+    <a href="{{ url_for('post_admin.post_working_copy_editor', post_id=post.id) }}">Open the working copy &raquo;</a>
+  </p>
+</div>
+{% endif %}
 {% endif %}
 
 {% if is_wc %}
@@ -199,10 +209,11 @@
        SAME form with its own `formaction` carries the typed body/title/
        tags/etc. to stage_post; a separate form (illegal to nest) would
        submit none of it. #}
-    {% if is_published_live %}
+    {% if is_published_live and can_stage %}
     <button type="submit" class="btn"
+            {% if has_working_copy %}onclick="return confirm('Replace the existing working copy? The edits staged in it will be lost.');"{% endif %}
             formaction="{{ url_for('post_admin.stage_post', post_id=post.id) }}">
-      Stage edits (working copy)
+      {% if has_working_copy %}Replace working copy with these edits{% else %}Stage edits (working copy){% endif %}
     </button>
     {% endif %}
     <a href="{{ url_for('post_admin.list_posts') }}" class="btn secondary">Cancel</a>

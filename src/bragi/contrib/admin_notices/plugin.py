@@ -35,6 +35,7 @@ def admin_notices(site: Any) -> list[AdminNotice]:
                 cta_label="Site settings",
                 cta_endpoint="site_admin.edit_site",
                 cta_endpoint_kwargs={"site_id": site.id},
+                cta_permission="superuser",
                 dismissible=False,
             )
         )

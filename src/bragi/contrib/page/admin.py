@@ -60,7 +60,7 @@ from bragi.core.models.page_revision import PageRevision
 from bragi.core.models.page_working_copy import PageWorkingCopy
 from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.site import Site
-from bragi.core.permissions import require_role, resolve_site_or_abort
+from bragi.core.permissions import has_role, require_role, resolve_site_or_abort
 from bragi.core.render.markdown import make_excerpt, render_markdown
 from bragi.core.renditions import (
     featured_image_thumb_key as _featured_image_thumb_key,
@@ -600,6 +600,7 @@ def _render_page_form(
         metadata = effective_metadata(
             item=candidate, site=site, public_path=path, db=db, page_kind=kind, profile=profile
         )
+    existing_copy = None if is_working_copy or page is None else _wc_for_page(db, site.id, page.id)
     return render_template(
         "admin/page_edit.html",
         page=page,
@@ -611,9 +612,10 @@ def _render_page_form(
         metadata_kind=kind,
         metadata_unsaved=request.method == "POST",
         metadata_image_src=metadata_image_src(metadata.image_url) if metadata else None,
-        edit_token=editor_token(
-            page, None if is_working_copy or page is None else _wc_for_page(db, site.id, page.id)
-        ),
+        edit_token=editor_token(page, existing_copy),
+        # Every working-copy route needs the editor role.
+        can_stage=has_role("editor", site.id),
+        has_working_copy=existing_copy is not None,
         parents=parents,
         site=site,
         slug_full_path=slug_full_path,
@@ -786,6 +788,7 @@ def list_pages(site_slug: str) -> ResponseReturnValue:
             )
             for p in pages
         }
+        working_copy_ids = _working_copy_page_ids(db, site.id)
     if wants_partial():
         return render_template(
             "admin/_page_list_table.html",
@@ -793,6 +796,7 @@ def list_pages(site_slug: str) -> ResponseReturnValue:
             site=site,
             page_paths=page_paths,
             page_parent_choices=page_parent_choices,
+            working_copy_ids=working_copy_ids,
         )
     return render_template(
         "admin/page_list.html",
@@ -800,6 +804,7 @@ def list_pages(site_slug: str) -> ResponseReturnValue:
         site=site,
         page_paths=page_paths,
         page_parent_choices=page_parent_choices,
+        working_copy_ids=working_copy_ids,
     )
 
 
@@ -1335,6 +1340,18 @@ def edit_page(site_slug: str, page_id: int) -> ResponseReturnValue:
 # stays untouched. Editing a working copy fires NO lifecycle hooks
 # (nothing is live) and never mutates the live `Page`.
 # ============================================================
+
+
+def _working_copy_page_ids(db: Session, site_id: int) -> set[int]:
+    """Page ids whose list row links to a working copy.
+
+    Empty below editor: the working-copy routes would refuse the link.
+    """
+    if not has_role("editor", site_id):
+        return set()
+    return set(
+        db.scalars(select(PageWorkingCopy.page_id).where(PageWorkingCopy.site_id == site_id))
+    )
 
 
 def _wc_for_page(db: Session, site_id: int, page_id: int) -> PageWorkingCopy | None:

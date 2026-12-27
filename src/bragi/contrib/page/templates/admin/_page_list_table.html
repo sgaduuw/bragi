@@ -31,6 +31,9 @@
       {% include "admin/_page_menu_order_cell.html" %}
       <td>{{ page.updated_at.strftime('%Y-%m-%d') }}</td>
       <td>
+        {% if page.id in working_copy_ids %}
+        <a href="{{ url_for('page_admin.working_copy_editor', page_id=page.id) }}">Working copy</a>
+        {% endif %}
         <form method="post"
               action="{{ url_for('page_admin.delete_page', page_id=page.id) }}"
               onsubmit="return confirm('Delete this page?');"

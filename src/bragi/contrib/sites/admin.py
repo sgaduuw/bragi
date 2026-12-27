@@ -355,8 +355,9 @@ def _sync_renditions_for_theme(
 def list_sites() -> ResponseReturnValue:
     """List sites the active user can act on.
 
-    Superusers see every active site; everyone else sees sites
-    they own plus sites they hold a role on. The write actions
+    Superusers see every site, including deactivated ones, whose rows
+    hold the only Activate button. Everyone else sees active sites
+    they own or hold a role on. The write actions
     on this page (Deactivate, Add alias, etc.) are still gated
     behind the superuser flag and the template hides them for
     non-superusers.
@@ -367,9 +368,13 @@ def list_sites() -> ResponseReturnValue:
     Superusers always see the full list (their access set is
     "everything").
     """
-    sites = accessible_sites_for(current_user())
-    if not is_superuser() and len(sites) == 1:
-        return redirect(url_for("site_admin.site_dashboard", site_slug=sites[0].slug))
+    if is_superuser():
+        with SessionLocal() as db:
+            sites = list(db.execute(select(Site).order_by(Site.slug)).scalars())
+    else:
+        sites = accessible_sites_for(current_user())
+        if len(sites) == 1:
+            return redirect(url_for("site_admin.site_dashboard", site_slug=sites[0].slug))
     set_breadcrumbs(Crumb("Sites", None))
     return render_template("admin/sites_list.html", sites=sites, is_superuser=is_superuser())
 

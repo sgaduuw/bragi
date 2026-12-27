@@ -29,6 +29,9 @@ its original version check. Working-copy promotion also checks whether the live
 content changed since staging. Working copies created before this protection
 cannot be promoted until restaged.
 
+When a post or page has a working copy, its live editor and its row in the list
+link to it. Staging again from the live editor replaces that copy, after asking.
+
 To recover a legacy or conflicting working copy:
 
 1. Copy all your changed fields somewhere safe **before restaging**. Restaging

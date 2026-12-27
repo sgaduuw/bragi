@@ -24,7 +24,7 @@ from bragi.core.db import SessionLocal
 from bragi.core.models.site import Site
 from bragi.core.models.user import User
 from bragi.core.models.user_site_role import UserSiteRole
-from bragi.core.security import current_user
+from bragi.core.security import current_user, is_superuser
 
 # Higher number = more permissive. The ladder is small on purpose:
 # more granular permissions go through hooks on individual views.
@@ -167,6 +167,32 @@ def has_role(min_role: str, site_id: int) -> bool:
     if owner_id == user.id:
         return True
     return _user_rank_for_site(user.id, site_id) >= needed
+
+
+def permission_allows(permission: str | None, site: Site | None) -> bool:
+    """True when the active user satisfies a declared link permission.
+
+    One predicate for every link the chrome draws (`NavItem.permission`,
+    `AdminNotice.cta_permission`, and templates via the global of the
+    same name). Declare what the target view enforces, so nobody is sent
+    to a 403. This only hides links; the view still does its own check.
+
+    None allows everyone. "superuser" and "site_owner" mean what they
+    say; "author" / "editor" / "admin" are minimum roles on `site`.
+    Unknown strings are refused for everyone, so a typo is noticed.
+    """
+    if permission is None:
+        return True
+    if permission not in {"superuser", "site_owner", *ROLE_RANKS}:
+        return False
+    if is_superuser():
+        return True
+    user = current_user()
+    if user is None or site is None or permission == "superuser":
+        return False
+    if permission == "site_owner":
+        return site.owner_user_id == user.id
+    return has_role(permission, site.id)
 
 
 def require_role(min_role: str, site_id: int) -> None:

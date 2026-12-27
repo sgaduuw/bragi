@@ -301,7 +301,10 @@ class NavItem:
     # "account" peels into the user menu (see _admin_nav.html).
     section: str = "manage"
     weight: int = 100  # sort order within section (lower = earlier)
-    permission: str | None = None  # required permission, if any
+    # Who sees the item: None (everyone), a minimum site role ("author",
+    # "editor", "admin"), "site_owner" or "superuser". Match what the
+    # endpoint enforces; unknown strings hide the item.
+    permission: str | None = None
     # 'global' items show at the root admin chrome (/admin/sites/,
     # /admin/sessions/, /admin/account/...). 'site' items show only
     # when the user is in a site context (URL contains <site_slug>),
@@ -361,6 +364,11 @@ class AdminNotice:
     """Whether the chrome renders dismiss/snooze controls. The
     framework still won't drop ``dismissible=False`` notices even if
     a dismissal row exists; this is the broken-site escape hatch."""
+
+    cta_permission: str | None = None
+    """Who gets the link, with the same values as
+    ``NavItem.permission``. Everyone else sees the notice as plain
+    text. Set it to what ``cta_endpoint`` enforces."""
 
 
 class ImagePickerTab(BaseModel):
