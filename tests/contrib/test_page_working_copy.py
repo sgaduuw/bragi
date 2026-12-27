@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
+from bs4 import BeautifulSoup, Tag
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import select
@@ -498,3 +499,90 @@ def test_working_copy_editor_without_wc_redirects_to_live(
     resp = client.get(f"/admin/sites/blog/pages/{page_id}/working-copy")
     assert resp.status_code == 302
     assert resp.headers["Location"].endswith(f"/pages/{page_id}/edit")
+
+
+# ---------------------------------------------------------------------------
+# An existing working copy is visible from the live editor and the list
+# ---------------------------------------------------------------------------
+
+
+def _stage_button(html: bytes, page_id: int) -> Tag:
+    button = BeautifulSoup(html, "html.parser").select_one(
+        f'button[formaction$="/pages/{page_id}/working-copy/stage"]'
+    )
+    assert button is not None
+    return button
+
+
+def test_live_editor_announces_existing_working_copy(
+    admin_app: Flask, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Staging replaces an existing copy, so the live editor must link to
+    that copy and name the replacement before the operator loses it."""
+    client = admin_app.test_client()
+    _login(client)
+    with db_session_factory() as db:
+        page_id = _page_id(db)
+    edit_url = f"/admin/sites/blog/pages/{page_id}/edit"
+    copy_link = f'a[href="/admin/sites/blog/pages/{page_id}/working-copy"]'
+
+    before = client.get(edit_url).data
+    assert not BeautifulSoup(before, "html.parser").select(copy_link)
+    assert "Stage edits" in _stage_button(before, page_id).text
+    assert not _stage_button(before, page_id).get("onclick")
+
+    assert _stage(client, page_id, title="Staged title").status_code == 302
+
+    after = client.get(edit_url).data
+    assert len(BeautifulSoup(after, "html.parser").select(copy_link)) == 1
+    button = _stage_button(after, page_id)
+    assert "Replace working copy" in button.text
+    assert "confirm(" in str(button["onclick"])
+
+
+def test_list_links_only_pages_with_a_working_copy(
+    admin_app: Flask, db_session_factory: sessionmaker[Session]
+) -> None:
+    client = admin_app.test_client()
+    _login(client)
+    with db_session_factory() as db:
+        page = db.get(Page, _page_id(db))
+        assert page is not None
+        page_id = page.id
+        db.add(
+            Page(
+                site_id=page.site_id,
+                slug="second",
+                title="Second",
+                body_markdown="",
+                body_html="",
+                body_excerpt="",
+                author_id=page.author_id,
+                status=PageStatus.PUBLISHED,
+                kind=PageKind.STATIC,
+            )
+        )
+        db.commit()
+    assert _stage(client, page_id).status_code == 302
+
+    for headers in ({}, {"HX-Request": "true"}):
+        soup = BeautifulSoup(
+            client.get("/admin/sites/blog/pages/", headers=headers).data, "html.parser"
+        )
+        assert len(soup.select("input.bulk-select")) == 2
+        assert [a["href"] for a in soup.select('a[href$="/working-copy"]')] == [
+            f"/admin/sites/blog/pages/{page_id}/working-copy"
+        ]
+
+
+def test_live_editor_links_to_revisions(
+    admin_app: Flask, db_session_factory: sessionmaker[Session]
+) -> None:
+    client = admin_app.test_client()
+    _login(client)
+    with db_session_factory() as db:
+        page_id = _page_id(db)
+    url = f"/admin/sites/blog/pages/{page_id}/revisions"
+    soup = BeautifulSoup(client.get(f"/admin/sites/blog/pages/{page_id}/edit").data, "html.parser")
+    assert len(soup.select(f'a[href="{url}"]')) == 1
+    assert client.get(url).status_code == 200

@@ -91,6 +91,28 @@ def test_list_shows_seeded_site(admin_app: Flask) -> None:
     assert b"Blog" in resp.data
 
 
+def test_superuser_can_reactivate_a_site_from_the_list(
+    admin_app: Flask, db_session_factory: sessionmaker[Session]
+) -> None:
+    """A deactivated site stays listed for superusers: its row holds the
+    only Activate button in the admin."""
+    client = admin_app.test_client()
+    _login(client)
+    with db_session_factory() as db:
+        site_id = db.execute(select(Site.id)).scalar_one()
+    token = csrf_token(client, path="/admin/sites/")
+    client.post(f"/admin/sites/{site_id}/deactivate", data={"_csrf_token": token})
+    with db_session_factory() as db:
+        assert db.execute(select(Site.active)).scalar_one() is False
+
+    listing = client.get("/admin/sites/").data.decode()
+    assert f'action="/admin/sites/{site_id}/activate"' in listing
+
+    client.post(f"/admin/sites/{site_id}/activate", data={"_csrf_token": token})
+    with db_session_factory() as db:
+        assert db.execute(select(Site.active)).scalar_one() is True
+
+
 def test_new_get_serves_form(admin_app: Flask) -> None:
     client = admin_app.test_client()
     _login(client)

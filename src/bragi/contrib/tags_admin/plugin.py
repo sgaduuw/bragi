@@ -35,5 +35,6 @@ def register_admin_nav() -> list[NavItem]:
             scope="site",
             section="manage",
             weight=25,
+            permission="editor",
         ),
     ]

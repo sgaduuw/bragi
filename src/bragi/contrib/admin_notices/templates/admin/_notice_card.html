@@ -5,7 +5,7 @@
      - site: the current Site (for CTA url_for resolution + dismiss/snooze URLs)
 #}
 {% set cta_href = url_for(notice.cta_endpoint, **notice.cta_endpoint_kwargs)
-                   if notice.cta_endpoint else None %}
+                   if notice.cta_endpoint and permission_allows(notice.cta_permission, site) else None %}
 <article class="notice-card notice-card--{{ notice.severity | replace('_', '-') }}"
          id="notice-{{ notice.key | replace('.', '-') }}">
   <div class="notice-card__header">

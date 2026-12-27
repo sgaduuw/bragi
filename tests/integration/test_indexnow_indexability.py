@@ -135,6 +135,8 @@ def _save(
             {"canonical_url": ELSEWHERE}, {"canonical_url": ELSEWHERE}, id="stays-elsewhere"
         ),
         pytest.param({"status": "draft"}, {"noindex": "1"}, id="published-as-noindex"),
+        # Posts have no kind; for pages this must not look like a new head.
+        pytest.param({"noindex": True}, {"noindex": "1", "kind": "resume"}, id="noindex-new-kind"),
     ],
 )
 def test_non_indexable_item_is_not_pinged(
@@ -156,6 +158,9 @@ def test_non_indexable_item_is_not_pinged(
         # or that another page took over.
         pytest.param({}, {"noindex": "1"}, id="becomes-noindex"),
         pytest.param({}, {"canonical_url": ELSEWHERE}, id="becomes-elsewhere"),
+        pytest.param(
+            {}, {"canonical_url": "https://user:secret@blog.example.com/item/"}, id="odd-spelling"
+        ),
         pytest.param({"noindex": True}, {}, id="becomes-indexable"),
         pytest.param({}, {"status": "draft"}, id="unpublish"),
         pytest.param(

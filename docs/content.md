@@ -29,6 +29,9 @@ its original version check. Working-copy promotion also checks whether the live
 content changed since staging. Working copies created before this protection
 cannot be promoted until restaged.
 
+When a post or page has a working copy, its live editor and its row in the list
+link to it. Staging again from the live editor replaces that copy, after asking.
+
 To recover a legacy or conflicting working copy:
 
 1. Copy all your changed fields somewhere safe **before restaging**. Restaging
@@ -191,7 +194,7 @@ posts without a time need a time entered, or cancellation to Draft.
   (Bing, Yandex, Seznam, Naver, ...) hear about the change. Content that
   is noindex or canonical elsewhere is skipped, apart from a ping when
   that setting changes or the content is unpublished. Saves that skip
-  the redirect send no update ping. The POST
+  the redirect or make the content Unlisted send no update ping. The POST
   is off the request path: the lifecycle hook records the URL and the
   `bragi-tasks` worker (`bragi indexnow send-pending`) sends it once
   the hold-off window (`BRAGI_INDEXNOW_DEBOUNCE_SECONDS`, default
