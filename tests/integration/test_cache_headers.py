@@ -257,6 +257,22 @@ def test_new_profile_links_reach_cached_pages(
 
 
 @pytest.mark.parametrize("path", HTML_PATHS)
+def test_edited_content_reaches_cached_pages(
+    every_kind: Flask, db_session_factory: sessionmaker[Session], path: str
+) -> None:
+    from sqlalchemy import select
+
+    client = every_kind.test_client()
+    host = {"Host": "blog.example.com"}
+    cached = {**host, "If-None-Match": client.get(path, headers=host).headers["ETag"]}
+    with db_session_factory() as db:
+        for item in [*db.scalars(select(Page)), *db.scalars(select(Post))]:
+            item.title += " edited"
+        db.commit()
+    assert client.get(path, headers=cached).status_code == 200
+
+
+@pytest.mark.parametrize("path", HTML_PATHS)
 def test_a_date_alone_never_gets_a_304(every_kind: Flask, path: str) -> None:
     client = every_kind.test_client()
     host = {"Host": "blog.example.com"}
