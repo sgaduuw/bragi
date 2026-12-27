@@ -176,11 +176,11 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
 @hookimpl
 def on_post_deleted(item: Any, session: Any) -> None:
     # Fires BEFORE the row is deleted, so url_for still works.
-    # No status filter, except that unlisted posts are noindex and so stay
-    # silent: a deletion wants the search engine to recrawl-and-confirm-404. (Draft deletions are
-    # almost no-ops because the URL was never crawled in the first
-    # place, but pinging is harmless and avoids a stale-cache edge
-    # case if a draft was ever briefly published.)
+    # Only indexable items are pinged; there is no other status filter,
+    # because a deletion wants the search engine to recrawl and confirm
+    # the 404. (Draft deletions are almost no-ops because the URL was
+    # never crawled in the first place, but pinging is harmless and
+    # avoids a stale-cache edge case if a draft was ever published.)
     _push_url_for_item(item, session)
 
 
