@@ -48,8 +48,8 @@ ADVERTISED: dict[str, str | None] = {
     "/writing/2026/syndicated/": None,
     "/writing/2026/duplicate/": None,
     # An override naming the post's own address without the slash is still
-    # self-canonical; the sitemap must repeat the tag's exact spelling.
-    "/writing/2026/selfish/": f"{BASE}/writing/2026/selfish",
+    # self-canonical; the tag and the sitemap both use the real address.
+    "/writing/2026/selfish/": f"{BASE}/writing/2026/selfish/",
 }
 
 
@@ -218,8 +218,13 @@ def _about_page(db: Session, *, site_url: str = BASE, override: str | None = Non
         (BASE, "HTTPS://blog.example.com/about/", 1),
         (BASE, f"{BASE}:443/about/", 1),
         (BASE, f"{BASE}/about/#top", 1),
+        (BASE, "https://user:secret@blog.example.com/about/", 1),
+        (BASE, f" {BASE}/about/", 1),
+        # The Ghost importer does not validate canonicals.
+        (BASE, f"\x01{BASE}/about/", 1),
         # Different resources, or not an address at all.
         (BASE, "http://blog.example.com/about/", 0),
+        (BASE, "http://blog.example.com:443/about/", 0),
         (BASE, f"{BASE}:8443/about/", 0),
         (BASE, f"{BASE}/about/?page=2", 0),
         (BASE, f"{BASE}/About/", 0),
@@ -234,10 +239,13 @@ def test_equivalent_self_canonical_stays_in_sitemap(
     count: int,
 ) -> None:
     _about_page(db_session, site_url=site_url, override=override)
-    resp = create_delivery_app().test_client().get("/sitemap.xml", headers=HOST)
-    assert resp.status_code == 200
-    assert resp.text.count("<loc>") == count
-    assert "#" not in resp.text
+    client = create_delivery_app().test_client()
+    tree = ElementTree.fromstring(client.get("/sitemap.xml", headers=HOST).data)
+    locs = [e.text for e in tree.iter("{http://www.sitemaps.org/schemas/sitemap/0.9}loc")]
+    # Never the operator's raw text: always the address itself, or nothing.
+    assert locs == [f"{site_url}/about/"] * count
+    if count:
+        assert _head(client, "/about/") == (f"{site_url}/about/", False)
 
 
 def test_unresolvable_hits_do_not_break_search(

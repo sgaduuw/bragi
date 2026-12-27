@@ -941,18 +941,8 @@ def new_page(site_slug: str) -> ResponseReturnValue:
         if existing_index is not None:
             pm.hook.on_post_updated(
                 item=existing_index,
-                before={
-                    "slug": existing_index.slug,
-                    "title": existing_index.title,
-                    "status": existing_index.status,
-                    "kind": PageKind.POST_INDEX,
-                },
-                after={
-                    "slug": existing_index.slug,
-                    "title": existing_index.title,
-                    "status": existing_index.status,
-                    "kind": existing_index.kind,
-                },
+                before={**_page_edit_snapshot(existing_index), "kind": PageKind.POST_INDEX},
+                after=_page_edit_snapshot(existing_index),
                 session=db,
             )
         published = new_status == PageStatus.PUBLISHED
@@ -1278,18 +1268,8 @@ def edit_page(site_slug: str, page_id: int) -> ResponseReturnValue:
             if existing_index is not None:
                 pm.hook.on_post_updated(
                     item=existing_index,
-                    before={
-                        "slug": existing_index.slug,
-                        "title": existing_index.title,
-                        "status": existing_index.status,
-                        "kind": PageKind.POST_INDEX,
-                    },
-                    after={
-                        "slug": existing_index.slug,
-                        "title": existing_index.title,
-                        "status": existing_index.status,
-                        "kind": existing_index.kind,
-                    },
+                    before={**_page_edit_snapshot(existing_index), "kind": PageKind.POST_INDEX},
+                    after=_page_edit_snapshot(existing_index),
                     session=db,
                 )
         # First-publish transition fires on_post_published so

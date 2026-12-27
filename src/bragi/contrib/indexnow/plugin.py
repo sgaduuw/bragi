@@ -120,6 +120,18 @@ def _is_published(state: Any) -> bool:
     return status == "published"
 
 
+def _declared(state: dict[str, Any]) -> str | None:
+    """What a snapshot's page tells engines: None for noindex, else its override.
+
+    Snapshots from writers that cannot touch these fields omit them, so
+    both sides compare equal and read as "unchanged".
+    """
+    if state.get("noindex"):
+        return None
+    # A blog index ignores its stored override.
+    return "" if state.get("kind") == "post_index" else state.get("canonical_url") or ""
+
+
 @hookimpl
 def on_post_published(item: Any, session: Any) -> None:
     # Fires only on transition-to-published, so any indexable item
@@ -153,13 +165,9 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
         return
     if not _is_published(after) and not _is_published(before):
         return
-    # Snapshots from writers that cannot touch these fields omit them,
-    # which compares equal and so reads as "unchanged".
-    # `kind` counts because a blog index ignores its stored override.
-    head_changed = any(
-        before.get(key) != after.get(key) for key in ("noindex", "canonical_url", "kind")
+    recrawl = _is_published(before) and (
+        _declared(before) != _declared(after) or not _is_published(after)
     )
-    recrawl = _is_published(before) and (head_changed or not _is_published(after))
     _push_url_for_item(item, session, recrawl=recrawl)
 
 

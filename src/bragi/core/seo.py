@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
-from urllib.parse import urldefrag, urlsplit
+from urllib.parse import urlsplit
 
 from sqlalchemy.orm import Session
 
@@ -104,28 +104,13 @@ class EffectiveMetadata:
     image_source: str
 
 
-def canonical_url_for(
-    *, item: Any, site: Site | None, public_path: str | None, page_kind: str | None = None
-) -> str | None:
-    """The canonical URL `item`'s page declares, or None without an absolute address.
-
-    Blog indexes always self-canonicalize, so a stored override is ignored
-    there. `getattr` because third-party content types need no SEO columns.
-    """
-    override = None if page_kind == "post_index" else getattr(item, "canonical_url", None)
-    if override:
-        return str(override)
-    if site and site.canonical_url and public_path:
-        return f"{site.base_url}{public_path}"
-    return None
-
-
 def _same_page(a: str, b: str) -> bool:
     """Whether two absolute URLs reach the same page on this site.
 
     Ignores what the URL standard calls equivalent (scheme and host case,
-    the default port), fragments, and the trailing slash delivery treats
-    as optional. A different scheme or query is a different URL.
+    the default port), credentials, fragments, and the trailing slash
+    delivery treats as optional. A different scheme or query is a
+    different URL.
     """
 
     def key(url: str) -> tuple[object, ...]:
@@ -137,6 +122,24 @@ def _same_page(a: str, b: str) -> bool:
         return key(a) == key(b)
     except ValueError:  # Legacy overrides can be malformed.
         return False
+
+
+def canonical_url_for(
+    *, item: Any, site: Site | None, public_path: str | None, page_kind: str | None = None
+) -> str | None:
+    """The canonical URL `item`'s page declares, or None without an absolute address.
+
+    An override that is only another spelling of the page's own address
+    yields that address, so the head, sitemap and IndexNow repeat one
+    clean string and never the operator's raw text. Blog indexes always
+    self-canonicalize, so a stored override is ignored there. `getattr`
+    because third-party content types need no SEO columns.
+    """
+    own = f"{site.base_url}{public_path}" if site and site.canonical_url and public_path else None
+    override = None if page_kind == "post_index" else getattr(item, "canonical_url", None)
+    if override and not (own and _same_page(override, own)):
+        return str(override)
+    return own
 
 
 def indexable_url(*, item: Any, site: Site, public_path: str | None) -> str | None:
@@ -153,10 +156,7 @@ def indexable_url(*, item: Any, site: Site, public_path: str | None) -> str | No
     canonical = canonical_url_for(
         item=item, site=site, public_path=public_path, page_kind=getattr(item, "kind", None)
     )
-    if canonical is None or not _same_page(canonical, f"{site.base_url}{public_path}"):
-        return None
-    # Repeat the tag's own spelling, minus a fragment, which crawlers discard.
-    return urldefrag(canonical).url
+    return canonical if canonical == f"{site.base_url}{public_path}" else None
 
 
 def effective_metadata(
