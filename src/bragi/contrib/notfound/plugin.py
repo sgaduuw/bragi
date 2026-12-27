@@ -185,6 +185,7 @@ def register_admin_nav() -> list[NavItem]:
             section="manage",
             weight=35,
             scope="site",
+            permission="editor",
         ),
     ]
 
@@ -209,6 +210,7 @@ def admin_notices(site: Site) -> list[AdminNotice]:
             cta_label="404 records",
             cta_endpoint="notfound_admin.list_notfound",
             cta_endpoint_kwargs={"site_slug": site.slug},
+            cta_permission="editor",
             dismissible=False,
         )
     ]

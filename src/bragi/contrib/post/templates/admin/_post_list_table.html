@@ -35,6 +35,9 @@
       <td>{{ post.published_at.strftime('%Y-%m-%d') if post.published_at else '(none)' }}</td>
       <td>{{ post.updated_at.strftime('%Y-%m-%d') }}</td>
       <td>
+        {% if post.id in working_copy_ids %}
+        <a href="{{ url_for('post_admin.post_working_copy_editor', post_id=post.id) }}">Working copy</a>
+        {% endif %}
         <form method="post"
               action="{{ url_for('post_admin.delete_post', post_id=post.id) }}"
               onsubmit="return confirm('Delete this post?');"

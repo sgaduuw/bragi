@@ -24,11 +24,11 @@ from bragi.core.middleware.csrf import register_csrf
 from bragi.core.middleware.form_limits import register_form_limits
 from bragi.core.middleware.sessions import register_server_sessions
 from bragi.core.middleware.site_resolver import register_site_resolver
-from bragi.core.permissions import accessible_sites_for
+from bragi.core.permissions import accessible_sites_for, permission_allows
 from bragi.core.registry import Registry
 from bragi.core.render.markdown import install_app_renderer
 from bragi.core.render.transforms import TransformRegistry
-from bragi.core.security import current_user, is_superuser
+from bragi.core.security import current_user
 from bragi.plugins import create_plugin_manager
 from bragi.settings import assert_secret_key_safe, settings
 
@@ -345,33 +345,20 @@ def create_admin_app() -> Flask:
     # an app context.
     install_app_renderer(app, pm.hook.register_markdown_extension())
 
+    app.jinja_env.globals["permission_allows"] = permission_allows
+
     # Expose registry-derived bits to every template (admin chrome,
     # logged-in user). Plugins that need additional template
     # variables register them via `register_template_globals`.
     @app.context_processor
     def _inject_admin_context() -> dict[str, object]:
-        # NavItem.permission gates visibility. None = always show;
-        # 'superuser' = current user must have is_superuser=True;
-        # 'site_owner' = current user owns the site in scope (P4
-        # / #80; superusers also pass). Unknown permission
-        # strings hide by default.
-        def _visible(item: object) -> bool:
-            perm = getattr(item, "permission", None)
-            if perm is None:
-                return True
-            if perm == "superuser":
-                return is_superuser()
-            if perm == "site_owner":
-                if is_superuser():
-                    return True
-                cur_site = getattr(g, "current_site", None)
-                cur_user = current_user()
-                if cur_site is None or cur_user is None:
-                    return False
-                return getattr(cur_site, "owner_user_id", None) == cur_user.id
-            return False
-
-        visible_nav = [i for i in registry.admin_nav if _visible(i)]
+        site = getattr(g, "current_site", None)
+        # Resolved once per distinct permission: each role check costs two
+        # queries, and this runs for every render including htmx cells.
+        allowed = {
+            p: permission_allows(p, site) for p in {i.permission for i in registry.admin_nav}
+        }
+        visible_nav = [i for i in registry.admin_nav if allowed[i.permission]]
         sorted_nav = sorted(visible_nav, key=lambda i: (i.section, i.weight))
         # P2: nav items split by scope. `global_nav_items` always
         # show in the chrome (Sites, Sessions, Audit, Account, ...).
@@ -388,9 +375,9 @@ def create_admin_app() -> Flask:
         account_menu_items = [i for i in global_nav_items if i.section == "account"]
         global_nav_groups = _group_nav_by_section(global_row_items)
         site_nav_groups = _group_nav_by_section(site_nav_items)
-        # Sites this user can access, for the in-row site switcher.
-        # The same helper backs the global Sites list, so the two
-        # surfaces never disagree about reachability.
+        # Active sites this user can access, for the in-row site
+        # switcher. The global Sites list also shows superusers the
+        # deactivated ones, to reactivate them.
         user_visible_sites = accessible_sites_for(current_user())
         return {
             # Back-compat alias: a couple of older templates still
