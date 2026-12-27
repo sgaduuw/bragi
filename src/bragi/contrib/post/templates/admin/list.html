@@ -15,20 +15,7 @@
 </div>
 
 {% if posts or query or status %}
-<div class="list-bar">
-  <nav class="list-tabs" aria-label="Filter posts">
-    {% for key, label, count in tabs %}
-    <a href="{{ url_for('post_admin.list_posts', status=key or none, q=query or none) }}"
-       {%- if key == status %} aria-current="page"{% endif %}>{{ label }} <span>{{ count }}</span></a>
-    {% endfor %}
-  </nav>
-  <form class="list-search" role="search" action="{{ url_for('post_admin.list_posts') }}">
-    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
-    <input type="search" name="q" value="{{ query }}" maxlength="200"
-           aria-label="Search posts" placeholder="Search title or slug">
-    <button type="submit" class="secondary">Search</button>
-  </form>
-</div>
+{% with endpoint="post_admin.list_posts", plural="posts" %}{% include "admin/_list_bar.html" %}{% endwith %}
 {% endif %}
 
 {% if posts %}

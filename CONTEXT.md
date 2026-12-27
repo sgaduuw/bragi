@@ -126,12 +126,12 @@ because:
   update) gave the *appearance* of no-JS support without
   delivering it: the surrounding page still required JS for any
   further interaction.
-- Inline-edit cells, picker dialogs, and image-picker tabs are JS-
-  only by construction. Once those landed, the partial no-JS
+- Picker dialogs and image-picker tabs are JS-only by
+  construction. Once those landed, the partial no-JS
   paths became cosmetic vestiges.
 - New admin features land without a no-JS fallback by default.
   A new mutating route needs only one response shape, either the
-  partial or a redirect back to the list (as the Posts list does),
+  partial or a redirect back to the list (as the Posts and Pages lists do),
   though some bulk actions still have both; htmx
   dispatch in *list views* still distinguishes full-page (cold
   load / direct nav / bookmark) from partial swap (htmx-driven
@@ -174,8 +174,8 @@ constraints:
 
 - **The CSP is NOT maximally strict, and can't be, because of htmx.**
   `script-src` must include `'unsafe-eval'`: htmx 1.x evaluates
-  `hx-trigger` filter expressions (e.g. `keyup[key=='Enter']`, used by the
-  inline-edit cells) and `hx-on` handlers via `new Function()`. There is no
+  `hx-on` handlers (the page editor's **Recompute slug** button) and
+  `hx-trigger` filter expressions via `new Function()`. There is no
   htmx 1.x config to avoid this short of dropping those features; the eval
   sinks are author-controlled `hx-*` attribute values, not user-injected,
   so the residual risk is low. Dropping `'unsafe-eval'` would require an

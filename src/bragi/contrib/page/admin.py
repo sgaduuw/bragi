@@ -15,8 +15,8 @@ need an explicit query.
 
 from __future__ import annotations
 
-from collections import Counter
-from typing import NamedTuple
+from collections.abc import Sequence
+from typing import Any
 
 from flask import (
     Blueprint,
@@ -30,7 +30,7 @@ from flask import (
     url_for,
 )
 from flask.typing import ResponseReturnValue
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from bragi.api import Crumb, set_breadcrumbs
@@ -54,7 +54,6 @@ from bragi.core.editor_state import (
     fingerprint,
     lock_editor_write,
 )
-from bragi.core.htmx import is_htmx, wants_partial
 from bragi.core.models.page import Page, PageKind, PageStatus
 from bragi.core.models.page_revision import PageRevision
 from bragi.core.models.page_working_copy import PageWorkingCopy
@@ -79,6 +78,7 @@ from bragi.core.seo import (
     submitted_metadata,
     validate_metadata_form,
 )
+from bragi.settings import settings
 
 bp = Blueprint(
     "page_admin",
@@ -478,35 +478,6 @@ def _descendant_ids(pages: list[Page], page_id: int) -> set[int]:
     return descendants
 
 
-class _ParentChoice(NamedTuple):
-    id: int
-    label: str
-
-
-def _parent_choices(
-    db: Session, site: Site, pages: list[Page], exclude_ids: set[int]
-) -> list[_ParentChoice]:
-    """Build <select> options for the parent picker from an
-    already-loaded page list, dropping `exclude_ids` (the page itself
-    plus its descendants). Labels are the page title; when two
-    candidates share a title, the full path is appended to
-    disambiguate."""
-    from bragi.core.url import page_path_preview
-
-    candidates = [p for p in pages if p.id not in exclude_ids]
-    title_counts = Counter(p.title for p in candidates)
-    choices: list[_ParentChoice] = []
-    for p in candidates:
-        label = p.title
-        if title_counts[p.title] > 1:
-            path = page_path_preview(
-                db, site=site, parent_id=p.parent_id, slug=p.slug, page_id=p.id
-            )
-            label = f"{p.title} ({path})"
-        choices.append(_ParentChoice(p.id, label))
-    return choices
-
-
 def _render_page_form(
     db: Session,
     site: Site,
@@ -631,21 +602,6 @@ def _render_page_form(
     )
 
 
-def _page_nav_snapshot(page: Page) -> dict[str, object]:
-    """The before/after field set the inline `patch_*` handlers hand to
-    `on_post_updated` (slug/title/status changes drive auto-301s; the
-    nav fields drive menu recompute). Read into a plain dict so the
-    snapshot survives the session close.
-    """
-    return {
-        "slug": page.slug,
-        "title": page.title,
-        "status": page.status,
-        "show_in_nav": page.show_in_nav,
-        "menu_order": page.menu_order,
-    }
-
-
 # ============================================================
 # Editable-source seam (issue #414, Task 2)
 #
@@ -758,62 +714,146 @@ def _form_from_working_copy(wc: PageWorkingCopy) -> dict[str, str]:
     }
 
 
+_STATUS_TABS = {
+    PageStatus.PUBLISHED: "Published",
+    PageStatus.DRAFT: "Drafts",
+    PageStatus.ARCHIVED: "Archived",
+}
+
+
+def _list_args() -> dict[str, Any]:
+    """The list's filter and search, for links that must keep them.
+
+    The row and bulk actions carry these in their own query string, so
+    they return to the view they were used from.
+    """
+    return {k: v for k in ("status", "q") if (v := request.args.get(k))}
+
+
+def _in_tree_order(pages: Sequence[Page]) -> list[tuple[Page, int]]:
+    """Every page with its depth, each parent directly followed by its children.
+
+    Siblings are in the order of the public menu (`bragi.contrib.nav.tree`).
+    """
+    ordered = sorted(pages, key=lambda p: (p.menu_order, p.title))
+    children: dict[int | None, list[Page]] = {}
+    for page in ordered:
+        children.setdefault(page.parent_id, []).append(page)
+    rows: list[tuple[Page, int]] = []
+    seen: set[int] = set()
+    # Pages in a parent loop hang below no root page. The second pass lists
+    # them anyway: this is where someone would look to repair them.
+    for start in [*children.get(None, []), *ordered]:
+        stack = [(start, 0)]
+        while stack:
+            page, depth = stack.pop()
+            if page.id in seen:
+                continue
+            seen.add(page.id)
+            rows.append((page, depth))
+            stack += [(child, depth + 1) for child in reversed(children.get(page.id, []))]
+    return rows
+
+
+def _reachable_ids(site: Site, tree: list[tuple[Page, int]]) -> set[int]:
+    """Ids of the pages visitors can open, as `published_page_at` decides it.
+
+    Works on the loaded tree, so a long list does not need queries per page.
+    """
+    oldest_root: dict[str, int] = {}
+    for page, _ in tree:
+        if page.parent_id is None and page.status == PageStatus.PUBLISHED:
+            oldest_root[page.slug] = min(page.id, oldest_root.get(page.slug, page.id))
+    reachable: set[int] = set()
+    for page, _ in tree:
+        if page.status == PageStatus.PUBLISHED and (
+            page.parent_id in reachable or oldest_root.get(page.slug) == page.id
+        ):
+            reachable.add(page.id)
+    # The home page is served at "/" whatever its parents are.
+    return reachable | {
+        page.id
+        for page, _ in tree
+        if page.id == site.home_page_id and page.status == PageStatus.PUBLISHED
+    }
+
+
 @bp.route("/", methods=["GET"])
 def list_pages(site_slug: str) -> ResponseReturnValue:
-    from bragi.core.url import page_path_preview, prewarm_page_url_cache
+    from bragi.core.url import page_path_preview
 
     set_breadcrumbs(Crumb("Pages", None))
+    query = request.args.get("q", "").strip()[:200]
     with SessionLocal() as db:
         site = resolve_site_or_abort(db, site_slug)
-        pages = (
-            db.execute(select(Page).where(Page.site_id == site.id).order_by(Page.created_at.desc()))
-            .scalars()
-            .all()
+        # Authors see and add pages, but only editors can change them.
+        is_editor = has_role("editor", site.id)
+        # All of them, whatever the filter: the tree, the paths and what is
+        # reachable follow from the parents. Held in `tree`, so looking up
+        # a parent for a path needs no query.
+        tree = _in_tree_order(
+            db.scalars(select(Page).where(Page.site_id == site.id).order_by(Page.id)).all()
         )
-        # One batch query for the whole tree, then O(1) per page.
-        prewarm_page_url_cache(db, site.id)
-        page_paths = {
-            p.id: page_path_preview(db, site=site, parent_id=p.parent_id, slug=p.slug, page_id=p.id)
-            for p in pages
-        }
-        # The parent column is an always-live <select> per row; build
-        # each page's candidate list (excluding itself and its
-        # descendants so a move can't create a cycle) from the shared
-        # non-archived picker list.
-        picker_pages = _all_pages_for_picker(db, site.id)
-        page_parent_choices = {
-            p.id: _parent_choices(
-                db, site, picker_pages, {p.id} | _descendant_ids(picker_pages, p.id)
-            )
-            for p in pages
-        }
         # Empty below editor: the working-copy routes would refuse the link.
-        working_copy_ids = (
-            set(
+        staged_ids: set[int] = set()
+        if is_editor:
+            staged_ids = set(
                 db.scalars(
                     select(PageWorkingCopy.page_id).where(PageWorkingCopy.site_id == site.id)
                 )
             )
-            if has_role("editor", site.id)
-            else set()
+
+        needle = query.casefold()
+        found = [
+            (page, depth)
+            for page, depth in tree
+            if needle in page.title.casefold() or needle in page.slug.casefold()
+        ]
+
+        def matching(key: str) -> list[tuple[Page, int]]:
+            if key == "staged":
+                return [row for row in found if row[0].id in staged_ids]
+            return [row for row in found if key in ("", row[0].status)]
+
+        # (key, label, count); the empty key is "no filter".
+        labels = {"": "All", **_STATUS_TABS} | ({"staged": "Staged edits"} if is_editor else {})
+        status = request.args.get("status", "")
+        if status not in labels:
+            status = ""
+        tabs = [(key, label, len(matching(key))) for key, label in labels.items()]
+
+        rows = matching(status)
+        if status or query:
+            # Without its parent above it, an indented row would mislead.
+            rows = [(page, 0) for page, _ in rows]
+        paths = {
+            page.id: page_path_preview(
+                db, site=site, parent_id=page.parent_id, slug=page.slug, page_id=page.id
+            )
+            for page, _ in rows
+        }
+        # The admin runs on another host, so a bare path would 404 here, and
+        # delivery answers only for active sites.
+        origin = (settings.delivery_base_url or site.canonical_url or "").rstrip("/")
+        public_urls = (
+            {page_id: origin + paths[page_id] for page_id in _reachable_ids(site, tree) & {*paths}}
+            if origin and site.active
+            else {}
         )
-    if wants_partial():
         return render_template(
-            "admin/_page_list_table.html",
-            pages=pages,
+            "admin/page_list.html",
+            rows=rows,
             site=site,
-            page_paths=page_paths,
-            page_parent_choices=page_parent_choices,
-            working_copy_ids=working_copy_ids,
+            is_editor=is_editor,
+            staged_ids=staged_ids,
+            paths=paths,
+            public_urls=public_urls,
+            # Hide empty filters, but never the one in use.
+            tabs=[t for t in tabs if t[2] or t[0] in ("", status)],
+            status=status,
+            query=query,
+            list_args=_list_args(),
         )
-    return render_template(
-        "admin/page_list.html",
-        pages=pages,
-        site=site,
-        page_paths=page_paths,
-        page_parent_choices=page_parent_choices,
-        working_copy_ids=working_copy_ids,
-    )
 
 
 @bp.route("/new", methods=["GET", "POST"])
@@ -868,7 +908,7 @@ def new_page(site_slug: str) -> ResponseReturnValue:
         if not form["title"] or not form["slug"]:
             flash("Title and slug are required.", "error")
             return _render_page_form(db, site, None, form, parents)
-        if form["status"] not in _VALID_PAGE_STATUSES:
+        if form["status"] not in _STATUS_TABS:
             flash("Unknown status. Choose one from the list.", "error")
             return _render_page_form(db, site, None, form, parents)
 
@@ -1141,7 +1181,7 @@ def edit_page(site_slug: str, page_id: int) -> ResponseReturnValue:
         if not form["title"] or not form["slug"]:
             flash("Title and slug are required.", "error")
             return _render_page_form(db, site, page, form, parents)
-        if form["status"] not in _VALID_PAGE_STATUSES:
+        if form["status"] not in _STATUS_TABS:
             flash("Unknown status. Choose one from the list.", "error")
             return _render_page_form(db, site, page, form, parents)
         new_kind = str(form["kind"])
@@ -1898,6 +1938,42 @@ def promote_page_working_copy(site_slug: str, page_id: int) -> ResponseReturnVal
     return redirect(url_for("page_admin.edit_page", page_id=promoted_id))
 
 
+@bp.route("/<int:page_id>/nav-toggle", methods=["POST"])
+def nav_toggle(site_slug: str, page_id: int) -> ResponseReturnValue:
+    """Flip Page.show_in_nav from the list."""
+    with SessionLocal() as db:
+        site = resolve_site_or_abort(db, site_slug)
+        require_role("editor", site.id)
+        page = db.get(Page, page_id)
+        if page is None or page.site_id != site.id:
+            abort(404)
+
+        snapshot = _page_edit_snapshot(page)
+        shown = not page.show_in_nav
+        page.show_in_nav = shown
+        title, site_id = page.title, site.id
+        pm = current_app.extensions["plugin_manager"]
+        pm.hook.on_post_updated(
+            item=page,
+            before={**snapshot, "show_in_nav": not shown},
+            after={**snapshot, "show_in_nav": shown},
+            session=db,
+        )
+        # ONE commit AFTER the hook chain (issue #430).
+        db.commit()
+        pm.hook.on_cache_purge(scope="page", key=str(page_id))
+
+    flash(f"Page '{title}' {'shown in' if shown else 'hidden from'} the menu.", "success")
+    audit(
+        AuditAction.POST_UPDATED,
+        target_type="page",
+        target_id=page_id,
+        site_id=site_id,
+        extra={"field": "show_in_nav", "before": not shown, "after": shown},
+    )
+    return redirect(url_for("page_admin.list_pages", **_list_args()))
+
+
 def _delete_one_page(db: Session, site: Site, page: Page) -> BulkOutcome:
     """Delete one page in the current transaction.
 
@@ -1984,7 +2060,7 @@ def delete_page(site_slug: str, page_id: int) -> ResponseReturnValue:
                 ),
                 "error",
             )
-            return redirect(url_for("page_admin.list_pages"))
+            return redirect(url_for("page_admin.list_pages", **_list_args()))
 
         deleted = outcome.item
         db.commit()
@@ -2004,7 +2080,7 @@ def delete_page(site_slug: str, page_id: int) -> ResponseReturnValue:
             "via": "single",
         },
     )
-    return redirect(url_for("page_admin.list_pages"))
+    return redirect(url_for("page_admin.list_pages", **_list_args()))
 
 
 @bp.route("/bulk-delete", methods=["POST"])
@@ -2024,7 +2100,7 @@ def bulk_delete_pages(site_slug: str) -> ResponseReturnValue:
 
         if not ids:
             flash("Select at least one page to delete.", "warning")
-            return _bulk_list_response(site_slug)
+            return redirect(url_for("page_admin.list_pages", **_list_args()))
 
         try:
             result = bulk_delete(
@@ -2036,7 +2112,7 @@ def bulk_delete_pages(site_slug: str) -> ResponseReturnValue:
             )
         except BulkLimitExceeded as exc:
             flash(str(exc), "warning")
-            return _bulk_list_response(site_slug)
+            return redirect(url_for("page_admin.list_pages", **_list_args()))
 
         db.commit()
         pm = current_app.extensions["plugin_manager"]
@@ -2056,14 +2132,7 @@ def bulk_delete_pages(site_slug: str) -> ResponseReturnValue:
                 "via": "bulk",
             },
         )
-    return _bulk_list_response(site_slug)
-
-
-def _bulk_list_response(site_slug: str) -> ResponseReturnValue:
-    """Shared page-bulk dispatch: list partial on htmx, redirect on cold."""
-    if is_htmx():
-        return list_pages(site_slug)
-    return redirect(url_for("page_admin.list_pages", site_slug=site_slug))
+    return redirect(url_for("page_admin.list_pages", **_list_args()))
 
 
 @bp.route("/bulk-recompute-slugs", methods=["POST"])
@@ -2082,7 +2151,7 @@ def bulk_recompute_slugs(site_slug: str) -> ResponseReturnValue:
 
         if not ids:
             flash("Select at least one page to recompute.", "warning")
-            return _bulk_list_response(site_slug)
+            return redirect(url_for("page_admin.list_pages", **_list_args()))
 
         try:
             result = bulk_delete(
@@ -2094,7 +2163,7 @@ def bulk_recompute_slugs(site_slug: str) -> ResponseReturnValue:
             )
         except BulkLimitExceeded as exc:
             flash(str(exc), "warning")
-            return _bulk_list_response(site_slug)
+            return redirect(url_for("page_admin.list_pages", **_list_args()))
 
         db.commit()
         pm = current_app.extensions["plugin_manager"]
@@ -2113,7 +2182,7 @@ def bulk_recompute_slugs(site_slug: str) -> ResponseReturnValue:
             site_id=site.id,
             extra={"field": "slug", "slug": row.extras["slug"], "via": "bulk-recompute"},
         )
-    return _bulk_list_response(site_slug)
+    return redirect(url_for("page_admin.list_pages", **_list_args()))
 
 
 # ============================================================
@@ -2274,274 +2343,6 @@ def restore_page_revision(site_slug: str, page_id: int, rev_id: int) -> Response
     return redirect(url_for("page_admin.edit_page", page_id=restored_id))
 
 
-@bp.route("/<int:page_id>/cell/title", methods=["GET"])
-def title_cell(site_slug: str, page_id: int) -> ResponseReturnValue:
-    """Render the title cell. ?mode=edit returns the edit-mode
-    partial (input + hx-patch form); default returns the display
-    partial (link to the full edit page). Editor role required.
-    """
-    mode = request.args.get("mode", "view")
-    with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        page = db.get(Page, page_id)
-        if page is None or page.site_id != site.id:
-            abort(404)
-        return render_template(
-            "admin/_page_title_cell.html",
-            site=site,
-            page=page,
-            mode=mode,
-            value=None,
-            error=None,
-        )
-
-
-@bp.route("/<int:page_id>/patch/title", methods=["PATCH"])
-def patch_title(site_slug: str, page_id: int) -> ResponseReturnValue:
-    """PATCH the page title. On success returns the display-mode
-    partial; on validation failure returns the edit-mode partial
-    with `error` + the rejected `value` pre-filled.
-    """
-    raw = (request.form.get("title") or "").strip()
-    error: str | None = None
-    if not raw:
-        error = "Title cannot be empty."
-    elif len(raw) > 255:
-        error = "Title must be 255 characters or fewer."
-
-    with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        page = db.get(Page, page_id)
-        if page is None or page.site_id != site.id:
-            abort(404)
-
-        if error is not None:
-            return render_template(
-                "admin/_page_title_cell.html",
-                site=site,
-                page=page,
-                mode="edit",
-                value=raw,
-                error=error,
-            )
-
-        before = _page_nav_snapshot(page)
-        page.title = raw
-        after = _page_nav_snapshot(page)
-
-        pm = current_app.extensions["plugin_manager"]
-        pm.hook.on_post_updated(item=page, before=before, after=after, session=db)
-        # ONE commit AFTER the hook chain (issue #430).
-        db.commit()
-        pm.hook.on_cache_purge(scope="page", key=str(page.id))
-
-        cell_site = site
-        cell_page = page
-        cell_site_id = site.id
-
-    audit(
-        AuditAction.POST_UPDATED,  # generic "content updated"; mirrors edit_page convention
-        target_type="page",
-        target_id=page_id,
-        site_id=cell_site_id,
-        extra={"field": "title", "before": before, "after": after},
-    )
-    return render_template(
-        "admin/_page_title_cell.html",
-        site=cell_site,
-        page=cell_page,
-        mode="view",
-        value=None,
-        error=None,
-    )
-
-
-@bp.route("/<int:page_id>/cell/slug", methods=["GET"])
-def slug_cell(site_slug: str, page_id: int) -> ResponseReturnValue:
-    """Render the slug cell. ?mode=edit returns the edit-mode
-    partial (input + hx-patch form); default returns the display
-    partial (code element). Editor role required.
-    """
-    from bragi.core.url import page_path_preview
-
-    mode = request.args.get("mode", "view")
-    with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        page = db.get(Page, page_id)
-        if page is None or page.site_id != site.id:
-            abort(404)
-
-        full_path = page_path_preview(
-            db, site=site, parent_id=page.parent_id, slug=page.slug, page_id=page.id
-        )
-        return render_template(
-            "admin/_page_slug_cell.html",
-            site=site,
-            page=page,
-            mode=mode,
-            value=None,
-            error=None,
-            full_path=full_path,
-        )
-
-
-@bp.route("/<int:page_id>/patch/slug", methods=["PATCH"])
-def patch_slug(site_slug: str, page_id: int) -> ResponseReturnValue:
-    """PATCH the page slug. On success returns the display-mode
-    partial and fires on_post_updated (which inserts a 301 redirect
-    from the old URL). On validation failure or slug collision returns
-    the edit-mode partial with `error` and the rejected `value`.
-    """
-    raw = (request.form.get("slug") or "").strip()
-    error: str | None = None
-    if not raw:
-        error = "Slug cannot be empty."
-    elif len(raw) > 255:
-        error = "Slug must be 255 characters or fewer."
-
-    with SessionLocal() as db:
-        # Lock before the slug check: nothing else guards root pages.
-        if error is None:
-            db.execute(text("BEGIN IMMEDIATE"))
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        page = db.get(Page, page_id)
-        if page is None or page.site_id != site.id:
-            abort(404)
-
-        if error is None and _slug_in_use(
-            db, site.id, page.parent_id, raw, exclude_page_id=page.id
-        ):
-            suffix = 2
-            while _slug_in_use(db, site.id, page.parent_id, f"{raw}-{suffix}"):
-                suffix += 1
-            error = f"Slug already taken: try {raw}-{suffix}"
-
-        if error is not None:
-            return render_template(
-                "admin/_page_slug_cell.html",
-                site=site,
-                page=page,
-                mode="edit",
-                value=raw,
-                error=error,
-            )
-
-        before = _page_nav_snapshot(page)
-        page.slug = raw
-        after = _page_nav_snapshot(page)
-
-        pm = current_app.extensions["plugin_manager"]
-        # on_post_updated handles both Post and Page items; the
-        # redirects plugin subscriber inserts a 301 from the old
-        # page URL when the slug changes (EXACT for STATIC pages,
-        # PREFIX for POST_INDEX pages).
-        pm.hook.on_post_updated(item=page, before=before, after=after, session=db)
-        # ONE commit AFTER the hook chain so the slug change and its
-        # auto-301 redirect land atomically (issue #430).
-        db.commit()
-        pm.hook.on_cache_purge(scope="page", key=str(page.id))
-
-        cell_site = site
-        cell_page = page
-        cell_site_id = site.id
-
-    audit(
-        AuditAction.POST_UPDATED,
-        target_type="page",
-        target_id=page_id,
-        site_id=cell_site_id,
-        extra={"field": "slug", "before": before, "after": after},
-    )
-    return render_template(
-        "admin/_page_slug_cell.html",
-        site=cell_site,
-        page=cell_page,
-        mode="view",
-        value=None,
-        error=None,
-        full_path=None,
-    )
-
-
-@bp.route("/<int:page_id>/recompute-slug", methods=["POST"])
-def recompute_slug(site_slug: str, page_id: int) -> ResponseReturnValue:
-    """Recompute the page's slug from its stored title and persist it.
-
-    Skips the auto-301 (does NOT fire on_post_updated) because this is
-    import/cleanup work; undoable via a PageRevision snapshot. Returns
-    the slug cell in view mode. Editor role required.
-    """
-    from bragi.core.text import unique_slug_for_page
-    from bragi.core.url import page_path_preview
-
-    with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        page = db.get(Page, page_id)
-        if page is None or page.site_id != site.id:
-            abort(404)
-
-        try:
-            new_slug = unique_slug_for_page(
-                db,
-                site_id=site.id,
-                parent_id=page.parent_id,
-                title=page.title,
-                exclude_page_id=page.id,
-            )
-        except ValueError:
-            return render_template(
-                "admin/_page_slug_cell.html",
-                site=site,
-                page=page,
-                mode="edit",
-                value=page.slug,
-                error="Cannot derive a slug from the title.",
-                full_path=None,
-            )
-
-        before_slug = page.slug
-        changed = new_slug != page.slug
-        if changed:
-            _snapshot_page(db, page, editor_user_id=int(session["user_id"]))
-            page.slug = new_slug
-            db.commit()
-            db.refresh(page)
-            pm = current_app.extensions["plugin_manager"]
-            # Deliberately NO on_post_updated -> no 301. Purge so the new
-            # URL renders.
-            pm.hook.on_cache_purge(scope="page", key=str(page.id))
-
-        full_path = page_path_preview(
-            db, site=site, parent_id=page.parent_id, slug=page.slug, page_id=page.id
-        )
-        cell_site = site
-        cell_page = page
-        cell_site_id = site.id
-
-    if changed:
-        audit(
-            AuditAction.POST_UPDATED,
-            target_type="page",
-            target_id=page_id,
-            site_id=cell_site_id,
-            extra={"field": "slug", "before": before_slug, "after": new_slug, "via": "recompute"},
-        )
-    return render_template(
-        "admin/_page_slug_cell.html",
-        site=cell_site,
-        page=cell_page,
-        mode="view",
-        value=None,
-        error=None,
-        full_path=full_path,
-    )
-
-
 @bp.route("/<int:page_id>/recompute-slug-preview", methods=["POST"])
 def recompute_slug_preview(site_slug: str, page_id: int) -> ResponseReturnValue:
     """Compute a slug from the posted (possibly unsaved) title + parent and
@@ -2595,319 +2396,3 @@ def recompute_slug_preview(site_slug: str, page_id: int) -> ResponseReturnValue:
             site_id=site.id,
             site_slug=site_slug,
         )
-
-
-# Pages support only three statuses: draft, published, archived.
-# There is no "scheduled" status (pages have no scheduled_for field)
-# and no first-publish side-effect (pages have no published_at field).
-_VALID_PAGE_STATUSES = frozenset({"draft", "published", "archived"})
-
-
-@bp.route("/<int:page_id>/cell/status", methods=["GET"])
-def status_cell(site_slug: str, page_id: int) -> ResponseReturnValue:
-    """Render the status cell as an always-live select. Editor role required."""
-    with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        page = db.get(Page, page_id)
-        if page is None or page.site_id != site.id:
-            abort(404)
-        return render_template(
-            "admin/_page_status_cell.html",
-            site=site,
-            page=page,
-            error=None,
-        )
-
-
-@bp.route("/<int:page_id>/patch/status", methods=["PATCH"])
-def patch_status(site_slug: str, page_id: int) -> ResponseReturnValue:
-    """PATCH the page status. On success returns the updated cell partial;
-    on validation failure returns the cell with an inline error so the
-    select stays in place without a full-page reload.
-    """
-    raw = (request.form.get("status") or "").strip()
-    error: str | None = None
-    if raw not in _VALID_PAGE_STATUSES:
-        error = f"Invalid status: {raw!r}"
-
-    with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        page = db.get(Page, page_id)
-        if page is None or page.site_id != site.id:
-            abort(404)
-
-        if error is not None:
-            return render_template(
-                "admin/_page_status_cell.html",
-                site=site,
-                page=page,
-                error=error,
-            )
-
-        before = _page_nav_snapshot(page)
-        page.status = raw
-        after = _page_nav_snapshot(page)
-
-        pm = current_app.extensions["plugin_manager"]
-        pm.hook.on_post_updated(item=page, before=before, after=after, session=db)
-        # ONE commit AFTER the hook chain (issue #430).
-        db.commit()
-        pm.hook.on_cache_purge(scope="page", key=str(page.id))
-
-        cell_site = site
-        cell_page = page
-        cell_site_id = site.id
-
-    audit(
-        AuditAction.POST_UPDATED,
-        target_type="page",
-        target_id=page_id,
-        site_id=cell_site_id,
-        extra={"field": "status", "before": before, "after": after},
-    )
-    return render_template(
-        "admin/_page_status_cell.html",
-        site=cell_site,
-        page=cell_page,
-        error=None,
-    )
-
-
-@bp.route("/<int:page_id>/cell/show-in-nav", methods=["GET"])
-def show_in_nav_cell(site_slug: str, page_id: int) -> ResponseReturnValue:
-    """Render the show_in_nav toggle cell. Editor role required."""
-    with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        page = db.get(Page, page_id)
-        if page is None or page.site_id != site.id:
-            abort(404)
-        return render_template(
-            "admin/_page_show_in_nav_cell.html",
-            site=site,
-            page=page,
-        )
-
-
-@bp.route("/<int:page_id>/patch/show-in-nav", methods=["PATCH"])
-def patch_show_in_nav(site_slug: str, page_id: int) -> ResponseReturnValue:
-    """Flip page.show_in_nav. Returns the toggle-cell partial."""
-    with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        page = db.get(Page, page_id)
-        if page is None or page.site_id != site.id:
-            abort(404)
-
-        before = _page_nav_snapshot(page)
-        page.show_in_nav = not page.show_in_nav
-        after = _page_nav_snapshot(page)
-
-        pm = current_app.extensions["plugin_manager"]
-        pm.hook.on_post_updated(item=page, before=before, after=after, session=db)
-        # ONE commit AFTER the hook chain (issue #430).
-        db.commit()
-        pm.hook.on_cache_purge(scope="page", key=str(page.id))
-
-        cell_site = site
-        cell_page = page
-        cell_site_id = site.id
-
-    audit(
-        AuditAction.POST_UPDATED,
-        target_type="page",
-        target_id=page_id,
-        site_id=cell_site_id,
-        extra={"field": "show_in_nav", "before": before, "after": after},
-    )
-    return render_template(
-        "admin/_page_show_in_nav_cell.html",
-        site=cell_site,
-        page=cell_page,
-    )
-
-
-@bp.route("/<int:page_id>/cell/menu-order", methods=["GET"])
-def menu_order_cell(site_slug: str, page_id: int) -> ResponseReturnValue:
-    """Render the menu_order cell as an always-live number input.
-    Editor role required.
-    """
-    with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        page = db.get(Page, page_id)
-        if page is None or page.site_id != site.id:
-            abort(404)
-        return render_template(
-            "admin/_page_menu_order_cell.html",
-            site=site,
-            page=page,
-            value=None,
-            error=None,
-        )
-
-
-@bp.route("/<int:page_id>/patch/menu-order", methods=["PATCH"])
-def patch_menu_order(site_slug: str, page_id: int) -> ResponseReturnValue:
-    """PATCH the page menu_order. On success returns the updated cell partial;
-    on non-integer input returns the cell with an inline error so the
-    input stays in place without a full-page reload.
-    """
-    raw = (request.form.get("menu_order") or "").strip()
-    error: str | None = None
-    try:
-        value: int | None = int(raw)
-    except ValueError:
-        error = f"Menu order must be an integer, got {raw!r}"
-        value = None
-
-    with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        page = db.get(Page, page_id)
-        if page is None or page.site_id != site.id:
-            abort(404)
-
-        if error is not None:
-            return render_template(
-                "admin/_page_menu_order_cell.html",
-                site=site,
-                page=page,
-                value=raw,
-                error=error,
-            )
-
-        before = _page_nav_snapshot(page)
-        assert value is not None  # narrowed by the try/except above
-        page.menu_order = value
-        after = _page_nav_snapshot(page)
-
-        pm = current_app.extensions["plugin_manager"]
-        pm.hook.on_post_updated(item=page, before=before, after=after, session=db)
-        # ONE commit AFTER the hook chain (issue #430).
-        db.commit()
-        pm.hook.on_cache_purge(scope="page", key=str(page.id))
-
-        cell_site = site
-        cell_page = page
-        cell_site_id = site.id
-
-    audit(
-        AuditAction.POST_UPDATED,
-        target_type="page",
-        target_id=page_id,
-        site_id=cell_site_id,
-        extra={"field": "menu_order", "before": before, "after": after},
-    )
-    return render_template(
-        "admin/_page_menu_order_cell.html",
-        site=cell_site,
-        page=cell_page,
-        value=None,
-        error=None,
-    )
-
-
-@bp.route("/<int:page_id>/cell/parent", methods=["GET"])
-def parent_cell(site_slug: str, page_id: int) -> ResponseReturnValue:
-    """Render the always-live parent cell: a <select> of candidate
-    parents that saves on change. Editor role required."""
-    with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        page = db.get(Page, page_id)
-        if page is None or page.site_id != site.id:
-            abort(404)
-
-        picker = _all_pages_for_picker(db, site.id)
-        exclude = {page.id} | _descendant_ids(picker, page.id)
-        return render_template(
-            "admin/_page_parent_cell.html",
-            site=site,
-            page=page,
-            candidates=_parent_choices(db, site, picker, exclude),
-            error=None,
-        )
-
-
-@bp.route("/<int:page_id>/patch/parent", methods=["PATCH"])
-def patch_parent(site_slug: str, page_id: int) -> ResponseReturnValue:
-    """PATCH the page's parent (save-on-select from the always-live
-    cell). On success fires on_post_updated (which inserts a subtree
-    301 when a published page moves) and returns the re-rendered cell
-    with the new parent selected. On validation failure (cross-site
-    parent, cycle) returns the cell with an inline error and no
-    mutation. Editor role required."""
-    new_parent_id = _normalized_parent_id((request.form.get("parent_id") or "").strip())
-
-    with SessionLocal() as db:
-        # Lock before the slug check: nothing else guards root pages.
-        db.execute(text("BEGIN IMMEDIATE"))
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        page = db.get(Page, page_id)
-        if page is None or page.site_id != site.id:
-            abort(404)
-
-        def _render(error: str | None = None) -> str:
-            picker = _all_pages_for_picker(db, site.id)
-            exclude = {page.id} | _descendant_ids(picker, page.id)
-            return render_template(
-                "admin/_page_parent_cell.html",
-                site=site,
-                page=page,
-                candidates=_parent_choices(db, site, picker, exclude),
-                error=error,
-            )
-
-        validated, error = _validated_parent_id_or_error(
-            db, new_parent_id, site.id, exclude_page_id=page.id
-        )
-        if error is not None:
-            return _render(error=error)
-
-        # No-op: selecting the current parent changes nothing.
-        if validated == page.parent_id:
-            return _render()
-        if _slug_in_use(db, site.id, validated, page.slug, exclude_page_id=page.id):
-            return _render(error=f"A page with slug {page.slug!r} already exists there.")
-
-        _snapshot_page(db, page, editor_user_id=int(session["user_id"]))
-        before = {
-            "slug": page.slug,
-            "title": page.title,
-            "status": page.status,
-            "parent_id": page.parent_id,
-        }
-        page.parent_id = validated
-        after = {
-            "slug": page.slug,
-            "title": page.title,
-            "status": page.status,
-            "parent_id": page.parent_id,
-        }
-
-        pm = current_app.extensions["plugin_manager"]
-        # on_post_updated inserts the subtree 301 for a published move
-        # (see bragi.contrib.redirects.plugin). Cache purge mirrors the
-        # slug-change path (purges the moved page; descendant render
-        # caches follow the same precedent as a slug change).
-        pm.hook.on_post_updated(item=page, before=before, after=after, session=db)
-        # ONE commit AFTER the hook chain so the parent move and its
-        # subtree-301 redirect land atomically (issue #430).
-        db.commit()
-        pm.hook.on_cache_purge(scope="page", key=str(page.id))
-
-        cell_site_id = site.id
-        html = _render()
-
-    audit(
-        AuditAction.POST_UPDATED,
-        target_type="page",
-        target_id=page_id,
-        site_id=cell_site_id,
-        extra={"field": "parent_id", "before": before, "after": after},
-    )
-    return html
