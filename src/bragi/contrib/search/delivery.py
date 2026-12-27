@@ -5,12 +5,10 @@ search backend through `bragi.core.registry.Registry`; rendering
 hands the result list to a Jinja template (full page for cold
 loads / crawlers, partial for htmx swaps).
 
-URL building for hits uses the scope-aware conventions: posts
-live at `/posts/<slug>/`, pages at `/pages/<slug>/`. A future
-custom-content-type plugin that wants to be searchable can
-register a backend that returns its own scope; the template
-defaults to a `/<scope>s/<slug>/` URL pattern so the shape is
-forgiving.
+A hit's `scope` names a registered content type, and that type's
+`url_for` builds the link: the address depends on the blog index,
+the permalink style, parent pages and the home page, none of which
+a slug can tell you.
 """
 
 from __future__ import annotations
@@ -18,12 +16,25 @@ from __future__ import annotations
 from flask import Blueprint, abort, current_app, g, render_template, request
 from flask.typing import ResponseReturnValue
 
-from bragi.api import SearchResults
+from bragi.api import SearchHit, SearchResults
 from bragi.core.cache import apply_cache_policy
+from bragi.core.db import SessionLocal
 from bragi.core.htmx import is_htmx
 from bragi.core.pagination import page_arg
+from bragi.core.registry import Registry
 
 bp = Blueprint("search", __name__, template_folder="templates")
+
+
+def _resolve_urls(hits: list[SearchHit], registry: Registry) -> None:
+    """Set each hit's `url`; a hit without a public address keeps None."""
+    with SessionLocal() as db:
+        for hit in hits:
+            spec = registry.content_type(hit.scope)
+            # ponytail: one lookup per hit, at most a page of 20.
+            row = db.get(spec.model, hit.entity_id) if spec else None
+            if spec and row is not None:
+                hit.url = spec.url_for(row)
 
 
 @bp.route("/search", methods=["GET"])
@@ -37,13 +48,16 @@ def search() -> ResponseReturnValue:
 
     registry = current_app.extensions.get("registry")
     backend = registry.search_backend() if registry is not None else None
-    if backend is None or not query:
+    if registry is None or backend is None or not query:
         results = SearchResults(query=query, page=page, page_size=20)
     else:
         results = backend.search(site.id, query, page, 20)
+        _resolve_urls(results.hits, registry)
 
     template = "delivery/_search_results.html" if is_htmx() else "delivery/search.html"
-    response = current_app.make_response(render_template(template, results=results, query=query))
+    response = current_app.make_response(
+        render_template(template, site=site, results=results, query=query, noindex=True)
+    )
     # Search results are query-dependent and per-site; a short
     # shared cache is fine for crawlers but the bias is freshness,
     # not edge-cacheability. Default-html policy gives 60s browser,

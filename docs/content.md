@@ -158,8 +158,9 @@ posts without a time need a time entered, or cancellation to Draft.
   search/social previews, canonical URLs and noindex; automatic JSON-LD. Open Graph + Twitter
   Card meta on every post and page (with a per-post / per-page
   attachment override and a per-site default OG image), so
-  social shares render rich previews. Per-site `sitemap.xml`,
-  `robots.txt`, `security.txt`. Atom 1.0 feeds at `/feed.xml`
+  social shares render rich previews. Per-site `sitemap.xml`
+  (without noindex content or content whose canonical URL points
+  elsewhere), `robots.txt`, `security.txt`. Atom 1.0 feeds at `/feed.xml`
   (whole site, newest 50 by default; the per-site `feed_entry_limit`
   setting changes that, 0 for all) and
   `<post_index>/<tag_segment>/<slug>/feed.xml` (per tag).
@@ -184,7 +185,9 @@ posts without a time need a time entered, or cancellation to Draft.
   something to subscribe to.
 - **Push-crawl via IndexNow.** Post / page publish, update, and
   delete enqueue a debounced ping so participating search engines
-  (Bing, Yandex, Seznam, Naver, ...) hear about the change. The POST
+  (Bing, Yandex, Seznam, Naver, ...) hear about the change. Content that
+  is noindex or canonical elsewhere is skipped, apart from one ping when
+  that setting changes. The POST
   is off the request path: the lifecycle hook records the URL and the
   `bragi-tasks` worker (`bragi indexnow send-pending`) sends it once
   the hold-off window (`BRAGI_INDEXNOW_DEBOUNCE_SECONDS`, default

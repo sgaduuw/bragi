@@ -103,6 +103,44 @@ class EffectiveMetadata:
     image_source: str
 
 
+def canonical_url_for(
+    *, item: Any, site: Site | None, public_path: str | None, page_kind: str | None = None
+) -> str | None:
+    """The canonical URL `item`'s page declares, or None without an absolute address.
+
+    Blog indexes always self-canonicalize, so a stored override is ignored
+    there. `getattr` because third-party content types need no SEO columns.
+    """
+    override = None if page_kind == "post_index" else getattr(item, "canonical_url", None)
+    if override:
+        return str(override)
+    if site and site.canonical_url and public_path:
+        return f"{site.base_url}{public_path}"
+    return None
+
+
+def indexable_url(*, item: Any, site: Site, public_path: str | None) -> str | None:
+    """The URL to advertise to search engines for `item`, or None to stay silent.
+
+    None when the page says noindex, declares another page canonical, or has
+    no absolute address. Anything that announces a URL (sitemap, IndexNow)
+    must ask here rather than join `base_url` and a path itself, so it can
+    never contradict the page's own head. Publication status is the
+    caller's concern.
+    """
+    if getattr(item, "noindex", False):
+        return None
+    canonical = canonical_url_for(
+        item=item, site=site, public_path=public_path, page_kind=getattr(item, "kind", None)
+    )
+    own = f"{site.base_url}{public_path}"
+    # An override may spell the page's own address without the trailing slash.
+    # Delivery serves both, so return the tag's spelling instead of dropping it.
+    if canonical is None or canonical.rstrip("/") != own.rstrip("/"):
+        return None
+    return canonical
+
+
 def effective_metadata(
     *,
     item: MetadataItem,
@@ -120,11 +158,11 @@ def effective_metadata(
         description = profile.bio_text
         description_source = "Author profile biography"
     description = description or item.body_excerpt or None
-    automatic = page_kind == "post_index"
-    canonical = None if automatic else item.canonical_url or None
-    canonical_source = "Canonical override" if canonical else "Public address"
-    if not canonical and site and site.canonical_url and public_path:
-        canonical = f"{site.base_url}{public_path}"
+    canonical = canonical_url_for(
+        item=item, site=site, public_path=public_path, page_kind=page_kind
+    )
+    overridden = page_kind != "post_index" and item.canonical_url
+    canonical_source = "Canonical override" if overridden else "Public address"
     image = featured_image_url_for(item=item, site=site, db=db)
     image_source = "Featured image" if item.featured_image_id else "Site default image"
     if page_kind == "profile" and profile and profile.avatar_url:

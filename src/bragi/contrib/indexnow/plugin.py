@@ -33,15 +33,21 @@ from bragi.contrib.indexnow.cli import indexnow_group
 from bragi.contrib.indexnow.views import bp as indexnow_bp
 from bragi.core.models.indexnow_ping import IndexNowPing
 from bragi.core.models.site import Site
+from bragi.core.seo import indexable_url
 from bragi.core.time import naive_utcnow
 from bragi.settings import settings
 
 LOG = logging.getLogger(__name__)
 
 
-def _push_url_for_item(item: Any, session: Any) -> None:
+def _push_url_for_item(item: Any, session: Any, *, recrawl: bool = False) -> None:
     """Resolve site + URL + key, then enqueue a debounced ping on
-    the supplied session. Quiet on every miss path so a missing key,
+    the supplied session.
+
+    Only indexable URLs are pushed, unless `recrawl` says the engine
+    may hold a copy that just went stale (unpublished, or newly
+    noindex / canonical elsewhere) and must fetch it again to
+    find out. Quiet on every miss path so a missing key,
     a missing site, or a missing content-type spec never raises into
     the calling lifecycle hook."""
     site_id = getattr(item, "site_id", None)
@@ -75,8 +81,11 @@ def _push_url_for_item(item: Any, session: Any) -> None:
         # has no POST_INDEX page). Nothing to enqueue.
         return
 
-    canonical = site.base_url
-    url = f"{canonical}{path}"
+    url = indexable_url(item=item, site=site, public_path=path)
+    if url is None:
+        if not recrawl:
+            return
+        url = f"{site.base_url}{path}"
 
     # Enqueue a debounced ping on the SUPPLIED session (#430): no
     # fresh SessionLocal(), no inline HTTP, and no separate commit;
@@ -113,19 +122,22 @@ def _is_published(state: Any) -> bool:
 
 @hookimpl
 def on_post_published(item: Any, session: Any) -> None:
-    # Fires only on transition-to-published, so a ping is always
-    # the right move.
+    # Fires only on transition-to-published, so any indexable item
+    # wants a ping.
     _push_url_for_item(item, session)
 
 
 @hookimpl
 def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], session: Any) -> None:
-    # Ping in two cases:
-    # 1) The item is currently published (any edit on a published
-    #    post wants the search engine to re-crawl).
+    # Ping in three cases:
+    # 1) The item is currently published and indexable (any edit
+    #    wants the search engine to re-crawl).
     # 2) The item *was* published and just got unpublished (so the
     #    search engine re-crawls and updates its index with the new
     #    404 / 410, instead of keeping a stale snapshot live).
+    # 3) The item *was* published and its noindex or canonical
+    #    override changed: the engine only learns that by fetching
+    #    the page again. Later edits of a noindex item stay silent.
     # A draft→draft edit (typo fix on a never-published post) is
     # silent: pinging IndexNow with a URL that 404s in delivery
     # wastes quota and trains the engine to downweight the host.
@@ -141,7 +153,11 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
         return
     if not _is_published(after) and not _is_published(before):
         return
-    _push_url_for_item(item, session)
+    # Snapshots from writers that cannot touch these fields omit them,
+    # which compares equal and so reads as "unchanged".
+    head_changed = any(before.get(key) != after.get(key) for key in ("noindex", "canonical_url"))
+    recrawl = _is_published(before) and (head_changed or not _is_published(after))
+    _push_url_for_item(item, session, recrawl=recrawl)
 
 
 @hookimpl

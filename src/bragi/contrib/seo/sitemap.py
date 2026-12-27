@@ -8,8 +8,9 @@ compliant entry for every published row of every
 content type with the same shape gets sitemap coverage for free.
 
 URL building goes through `spec.url_for(item)`, which returns a
-relative path; the canonical hostname is prefixed at render
-time. Pages' `url_for` walks the parent-slug chain via
+relative path; `bragi.core.seo.indexable_url` turns it into the
+address the page's own head declares, and drops rows that are
+noindex or canonical elsewhere. Pages' `url_for` walks the parent-slug chain via
 `_resolve_segments`, which would otherwise issue one query per
 ancestor depth per page. We call `prewarm_page_url_cache(db,
 site.id)` before the loop so every page's parent walk hits
@@ -35,6 +36,7 @@ from sqlalchemy import select
 
 from bragi.core.cache import apply_cache_policy
 from bragi.core.db import SessionLocal
+from bragi.core.seo import indexable_url
 from bragi.core.url import prewarm_page_url_cache
 
 bp = Blueprint("seo_sitemap", __name__)
@@ -53,8 +55,7 @@ def sitemap_xml() -> ResponseReturnValue:
         else []
     )
 
-    canonical = site.base_url
-    entries: list[tuple[Any, str, Any]] = []
+    entries: list[tuple[Any, str]] = []
     with SessionLocal() as db:
         # Bulk-load the site's pages so every per-row `url_for`'s
         # parent-chain walk hits the session identity map rather
@@ -79,12 +80,9 @@ def sitemap_xml() -> ResponseReturnValue:
                     # A misbehaving content-type plugin shouldn't
                     # take the whole sitemap out; skip and move on.
                     continue
-                if path is None:
-                    # Item has no public URL on this site (e.g. a
-                    # post when the site lacks a POST_INDEX page).
-                    # Skip rather than emit a malformed entry.
-                    continue
-                entries.append((row.updated_at, path, row))
+                url = indexable_url(item=row, site=site, public_path=path)
+                if url is not None:
+                    entries.append((row.updated_at, url))
 
     # Sort newest-first across all content types so the
     # most-recently-changed URLs appear at the top of the file.
@@ -94,8 +92,8 @@ def sitemap_xml() -> ResponseReturnValue:
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
     ]
-    for updated_at, path, _row in entries:
-        loc = escape(f"{canonical}{path}")
+    for updated_at, url in entries:
+        loc = escape(url)
         lastmod = updated_at.strftime("%Y-%m-%d")
         lines.append("  <url>")
         lines.append(f"    <loc>{loc}</loc>")

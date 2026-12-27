@@ -569,7 +569,8 @@ class SearchHit:
 
     The `scope` field discriminates posts from pages (and from
     any future indexable content type) so a mixed result list
-    can dispatch URL building correctly.
+    can dispatch URL building correctly. Backends leave `url`
+    unset; the search view fills it in from the content type.
     """
 
     scope: str  # 'post' | 'page' | ...
@@ -579,6 +580,7 @@ class SearchHit:
     slug: str
     snippet: str  # query-aware excerpt with <mark> markers
     score: float  # lower is better (bm25 convention)
+    url: str | None = None  # public path; None when unreachable
 
 
 @dataclass

@@ -6,6 +6,16 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- Plugin API: `SearchHit` has an optional `url`, which the search view fills in from the content type. Search backends leave it unset; theme overrides of `delivery/_search_results.html` should link to `hit.url` instead of building an address from the slug.
+
+### Fixed
+- Search results link to the real address of each post and page. They pointed at `/posts/<slug>/` and `/pages/<slug>/`, which returned 404 for pages, for blogs at another address, and for dated permalinks.
+- The search page shows the site's header, navigation, footer and language like every other page, and is marked noindex.
+- `sitemap.xml` leaves out posts and pages that are marked noindex or name another page as canonical, and lists the exact address the page itself declares.
+- IndexNow no longer submits posts and pages that are marked noindex or name another page as canonical. Changing either setting on a published item still sends one ping, so search engines notice.
+- IndexNow submits the home page as `/` instead of its slug address, which only redirects.
+
 ## [1.55.0] - 2026-12-08
 
 This release requires Pillow 13. AVIF renditions are now encoded by Pillow

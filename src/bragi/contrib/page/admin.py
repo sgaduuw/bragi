@@ -1218,13 +1218,7 @@ def edit_page(site_slug: str, page_id: int) -> ResponseReturnValue:
         # `before` snapshot for the on_post_updated hook (slug and
         # parent changes drive auto-301 redirects via the redirects
         # plugin's subscriber). Capture BEFORE mutating.
-        before = {
-            "slug": page.slug,
-            "title": page.title,
-            "status": page.status,
-            "kind": page.kind,
-            "parent_id": page.parent_id,
-        }
+        before = _page_edit_snapshot(page)
         was_published = page.status == PageStatus.PUBLISHED
 
         if existing_index is not None:
@@ -1261,13 +1255,7 @@ def edit_page(site_slug: str, page_id: int) -> ResponseReturnValue:
         # commit needed for plain ORM reads).
         updated_id = page.id
         updated_site_id = page.site_id
-        after = {
-            "slug": page.slug,
-            "title": page.title,
-            "status": page.status,
-            "kind": page.kind,
-            "parent_id": page.parent_id,
-        }
+        after = _page_edit_snapshot(page)
         skip_redirect = request.form.get("skip_redirect") == "1"
 
         # Flush the content mutation so the lifecycle hooks' in-session
@@ -1703,14 +1691,12 @@ def discard_page_working_copy(site_slug: str, page_id: int) -> ResponseReturnVal
     return redirect(url_for("page_admin.edit_page", page_id=page_id))
 
 
-def _page_promote_snapshot(page: Page) -> dict[str, object]:
-    """The before/after field set promote hands to `on_post_updated`.
+def _page_edit_snapshot(page: Page) -> dict[str, object]:
+    """The before/after field set edit and promote hand to `on_post_updated`.
 
-    Matches the keys `edit_page` builds for its `on_post_updated`
-    (`slug`, `title`, `status`, `kind`, `parent_id`): the redirects
-    subscriber keys its slug/parent/kind-change 301s off exactly these,
-    so a staged slug or parent change in the working copy drives the
-    same auto-301 a hand edit would. Read into a plain dict so the
+    Shared so a staged change drives the same side effects as a hand
+    edit: the redirects subscriber keys its 301s off slug, parent and
+    kind; IndexNow keys its re-crawls off noindex and canonical. Read into a plain dict so the
     `before` snapshot survives the field copy that follows.
     """
     return {
@@ -1719,6 +1705,8 @@ def _page_promote_snapshot(page: Page) -> dict[str, object]:
         "status": page.status,
         "kind": page.kind,
         "parent_id": page.parent_id,
+        "noindex": page.noindex,
+        "canonical_url": page.canonical_url,
     }
 
 
@@ -1813,7 +1801,7 @@ def promote_page_working_copy(site_slug: str, page_id: int) -> ResponseReturnVal
         # (mirrors edit_page / the revision-restore path).
         _snapshot_page(db, page, editor_user_id=int(session["user_id"]))
 
-        before = _page_promote_snapshot(page)
+        before = _page_edit_snapshot(page)
         was_published = page.status == PageStatus.PUBLISHED
 
         # Copy the staged editable surface onto the live row. The WC and
@@ -1827,7 +1815,7 @@ def promote_page_working_copy(site_slug: str, page_id: int) -> ResponseReturnVal
         # can't drift from its source, regardless of what the WC stored.
         page.body_html = body_html
 
-        after = _page_promote_snapshot(page)
+        after = _page_edit_snapshot(page)
 
         # Flush the promoted content so the lifecycle hooks' in-session
         # reads see the new slug/parent/body before the single commit.
