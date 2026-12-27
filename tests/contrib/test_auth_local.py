@@ -444,6 +444,22 @@ def test_guard_returns_to_a_page_that_can_be_opened(
     assert _next_after_guard(resp) == expected
 
 
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("q=\xff", "/admin/sites/blog/posts/?q=\ufffd"),
+        ("q=why?", "/admin/sites/blog/posts/?q=why?"),
+    ],
+)
+def test_guard_copes_with_an_odd_query(admin_app: Flask, query: str, expected: str) -> None:
+    """Scanners send raw bytes that are not UTF-8; the guard sees them first."""
+    # Set directly, because the test client would percent-encode it.
+    resp = admin_app.test_client().get(
+        "/admin/sites/blog/posts/", environ_overrides={"QUERY_STRING": query}
+    )
+    assert _next_after_guard(resp) == expected
+
+
 def test_form_sent_after_the_session_expired_returns_to_its_page(admin_app: Flask) -> None:
     """Before, signing in again ended on "method not allowed"."""
     client = admin_app.test_client()

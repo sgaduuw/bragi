@@ -46,7 +46,9 @@ def _return_path() -> str:
     itself the answer to a POST.
     """
     if request.method == "GET" and not wants_partial():
-        return request.full_path.removesuffix("?")
+        # Not `full_path`: that raises on a query that isn't UTF-8.
+        query = request.query_string.decode(errors="replace")
+        return f"{request.path}?{query}" if query else request.path
     try:
         page = urlsplit(request.referrer or "")
     except ValueError:
