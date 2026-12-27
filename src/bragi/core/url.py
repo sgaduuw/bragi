@@ -185,8 +185,8 @@ def page_path_preview(
 ) -> str:
     """Full public path a page with `slug` under `parent_id` would live at.
 
-    Used by the recompute-slug UI to show "Will live at: /about/team/"
-    for a candidate slug before (or just after) it is saved. Mirrors
+    Used by the Pages list, and by the editor's Recompute slug to show
+    "Will live at: /about/team/" for a candidate slug before it is saved. Mirrors
     `page_url_for`'s slash-joined chain, but takes a candidate
     (parent_id, slug) pair rather than a persisted Page, so it works for
     an unsaved edit.

@@ -69,7 +69,7 @@ def test_admin_chrome_css_served(admin_app: Flask) -> None:
 
 def test_admin_base_loads_self_hosted_scripts(admin_app: Flask) -> None:
     """htmx comes from the admin itself, so the CSP can keep `script-src` to
-    'self'; inline-edit.js moves focus into a swapped-in cell."""
+    'self'; inline-edit.js moves focus into swapped-in content."""
     client = admin_app.test_client()
     _login(client)
     page = client.get("/admin/sites/blog/pages/").text

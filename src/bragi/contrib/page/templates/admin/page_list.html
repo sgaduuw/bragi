@@ -38,6 +38,7 @@
   <tbody>
     {% for page, depth in rows %}
     {% set public_url = public_urls.get(page.id) %}
+    {% set is_home = page.id == site.home_page_id %}
     <tr id="page-{{ page.id }}">
       {% if is_editor %}
       <td class="bulk-col">
@@ -52,9 +53,10 @@
           <span class="bulk-row-title">{{ page.title }}</span>
           {% endif %}
           <small class="row-sub">{{ paths[page.id] }}
-            {%- if page.id == site.home_page_id %} &middot; Home page{% endif %}
+            {%- if is_home %} &middot; Home page{% endif %}
             {%- if page.kind in kinds %} &middot; {{ kinds[page.kind] }}{% endif %}
-            {%- if not page.show_in_nav %} &middot; Hidden from menu{% endif %}</small>
+            {#- The menu never lists the home page. #}
+            {%- if not page.show_in_nav and not is_home %} &middot; Hidden from menu{% endif %}</small>
         </div>
       </td>
       <td>
@@ -73,10 +75,12 @@
             <a href="{{ public_url }}" target="_blank" rel="noopener">View on site</a>
             {% endif %}
             {% if is_editor %}
+            {% if not is_home %}
             <form method="post" action="{{ url_for('page_admin.nav_toggle', page_id=page.id, **list_args) }}">
               <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
               <button type="submit">{{ 'Hide from menu' if page.show_in_nav else 'Show in menu' }}</button>
             </form>
+            {% endif %}
             <a href="{{ url_for('page_admin.list_page_revisions', page_id=page.id) }}">Revisions</a>
             <form method="post" action="{{ url_for('page_admin.delete_page', page_id=page.id, **list_args) }}"
                   onsubmit="return confirm('Delete this page? This cannot be undone.');">

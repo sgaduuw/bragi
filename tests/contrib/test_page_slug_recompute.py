@@ -1,4 +1,4 @@
-"""Tests for recompute-slug: core helpers + the three admin surfaces."""
+"""Tests for recompute-slug: core helpers + the editor button and the bulk action."""
 
 from __future__ import annotations
 
@@ -270,9 +270,8 @@ def test_bulk_recompute_skips_empty_title_row(
     resp = client.post(
         "/admin/sites/blog/pages/bulk-recompute-slugs",
         data={"_csrf_token": csrf, "ids": [ids["about"], ids["contact"]]},
-        headers={"HX-Request": "true"},
     )
-    assert resp.status_code == 200
+    assert resp.status_code == 302
     db_session.expire_all()
     assert _slug_of(db_session, ids["about"]) == "about"  # recomputed
     assert _slug_of(db_session, ids["contact"]) == "contact"  # skipped, unchanged

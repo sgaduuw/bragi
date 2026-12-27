@@ -175,11 +175,11 @@ constraints:
 - **The CSP is NOT maximally strict, and can't be, because of htmx.**
   `script-src` must include `'unsafe-eval'`: htmx 1.x evaluates
   `hx-on` handlers (the page editor's **Recompute slug** button) and
-  `hx-trigger` filter expressions via `new Function()`. There is no
+  `hx-trigger` filter expressions (none left) via `new Function()`. There is no
   htmx 1.x config to avoid this short of dropping those features; the eval
   sinks are author-controlled `hx-*` attribute values, not user-injected,
   so the residual risk is low. Dropping `'unsafe-eval'` would require an
-  htmx 2 upgrade (its own migration) or rewriting every trigger filter.
+  htmx 2 upgrade (its own migration) or moving that handler to a static script.
   Separately, inline `onsubmit="return confirm(...)"` handlers (the
   destructive-action confirmations across ~20 admin templates) are allowed
   via a scoped `script-src-attr 'unsafe-inline'` (event-handler ATTRIBUTES

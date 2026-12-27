@@ -210,8 +210,11 @@ def test_row_shows_address_kind_and_menu(
 ) -> None:
     site = db_session.execute(select(Site).where(Site.slug == "blog")).scalar_one()
     site.home_page_id = pages["zoo"].id
+    pages["zoo"].show_in_nav = False
     db_session.commit()
     soup = _soup(client)
+    # The public menu never lists the home page, so there is nothing to toggle.
+    assert "in menu" not in _row(soup, pages["zoo"]).get_text()
     assert _sub(soup, pages["zoo"]) == "/ \u00b7 Home page"
     assert _sub(soup, pages["lead"]) == "/about/team/lead/"
     assert _sub(soup, pages["jobs"]) == "/about/jobs/ \u00b7 Hidden from menu"

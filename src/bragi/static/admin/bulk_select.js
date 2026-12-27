@@ -9,10 +9,8 @@
  *     barSelector: ".bulk-actions-bar[data-wrapper='#page-list']",
  *   })
  *
- * The module is event-delegated on the wrapper so htmx swaps that
- * replace the table contents do not strip listeners. The header-row
- * select-all checkbox lives inside the wrapper (so it gets re-rendered
- * with each swap); the bar with Select/Cancel/Delete lives outside.
+ * The header-row select-all checkbox lives inside the wrapper; the bar
+ * with Select/Cancel/Delete lives outside.
  */
 (function () {
   "use strict";
@@ -167,14 +165,6 @@
       });
       dialog.close();
       submitForm.submit();
-    });
-
-    // Auto-exit select-mode after an htmx swap of the wrapper, e.g.
-    // following a successful bulk-delete that re-renders the partial.
-    document.body.addEventListener("htmx:afterSwap", function (evt) {
-      if (evt.target === wrapper || wrapper.contains(evt.target)) {
-        exitMode();
-      }
     });
   }
 
