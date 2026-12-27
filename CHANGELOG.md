@@ -33,6 +33,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Sign in with GitHub** works. Before, the button and the **Link** button in Connections always gave a server error. Only a GitHub account that a user linked from Connections can sign in, and only while that user is active. Signing in never creates a user. bragi no longer asks GitHub for your email addresses.
 - Cancelling on GitHub, or GitHub not answering, returns to the login page or Connections with a message.
 - Signing in no longer inherits a forced password change from the user who was signed in before in the same browser.
+- After your session expires, signing in again returns you to the page you were on, with its filters, or to the dashboard when that page can't be reopened. Before, pressing a button or submitting a form ended on "Method not allowed", or on a piece of a page. The action itself is not carried out, so repeat it.
 - The Pages list no longer shows its selection checkboxes before you press **Select** when opened from the menu.
 - A post or page with a working copy now says so: its editor and its row in the list link to the copy, and the staging button reads "Replace working copy with these edits" and asks first. Before, staging again silently discarded the edits already staged.
 - The admin menu and notices no longer link people to pages that refuse them. Site settings shows only for site admins and up; Tags, 404s and Import only for editors and up; notices keep their text but drop the link.
