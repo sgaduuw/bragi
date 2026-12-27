@@ -697,3 +697,25 @@ def test_page_parent_prefix_helper_scopes_to_site(admin_app: Flask, db_session: 
     assert _page_parent_prefix(parent.id, parent.site_id + 999) is None
     # non-numeric junk -> None, not a 500
     assert _page_parent_prefix("not-an-int", parent.site_id) is None
+
+
+@pytest.mark.parametrize("to_root", [True, False])
+def test_patch_parent_rejects_taken_slug(
+    admin_app: Flask, db_session: Session, to_root: bool
+) -> None:
+    """Both levels: the constraint does not cover root, and a nested clash
+    would otherwise be a 500."""
+    docs_id = _make_page(db_session, slug="docs", title="Docs")
+    root_id = _make_page(db_session, slug="team", title="Team")
+    nested_id = _make_page(db_session, slug="team", title="Team", parent_id=docs_id)
+    moved, target, before = (nested_id, "", docs_id) if to_root else (root_id, str(docs_id), None)
+    client = admin_app.test_client()
+    _login(client)
+    resp = client.patch(
+        f"/admin/sites/blog/pages/{moved}/patch/parent",
+        data={"_csrf_token": csrf_token(client), "parent_id": target},
+    )
+    assert resp.status_code == 200
+    assert "inline-edit-error" in resp.get_data(as_text=True)
+    db_session.expire_all()
+    assert db_session.scalar(select(Page.parent_id).where(Page.id == moved)) == before

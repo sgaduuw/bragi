@@ -1791,6 +1791,14 @@ def promote_page_working_copy(site_slug: str, page_id: int) -> ResponseReturnVal
                 working_copy_page_id=page.id,
             ), 409
 
+        if _slug_in_use(db, site.id, wc.parent_id, wc.slug, exclude_page_id=page.id):
+            flash(
+                f"Cannot promote: another page under the same parent now uses the slug "
+                f"{wc.slug!r}. Change the slug or parent here and save, then promote again.",
+                "error",
+            )
+            return redirect(url_for("page_admin.working_copy_editor", page_id=page.id))
+
         # Snapshot the LIVE row BEFORE mutating so promote is undoable
         # (mirrors edit_page / the revision-restore path).
         _snapshot_page(db, page, editor_user_id=int(session["user_id"]))
@@ -2832,6 +2840,8 @@ def patch_parent(site_slug: str, page_id: int) -> ResponseReturnValue:
         # No-op: selecting the current parent changes nothing.
         if validated == page.parent_id:
             return _render()
+        if _slug_in_use(db, site.id, validated, page.slug, exclude_page_id=page.id):
+            return _render(error=f"A page with slug {page.slug!r} already exists there.")
 
         _snapshot_page(db, page, editor_user_id=int(session["user_id"]))
         before = {
