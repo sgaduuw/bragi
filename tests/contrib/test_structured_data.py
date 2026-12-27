@@ -216,24 +216,6 @@ def test_resume_jobs_are_dated_roles(
     assert {el["itemprop"] for el in soup.select("article.position")} == {"worksFor"}
 
 
-@pytest.mark.parametrize("path", ["/cv/", "/"])
-def test_page_etag_changed_with_its_structured_data(
-    client: FlaskClient, db_session: Session, site: Site, path: str
-) -> None:
-    """Copies cached before the fix must not be confirmed with a 304."""
-    from bragi.core.cache import etag_for, fold_site_mtime
-
-    page = _page(db_session, site, "cv", PageKind.RESUME, resume_data={})
-    if path == "/":
-        site.home_page_id = page.id
-        db_session.commit()
-    with client.application.test_request_context(path, headers=HOST):
-        client.application.preprocess_request()
-        old = etag_for("page", page.id, fold_site_mtime(page.updated_at))
-    resp = client.get(path, headers={**HOST, "If-None-Match": old})
-    assert resp.status_code == 200
-
-
 def test_utc_iso_converts_aware_values() -> None:
     from bragi.core.time import utc_iso
 
@@ -395,25 +377,6 @@ def test_inner_page_with_root_override_is_not_the_website(
     link = soup.find("link", rel="canonical")
     assert isinstance(link, Tag) and link["href"] == f"{BASE}/"
     assert _websites(soup) == []
-
-
-@pytest.mark.parametrize("path", ["/ada/", "/"])
-def test_profile_etag_changed_with_its_structured_data(
-    client: FlaskClient, db_session: Session, site: Site, path: str
-) -> None:
-    from bragi.core.cache import etag_for, fold_site_mtime
-
-    page = _page(db_session, site, "ada", PageKind.PROFILE)
-    if path == "/":
-        site.home_page_id = page.id
-        db_session.commit()
-    author = db_session.get(User, page.author_id)
-    assert author is not None
-    with client.application.test_request_context(path, headers=HOST):
-        client.application.preprocess_request()
-        old = etag_for("profile", page.id, fold_site_mtime(max(page.updated_at, author.updated_at)))
-    resp = client.get(path, headers={**HOST, "If-None-Match": old})
-    assert resp.status_code == 200
 
 
 @pytest.mark.parametrize("canonical", [None, f"{BASE}/", f"{BASE}/x/"])

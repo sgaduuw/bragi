@@ -1,18 +1,13 @@
-"""Tests for HTTP cache policy + ETag helpers (#33)."""
+"""Tests for HTTP cache policy helper (#33)."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from collections.abc import Iterator
 
 import pytest
-from flask import Flask, make_response
+from flask import Flask, make_response, request
 
-from bragi.core.cache import (
-    apply_cache_policy,
-    attach_validators,
-    etag_for,
-    maybe_304,
-)
+from bragi.core.cache import apply_cache_policy, revalidate_by_content
 
 # ============================================================
 # Policy helper
@@ -45,97 +40,14 @@ def test_apply_cache_policy_rejects_unknown_name() -> None:
             apply_cache_policy(resp, "nope")
 
 
-# ============================================================
-# ETag
-# ============================================================
+def test_downloads_are_not_read_to_hash_them() -> None:
+    """Attachments stream from disk and bring their own ETag."""
 
+    def body() -> Iterator[bytes]:
+        raise AssertionError("body was read")
+        yield b""
 
-def test_etag_is_deterministic_for_same_inputs() -> None:
-    dt = datetime(2026, 5, 14, 12, tzinfo=UTC)
-    assert etag_for("post", 42, dt) == etag_for("post", 42, dt)
-
-
-def test_etag_changes_on_updated_at() -> None:
-    a = etag_for("post", 42, datetime(2026, 5, 14, 12, tzinfo=UTC))
-    b = etag_for("post", 42, datetime(2026, 5, 14, 13, tzinfo=UTC))
-    assert a != b
-
-
-def test_etag_changes_on_scope() -> None:
-    dt = datetime(2026, 5, 14, 12, tzinfo=UTC)
-    assert etag_for("post", 1, dt) != etag_for("page", 1, dt)
-
-
-def test_etag_is_weak_quoted() -> None:
-    tag = etag_for("post", 1, datetime(2026, 5, 14, 12, tzinfo=UTC))
-    assert tag.startswith('W/"')
-    assert tag.endswith('"')
-
-
-# ============================================================
-# 304 handling
-# ============================================================
-
-
-def _ctx(app: Flask, **headers: str):  # type: ignore[no-untyped-def]
-    return app.test_request_context("/", headers=headers)
-
-
-def test_maybe_304_returns_304_on_matching_etag() -> None:
-    app = Flask(__name__)
-    etag = etag_for("post", 1, datetime(2026, 5, 14, 12, tzinfo=UTC))
-    with _ctx(app, **{"If-None-Match": etag}):
-        from flask import request
-
-        resp = maybe_304(request, etag=etag)
-    assert resp is not None
-    assert resp.status_code == 304
-    assert resp.headers["ETag"] == etag
-
-
-def test_maybe_304_returns_none_on_etag_mismatch() -> None:
-    app = Flask(__name__)
-    with _ctx(app, **{"If-None-Match": 'W/"different"'}):
-        from flask import request
-
-        resp = maybe_304(
-            request,
-            etag=etag_for("post", 1, datetime(2026, 5, 14, 12, tzinfo=UTC)),
-        )
-    assert resp is None
-
-
-def test_maybe_304_honours_wildcard_if_none_match() -> None:
-    app = Flask(__name__)
-    with _ctx(app, **{"If-None-Match": "*"}):
-        from flask import request
-
-        resp = maybe_304(
-            request,
-            etag=etag_for("post", 1, datetime(2026, 5, 14, 12, tzinfo=UTC)),
-        )
-    assert resp is not None
-    assert resp.status_code == 304
-
-
-def test_maybe_304_returns_none_with_no_conditional_headers() -> None:
-    app = Flask(__name__)
-    with _ctx(app):
-        from flask import request
-
-        resp = maybe_304(request, etag='W/"x"')
-    assert resp is None
-
-
-def test_attach_validators_sets_etag_and_last_modified() -> None:
     app = Flask(__name__)
     with app.test_request_context("/"):
-        resp = make_response("body")
-        attach_validators(
-            resp,
-            etag='W/"abc"',
-            last_modified=datetime(2026, 5, 14, 12, tzinfo=UTC),
-        )
-    assert resp.headers["ETag"] == 'W/"abc"'
-    assert "Last-Modified" in resp.headers
-    assert "GMT" in resp.headers["Last-Modified"]
+        resp = app.response_class(body(), mimetype="image/png")
+        assert "ETag" not in revalidate_by_content(resp, request).headers

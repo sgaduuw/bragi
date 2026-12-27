@@ -222,9 +222,9 @@ def resolve_redirect(site: Any, path: str) -> RedirectTarget | None:
 def resolve_home(site: Any) -> Any:
     """Resolve the response for the site's `/` landing page.
 
-    Returns a fully-formed Flask `Response` (with cache validators
-    already attached), or `None` to defer to the next impl. First
-    non-None result wins.
+    Returns a fully-formed Flask `Response`, or `None` to defer to
+    the next impl. First non-None result wins. The delivery app adds
+    the `ETag` and answers conditional requests.
 
     The `bragi.contrib.page` plugin's tryfirst impl returns a
     rendered static homepage when `Site.home_page_id` is set; the

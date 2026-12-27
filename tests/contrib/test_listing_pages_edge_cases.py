@@ -164,11 +164,10 @@ def test_ghost_internal_tag_is_not_published(
 def test_retag_reaches_if_modified_since_client(
     client: FlaskClient, db_session: Session, site: Site
 ) -> None:
-    first = client.get("/writing/a/", headers=HOST)
     db_session.query(Tag).one().label = "Python"
     db_session.commit()
     resp = client.get(
-        "/writing/a/", headers={**HOST, "If-Modified-Since": first.headers["Last-Modified"]}
+        "/writing/a/", headers={**HOST, "If-Modified-Since": "Fri, 01 Jan 2100 00:00:00 GMT"}
     )
     assert resp.status_code == 200
 

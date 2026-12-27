@@ -9,8 +9,8 @@ Three small surfaces live here:
   Flask response unless one is already present (so a view that
   needs a one-off policy can override without being clobbered by
   a later `after_request` hook).
-- `etag_for(...)` + `maybe_304(request, ...)`: compute a weak
-  ETag and serve a 304 when the client's `If-None-Match` matches.
+- `revalidate_by_content(response, request)`: ETag and 304 for
+  every HTML page of the delivery app.
 
 `on_cache_purge(scope, key)` is the corresponding plugin
 hookspec (defined in `bragi.hookspecs`). The admin views fire it
@@ -21,43 +21,11 @@ zero-cost pass-through until somebody wires it.
 
 from __future__ import annotations
 
-import hashlib
-from datetime import datetime
-from email.utils import format_datetime
 from typing import TYPE_CHECKING
-
-from flask import g
-from sqlalchemy import select
-
-from bragi.core.db import SessionLocal
-from bragi.core.models.user import User
-from bragi.core.time import as_utc
 
 if TYPE_CHECKING:
     from flask import Request
     from werkzeug.wrappers import Response
-
-
-def fold_site_mtime(last_modified: datetime | None) -> datetime | None:
-    """Fold the active site's and its owner's ``updated_at`` into a last-modified.
-
-    A delivery content page renders site-level state (site settings like
-    ``show_author_bio``, plus the title, theme, and nav), so a site edit must
-    bust the page's conditional-GET validator even when the content row itself
-    is untouched. Without this, a browser/proxy ``If-None-Match`` gets a 304 and
-    keeps the stale render until the content is next saved (the 1.53.0
-    show_author_bio toggle hit exactly this). The footer also shows the owner's
-    profile links, which live on the ``User`` row. Reads ``g.site`` (set by the
-    site-resolver middleware on every delivery request). Returns the latest of
-    the timestamps that are not None.
-    """
-    site = g.get("site")
-    if site is None:
-        return last_modified
-    with SessionLocal() as db:
-        owner_mtime = db.scalar(select(User.updated_at).where(User.id == site.owner_user_id))
-    mtimes = (last_modified, site.updated_at, owner_mtime)
-    return max((mtime for mtime in mtimes if mtime is not None), default=None)
 
 
 # Named policies. Short browser cache + longer shared cache by
@@ -88,52 +56,17 @@ def apply_cache_policy(response: Response, name: str) -> Response:
     return response
 
 
-def etag_for(scope: str, identifier: object, updated_at: datetime | None) -> str:
-    """Build a deterministic weak ETag for a content row.
+def revalidate_by_content(response: Response, request: Request) -> Response:
+    """Give an HTML page an ETag of its bytes; answer a matching GET with a 304.
 
-    `scope` is the content-type name (`post`, `page`, `feed`, ...);
-    `identifier` is the per-scope key (post id, site id, ...);
-    `updated_at` is the row's last-mutation timestamp. Weak ETags
-    are appropriate here: the byte representation can vary on
-    template tweaks while the semantic content is unchanged, and
-    the browser-cache use case doesn't need byte equality.
+    A page shows far more than its own row: navigation, footer links, tags,
+    the author, other posts. Hashing what was rendered covers all of it, at
+    the price of rendering before every 304. There is no `Last-Modified`,
+    because no single date covers all of that, so `If-Modified-Since` on
+    its own gets the full page.
     """
-    parts = f"{scope}|{identifier}|{updated_at.isoformat() if updated_at else ''}"
-    digest = hashlib.sha256(parts.encode("utf-8")).hexdigest()[:16]
-    return f'W/"{digest}"'
-
-
-def _http_date(dt: datetime) -> str:
-    """Format `dt` as an HTTP-date (RFC 7231)."""
-    return format_datetime(as_utc(dt), usegmt=True)
-
-
-def maybe_304(request: Request, *, etag: str) -> Response | None:
-    """Return a 304 response when the client's `If-None-Match` matches.
-
-    `If-Modified-Since` alone never gets a 304. A date cannot tell that
-    tags, the page markup or stored HTML changed, because none of those
-    move `updated_at`; only the ETag covers them.
-    """
-    from flask import make_response
-
-    # Clients may send multiple ETags as a comma-separated list.
-    candidates = {tag.strip() for tag in request.headers.get("If-None-Match", "").split(",")}
-    if etag not in candidates and "*" not in candidates:
-        return None
-    resp = make_response("", 304)
-    resp.headers["ETag"] = etag
-    return resp
-
-
-def attach_validators(
-    response: Response,
-    *,
-    etag: str,
-    last_modified: datetime | None,
-) -> Response:
-    """Set `ETag` and `Last-Modified` on a 200 response."""
-    response.headers["ETag"] = etag
-    if last_modified is not None:
-        response.headers["Last-Modified"] = _http_date(last_modified)
+    if response.status_code == 200 and response.mimetype == "text/html":
+        # Weak, because a proxy may compress the body.
+        response.add_etag(weak=True)
+        response.make_conditional(request)
     return response

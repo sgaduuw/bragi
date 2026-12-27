@@ -324,12 +324,11 @@ def test_index_unknown_host_404s(delivery_app: Flask) -> None:
     assert resp.status_code == 404
 
 
-def test_index_sets_etag_and_last_modified(delivery_app: Flask) -> None:
+def test_index_sets_etag(delivery_app: Flask) -> None:
     client = delivery_app.test_client()
     resp = client.get("/posts/", headers={"Host": "blog.example.com"})
     assert resp.status_code == 200
     assert resp.headers.get("ETag", "").startswith("W/")
-    assert "Last-Modified" in resp.headers
 
 
 def test_index_conditional_get_returns_304(delivery_app: Flask) -> None:

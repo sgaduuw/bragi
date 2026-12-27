@@ -150,8 +150,7 @@ posts without a time need a time entered, or cancellation to Draft.
   `<post_index>/archive/` lists years with counts (newest first); drilling in shows months for that
   year, then posts in that month (oldest first, journal-style).
   Drafts are excluded; out-of-range or empty buckets 404. Each
-  level carries the standard `ETag` + `Last-Modified` validators
-  so feed readers and crawlers get cheap 304s.
+  level carries an `ETag`, so crawlers get cheap 304s.
 - **Auto-navigation from the page tree.** Published pages
   appear in the public-site header nav by default, ordered by
   a per-page `menu_order`. Direct children become a native
@@ -186,9 +185,9 @@ posts without a time need a time entered, or cancellation to Draft.
   revision so it stays reversible).
 - **HTTP caching baked in.** Delivery 2xx HTML carries
   `Cache-Control` (short browser cache, longer shared cache),
-  weak `ETag`, and `Last-Modified`; `If-None-Match` short-circuits
-  to 304. `If-Modified-Since` on its own does not, because not every
-  change moves the date. Admin forces
+  and a weak `ETag` of the rendered page; a matching `If-None-Match`
+  gets a 304. There is no `Last-Modified`, because no single date
+  covers everything a page shows. Admin forces
   `private, no-store`. The `on_cache_purge` plugin hookspec
   fires on every content commit so a CDN invalidator has
   something to subscribe to.
