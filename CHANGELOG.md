@@ -61,6 +61,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Site settings keeps showing the site's aliases, and what you typed in plugin settings, when a save is refused. Before, the page said there were no aliases, and a taken slug or hostname reset the plugin settings.
 
 ### Security
+- Require Authlib 1.9.1 or newer, which fixes several flaws in signature and token checks. bragi uses Authlib only for signing in with GitHub, which does not use the affected parts.
 - A crafted link can no longer use a redirect rule to send visitors to another site. Before, a prefix rule to `/` allowed this, for example `/blog//evil.example/`; making the post index the home page creates such a rule. So did old rules to another host without a slash after its name. These links now give a 404. Some of them also caused a server error. Active redirects whose target starts with `//` or an uppercase scheme such as `HTTPS://`, which only versions before 1.12.0 accepted, no longer work; change them to a path on the site.
 
 ## [1.55.0] - 2026-12-08
