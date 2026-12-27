@@ -30,7 +30,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - Posts and pages imported from WordPress with a non-ASCII slug (`caf%c3%a9`) can be opened at their own address. They gave a 404, also from the blog index, the feed and the sitemap. The importer now stores such slugs and old permalinks decoded (`café`), and a migration converts existing ones. Their feed entries get a new id, so feed readers may show them once more. The migration leaves an item alone when its decoded address is already taken: change its slug in the editor. It also leaves an item with a working copy alone: change the slug in the working copy and promote it.
-- The WordPress importer gives an item a numbered slug (`about-2`) and a warning when another post or page already has its slug, instead of failing the whole import.
+- The WordPress importer warns when another post, or another page under the same parent, already has an item's slug. A new item is then skipped, and one imported before keeps its current slug. Before, this stopped the whole import, or put two pages on one address.
 - `[text](post:<slug>)` and `[text](page:<slug>)` links find slugs with non-ASCII characters.
 - The Tags list and the analytics pages no longer link to the public site when the site is inactive. Analytics also no longer links to the admin's own address when a site has no canonical URL.
 - The post and page editors refuse a status that does not exist instead of saving it.

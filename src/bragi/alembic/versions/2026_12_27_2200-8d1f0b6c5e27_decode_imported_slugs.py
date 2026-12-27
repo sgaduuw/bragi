@@ -68,23 +68,26 @@ def upgrade() -> None:
 
     rules = db.execute(
         sa.text(
-            "SELECT r.id, r.site_id, r.source_path, r.target, r.match_type, s.hostname "
+            "SELECT r.id, r.site_id, r.source_path, r.target, r.match_type, s.hostname, "
+            "r.active AND r.status_code != 410 AS leads "
             "FROM redirects r JOIN sites s ON s.id = r.site_id WHERE r.match_type != 'regex'"
         )
     ).all()
-    leads_to = {}
+    targets = set()
     for row in rules:
-        target = re.sub(rf"^https?://{re.escape(row.hostname)}(?=/)", "", row.target)
-        leads_to[row.site_id, _decode(row.source_path)] = unquote(re.split("[?#]", target)[0])
+        if row.leads:
+            target = re.sub(rf"^https?://{re.escape(row.hostname)}(?=/)", "", row.target)
+            targets.add((row.site_id, unquote(re.split("[?#]", target)[0])))
     for row in rules:
         path = _decode(row.source_path)
-        # Decoding must not close a redirect loop, e.g. after renaming
-        # `caf%c3%a9` to `cafe` and then to the decoded form.
-        seen, step = set(), leads_to.get((row.site_id, path))
-        while step is not None and step not in seen:
-            seen.add(step)
-            step = leads_to.get((row.site_id, step))
-        if path == row.source_path or path in seen:
+        # A rule at an address that another rule leads to could close a
+        # redirect loop, e.g. after renaming `caf%c3%a9` to `cafe` and then
+        # to the decoded form. Following such a chain works without it.
+        if path == row.source_path or any(
+            site_id == row.site_id
+            and (target == path or (row.match_type == "prefix" and target.startswith(path)))
+            for site_id, target in targets
+        ):
             continue
         db.execute(
             sa.text(

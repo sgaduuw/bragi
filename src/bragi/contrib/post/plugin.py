@@ -106,11 +106,7 @@ def _resolve_internal_post_link(key: str, site_id: int) -> InternalLinkResolutio
     public href falls back to None (broken-link class) when no
     POST_INDEX page exists.
     """
-    int_id: int | None
-    try:
-        int_id = int(key)
-    except ValueError:
-        int_id = None
+    int_id = int(key) if key.isascii() and key.isdigit() else None
     with SessionLocal() as db:
         stmt = select(Post.id, Post.slug, Post.published_at).where(Post.site_id == site_id)
         if int_id is not None:

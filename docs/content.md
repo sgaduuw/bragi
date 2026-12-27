@@ -300,9 +300,10 @@ in place rather than duplicating them.
   redirects to the bragi canonical (posts resolve through the
   site's `post_index` page; pages resolve through the static-page
   chain). Percent-encoded post and page slugs (`caf%c3%a9`) are
-  stored decoded (`café`), and a slug that another item already has
-  gets a number (`café-2`) and a warning. Idempotency keys on `(site_id, source_id)` via
-  `wp:post_id`. CLI: `bragi import wordpress --site <slug> [--author <email>] [--dry-run] <wxr.xml>`.
+  stored decoded (`café`). When another post, or another page under the
+  same parent, already has a slug, a new item is skipped with a warning and
+  one imported before keeps its current slug. Idempotency keys on
+  `(site_id, source_id)` via `wp:post_id`. CLI: `bragi import wordpress --site <slug> [--author <email>] [--dry-run] <wxr.xml>`.
 - **LinkedIn** (`bragi.contrib.import_linkedin`). Reads the
   seven resume-relevant CSVs in LinkedIn's "Download your data"
   export ZIP and populates a Resume page's `resume_data` via a

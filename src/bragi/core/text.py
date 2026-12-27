@@ -39,7 +39,7 @@ def slugify(text: str) -> str:
     return hyphenated.strip("-")
 
 
-def first_free_slug(base: str, taken: set[str]) -> str:
+def _disambiguate_slug(base: str, taken: set[str]) -> str:
     """Return the first slug in the sequence `base`, `base-2`, `base-3`, ...
     that is not in `taken`. Pure-Python; the caller assembles `taken`."""
     if base not in taken:
@@ -76,7 +76,7 @@ def unique_slug_for_post(
             .where((Post.slug == base) | Post.slug.startswith(f"{base}-"))
         ).scalars()
     )
-    return first_free_slug(base, taken)
+    return _disambiguate_slug(base, taken)
 
 
 def unique_slug_for_page(
@@ -112,4 +112,4 @@ def unique_slug_for_page(
     if exclude_page_id is not None:
         stmt = stmt.where(Page.id != exclude_page_id)
     taken = set(db.execute(stmt).scalars())
-    return first_free_slug(base, taken)
+    return _disambiguate_slug(base, taken)
