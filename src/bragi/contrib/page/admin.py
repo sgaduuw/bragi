@@ -1226,6 +1226,9 @@ def edit_page(site_slug: str, page_id: int) -> ResponseReturnValue:
 
         if existing_index is not None:
             existing_index.kind = PageKind.STATIC
+            # Rows update in id order, so demote before the promotion or an
+            # older page trips the one-index-per-site constraint.
+            db.flush()
 
         # Shared field-assignment (live Page or working copy go through
         # the same seam). `status` is live-only, so it's set here, not
@@ -1791,6 +1794,33 @@ def promote_page_working_copy(site_slug: str, page_id: int) -> ResponseReturnVal
                 working_copy_page_id=page.id,
             ), 409
 
+        # Pages may have moved since the copy was saved, so its parent can
+        # now sit below this page.
+        _, parent_err = _validated_parent_id_or_error(
+            db, wc.parent_id, site.id, exclude_page_id=page.id
+        )
+        if parent_err is not None:
+            flash(
+                f"Cannot promote: {parent_err} Choose another parent here and save, "
+                "then promote again.",
+                "error",
+            )
+            return redirect(url_for("page_admin.working_copy_editor", page_id=page.id))
+        # Swapping the post index moves every post's address, so it stays
+        # with the page editor, which asks first and redirects the old one.
+        existing_index = (
+            _existing_post_index(db, site.id, exclude_page_id=page.id)
+            if wc.kind == PageKind.POST_INDEX
+            else None
+        )
+        if existing_index is not None:
+            flash(
+                f"Cannot promote: {existing_index.title!r} is already this site's post index. "
+                "Change the kind here and save, then promote. To swap the post index "
+                "afterwards, use the page editor.",
+                "error",
+            )
+            return redirect(url_for("page_admin.working_copy_editor", page_id=page.id))
         if _slug_in_use(db, site.id, wc.parent_id, wc.slug, exclude_page_id=page.id):
             flash(
                 f"Cannot promote: another page under the same parent now uses the slug "
@@ -2176,6 +2206,12 @@ def restore_page_revision(site_slug: str, page_id: int, rev_id: int) -> Response
                 "error",
             )
             return redirect(url_for("page_admin.list_page_revisions", page_id=page.id))
+        # The attachment may be gone since the revision was captured.
+        featured_image_id, image_error = _resolve_featured_image_id(
+            db, str(revision.featured_image_id or ""), site.id
+        )
+        if image_error is not None:
+            flash("The revision's featured image no longer exists and was left out.", "warning")
         _snapshot_page(db, page, editor_user_id=editor_user_id)
         # Capture `before` BEFORE the mutation, mirroring the
         # normal edit flow. Restoring a revision can change slug,
@@ -2183,12 +2219,7 @@ def restore_page_revision(site_slug: str, page_id: int, rev_id: int) -> Response
         # index, redirects auto-301, AP outbox fanout on a
         # status->published transition) should see the same
         # `on_post_updated` they'd see for a hand edit.
-        before = {
-            "slug": page.slug,
-            "title": page.title,
-            "status": page.status,
-            "kind": page.kind,
-        }
+        before = _page_edit_snapshot(page)
         was_unpublished = page.status != PageStatus.PUBLISHED
         page.title = revision.title
         page.slug = revision.slug
@@ -2198,16 +2229,11 @@ def restore_page_revision(site_slug: str, page_id: int, rev_id: int) -> Response
         page.body_html = revision.body_html
         page.body_excerpt = revision.body_excerpt
         page.meta_description = revision.meta_description
-        page.featured_image_id = revision.featured_image_id
+        page.featured_image_id = featured_image_id
         page.resume_data = revision.resume_data
         restored_id = page.id
         site_id_for_audit = page.site_id
-        after = {
-            "slug": page.slug,
-            "title": page.title,
-            "status": page.status,
-            "kind": page.kind,
-        }
+        after = _page_edit_snapshot(page)
         is_first_publish = was_unpublished and page.status == PageStatus.PUBLISHED
         pm = current_app.extensions["plugin_manager"]
         pm.hook.on_post_updated(item=page, before=before, after=after, session=db)

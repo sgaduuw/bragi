@@ -1904,6 +1904,13 @@ def restore_revision(site_slug: str, post_id: int, rev_id: int) -> ResponseRetur
             )
             return redirect(url_for("post_admin.list_revisions", post_id=post.id))
 
+        # The attachment may be gone since the revision was captured.
+        featured_image_id, image_error = _resolve_featured_image_id(
+            db, str(revision.featured_image_id or ""), site.id
+        )
+        if image_error is not None:
+            flash("The revision's featured image no longer exists and was left out.", "warning")
+
         editor_user_id = int(session["user_id"])
         _snapshot_post(db, post, editor_user_id=editor_user_id)
         # Capture `before` BEFORE the mutation, mirroring the
@@ -1925,7 +1932,7 @@ def restore_revision(site_slug: str, post_id: int, rev_id: int) -> ResponseRetur
         post.body_html = revision.body_html
         post.body_excerpt = revision.body_excerpt
         post.meta_description = revision.meta_description
-        post.featured_image_id = revision.featured_image_id
+        post.featured_image_id = featured_image_id
         post.is_pinned = revision.is_pinned
         post.pinned_until = revision.pinned_until
         # If the restore crosses the draft->published boundary,
