@@ -35,6 +35,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Dates in post and page structured data, `article:*` tags and `<time>` elements state their timezone (UTC). Without it, Google assumed its own.
 - Post structured data includes the social image, and links the author to their profile page when they have one.
 - Résumé structured data uses types that exist. Each job has its role and dates, so past employers no longer read as current ones; degrees, which were attached in an invalid place, are left out.
+- Posts no longer link the author to a profile page that is offline because a parent page is a draft. Cached posts are refreshed when the author's name, bio or profile page changes.
 - The author link on posts goes straight to `/` when the author's profile page is the home page, instead of through a redirect.
 
 ## [1.55.0] - 2026-12-08

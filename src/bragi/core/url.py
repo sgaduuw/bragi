@@ -151,7 +151,7 @@ def author_profile_page_for(db: Session, site: Site, author_id: int) -> tuple[Pa
 
     An "author page" is a `Page` of kind PROFILE owned by the user. Returns
     the published one (lowest id if somehow more than one exists),
-    or None when the author has no published profile page. Lives in core so
+    or None when no profile page of theirs is being served. Lives in core so
     the post byline (contrib.post) can linkify without importing contrib.page.
     """
     page = db.execute(
@@ -167,7 +167,13 @@ def author_profile_page_for(db: Session, site: Site, author_id: int) -> tuple[Pa
     ).scalar_one_or_none()
     if page is None:
         return None
-    return page, "/" if site.home_page_id == page.id else page_url_for(page, db=db)
+    if site.home_page_id == page.id:
+        return page, "/"
+    path = page_url_for(page, db=db)
+    # A draft ancestor takes the page offline, except as the home page.
+    if published_page_at(db, site.id, path.strip("/").split("/")) is None:
+        return None
+    return page, path
 
 
 def page_path_preview(

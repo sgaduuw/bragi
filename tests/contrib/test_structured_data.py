@@ -23,6 +23,7 @@ from tests.conftest import seed_blog_index
 
 BASE = "https://blog.example.com"
 PUBLISHED = datetime(2026, 5, 14, 12, 0)
+HOST = {"Host": "blog.example.com"}
 
 
 @pytest.fixture
@@ -84,7 +85,7 @@ def _page(db: Session, site: Site, slug: str, kind: str, **fields: Any) -> Page:
 
 
 def _soup(client: FlaskClient, path: str) -> BeautifulSoup:
-    resp = client.get(path, headers={"Host": "blog.example.com"})
+    resp = client.get(path, headers=HOST)
     assert resp.status_code == 200, path
     return BeautifulSoup(resp.data, "html.parser")
 
@@ -226,10 +227,10 @@ def test_page_etag_changed_with_its_structured_data(
     if path == "/":
         site.home_page_id = page.id
         db_session.commit()
-    with client.application.test_request_context(path, headers={"Host": "blog.example.com"}):
+    with client.application.test_request_context(path, headers=HOST):
         client.application.preprocess_request()
         old = etag_for("page", page.id, fold_site_mtime(page.updated_at))
-    resp = client.get(path, headers={"Host": "blog.example.com", "If-None-Match": old})
+    resp = client.get(path, headers={**HOST, "If-None-Match": old})
     assert resp.status_code == 200
 
 
@@ -238,3 +239,62 @@ def test_utc_iso_converts_aware_values() -> None:
 
     assert utc_iso(None) is None
     assert utc_iso(PUBLISHED.replace(tzinfo=UTC)) == "2026-05-14T12:00:00+00:00"
+
+
+def test_unpublished_parent_not_linked(
+    client: FlaskClient, db_session: Session, site: Site
+) -> None:
+    """Author url must be an address that serves."""
+    parent = _page(db_session, site, "team", PageKind.STATIC)
+    _page(db_session, site, "ada", PageKind.PROFILE, parent_id=parent.id)
+    assert client.get("/team/ada/", headers=HOST).status_code == 200
+    parent.status = PageStatus.DRAFT
+    db_session.commit()
+    assert client.get("/team/ada/", headers=HOST).status_code == 404
+    soup = _soup(client, "/posts/one/")
+    assert (soup.find("a", rel="author"), _jsonld(soup)["author"].get("url")) == (None, None)
+
+
+def test_post_etag_sees_profile_page(client: FlaskClient, db_session: Session, site: Site) -> None:
+    first = client.get("/posts/one/", headers=HOST)
+    _page(db_session, site, "ada", PageKind.PROFILE)
+    assert _jsonld(_soup(client, "/posts/one/"))["author"]["url"]
+    r = client.get("/posts/one/", headers={**HOST, "If-None-Match": first.headers["ETag"]})
+    assert r.status_code == 200
+
+
+def test_post_etag_sees_author_edit(client: FlaskClient, db_session: Session, site: Site) -> None:
+    first = client.get("/posts/one/", headers=HOST)
+    db_session.query(User).one().display_name = "Zed"
+    db_session.commit()
+    r = client.get("/posts/one/", headers={**HOST, "If-None-Match": first.headers["ETag"]})
+    assert r.status_code == 200
+
+
+def test_home_profile_page_is_linked_under_a_draft_parent(
+    client: FlaskClient, db_session: Session, site: Site
+) -> None:
+    """`/` serves the home page whatever its parent's status."""
+    parent = _page(db_session, site, "team", PageKind.STATIC)
+    page = _page(db_session, site, "ada", PageKind.PROFILE, parent_id=parent.id)
+    parent.status = PageStatus.DRAFT
+    site.home_page_id = page.id
+    db_session.commit()
+    assert client.get("/", headers=HOST).status_code == 200
+    assert _jsonld(_soup(client, "/posts/one/"))["author"]["url"] == f"{BASE}/"
+
+
+@pytest.mark.parametrize("change", ["parent_slug", "canonical"])
+def test_post_etag_sees_profile_page_address_change(
+    client: FlaskClient, db_session: Session, site: Site, change: str
+) -> None:
+    parent = _page(db_session, site, "team", PageKind.STATIC)
+    page = _page(db_session, site, "ada", PageKind.PROFILE, parent_id=parent.id)
+    first = client.get("/posts/one/", headers=HOST)
+    if change == "canonical":
+        page.canonical_url = "https://ada.example/"
+    else:
+        parent.slug = "people"
+    db_session.commit()
+    resp = client.get("/posts/one/", headers={**HOST, "If-None-Match": first.headers["ETag"]})
+    assert resp.status_code == 200
