@@ -42,6 +42,11 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Profile pages are described to search engines as a `ProfilePage`, and the home page names the site with `WebSite` data. Theme overrides of `delivery/page.html`, `post_index.html`, `profile.html` or `resume.html` can add the latter by including `delivery/_website_jsonld.html` in their `jsonld` block. In `delivery/profile.html`, `profile_jsonld` is now the `ProfilePage`; the person is under `mainEntity`.
 - The profile links in the footer no longer carry `sameAs` markup, which had no effect there. `rel="me"` stays.
 - A slug that is already taken now gives a message instead of a server error when you create or save a post, promote a working copy, restore a revision, or move a page to another parent. Nothing is changed, and what you typed is kept. Before, promoting, restoring or moving could also leave two top-level pages with the same address, which then failed with a server error for visitors when both were published. If a site already has such a pair, change the slug of one of them.
+- Restoring a revision whose featured image was deleted works again. The image is left out, and a message says so. Before, it failed with a server error.
+- Restoring a revision that moves a page back to an earlier parent redirects the address the page leaves, like any other move.
+- Old addresses lead to the current one again after a change is undone, for example a slug, parent or post index changed and changed back. Redirects now stop at the first address that serves content. Before, visitors got a server error or ended up on the wrong page. This also applies to redirects that already exist.
+- Making an older page the post index while a newer page holds that role works. Before, it failed with a server error.
+- Promoting a page's working copy is refused with a message when the site already has another post index, or when the chosen parent has since moved below the page. Before, the first failed with a server error and the second made the two pages each other's parent.
 - Changing a page's slug in the Pages list only refuses slugs used under the same parent, like the page editor. Before, it refused slugs used anywhere on the site, and failed with a server error when several pages had the slug.
 
 ## [1.55.0] - 2026-12-08

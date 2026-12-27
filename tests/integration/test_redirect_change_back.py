@@ -1,0 +1,265 @@
+"""Every address content once had leads to where it lives now.
+
+Each edit leaves its own redirect, so changing something back leaves rules in
+both directions. The resolver has to stop at the address that serves content.
+"""
+
+from __future__ import annotations
+
+import pytest
+from flask.testing import FlaskClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from bragi.apps.delivery import create_delivery_app
+from bragi.contrib.sites.admin import _sync_home_page_redirect
+from bragi.core.models.page import Page, PageKind
+from bragi.core.models.post import Post
+from bragi.core.models.redirect import Redirect
+from bragi.core.models.site import Site
+from tests.conftest import csrf_token
+from tests.integration import test_restore_promote_guards as guards
+from tests.integration.test_slug_clashes import _page
+
+admin_app = guards.admin_app
+client = guards.client
+HOST = "https://blog.example.com"
+
+
+class Blog:
+    """A site with the pages /about/child/, /docs/, /x/ and the post /blog/hello/."""
+
+    def __init__(self, client: FlaskClient, factory: sessionmaker[Session]) -> None:
+        self.client = client
+        self.delivery = create_delivery_app().test_client()
+        with factory() as db:
+            about = db.scalars(select(Page.id)).one()
+            self.ids = {
+                "post": db.scalars(select(Post.id)).one(),
+                "about": about,
+                "blog": _page(db, "blog"),
+                "docs": _page(db, "docs"),
+                "x": _page(db, "x"),
+                "child": _page(db, "child", about),
+            }
+            index = db.get(Page, self.ids["blog"])
+            assert index is not None
+            index.kind = PageKind.POST_INDEX
+            db.commit()
+
+    def slug(self, name: str, slug: str) -> None:
+        kind = "posts" if name == "post" else "pages"
+        self._patch(f"{kind}/{self.ids[name]}/patch/slug", slug=slug)
+
+    def move(self, name: str, parent: str | None) -> None:
+        parent_id = str(self.ids[parent]) if parent else ""
+        self._patch(f"pages/{self.ids[name]}/patch/parent", parent_id=parent_id)
+
+    def _patch(self, path: str, **data: str) -> None:
+        resp = self.client.patch(
+            f"/admin/sites/blog/{path}", data={"_csrf_token": csrf_token(self.client), **data}
+        )
+        assert resp.status_code == 200
+        assert "inline-edit-error" not in resp.get_data(as_text=True)
+
+    def make_index(self, name: str) -> None:
+        path = f"/admin/sites/blog/pages/{self.ids[name]}/edit"
+        resp = self.client.post(
+            path,
+            data={
+                **guards._tokens(self.client, path),
+                "title": name,
+                "slug": name,
+                "kind": "post_index",
+                "status": "published",
+                "body_markdown": "",
+                "parent_id": "",
+                "menu_order": "0",
+                "acknowledge_swap": "1",
+            },
+        )
+        assert resp.status_code == 302
+
+    def lands_on(self, path: str) -> str:
+        """The address one redirect leads to, which must serve content."""
+        first = self.delivery.get(path, base_url=HOST)
+        assert first.status_code == 301, (path, first.status_code)
+        target = first.location.removeprefix(HOST)
+        assert self.delivery.get(target, base_url=HOST).status_code == 200, (path, target)
+        return target
+
+
+@pytest.fixture
+def blog(client: FlaskClient, db_session_factory: sessionmaker[Session]) -> Blog:
+    return Blog(client, db_session_factory)
+
+
+@pytest.mark.parametrize(
+    ("name", "slugs", "left", "live"),
+    [
+        ("post", ["new", "hello"], ["/blog/new/"], "/blog/hello/"),
+        ("docs", ["new", "docs"], ["/new/"], "/docs/"),
+        ("docs", ["b", "c", "docs"], ["/b/", "/c/"], "/docs/"),
+        ("docs", ["caf\u00e9", "docs"], ["/caf%C3%A9/"], "/docs/"),
+        ("docs", ["caf\u00e9", "new", "caf\u00e9"], ["/new/"], "/caf%C3%A9/"),
+    ],
+)
+def test_slug_changed_and_changed_back(
+    blog: Blog, name: str, slugs: list[str], left: list[str], live: str
+) -> None:
+    for slug in slugs:
+        blog.slug(name, slug)
+    assert [blog.lands_on(path) for path in left] == [live] * len(left)
+
+
+def test_index_renamed_and_back_around_a_post_rename(blog: Blog) -> None:
+    blog.slug("blog", "journal")
+    blog.slug("post", "new")
+    blog.slug("blog", "blog")
+    for path in ("/blog/hello/", "/journal/hello/", "/journal/new/"):
+        assert blog.lands_on(path) == "/blog/new/"
+
+
+def test_post_and_index_renamed_and_back_interleaved(blog: Blog) -> None:
+    blog.slug("post", "new")
+    blog.slug("blog", "journal")
+    blog.slug("post", "hello")
+    blog.slug("blog", "blog")
+    for path in ("/blog/new/", "/journal/new/", "/journal/hello/"):
+        assert blog.lands_on(path) == "/blog/hello/"
+
+
+def test_page_moved_and_back_around_its_child_moving_out(blog: Blog) -> None:
+    blog.move("about", "docs")
+    blog.move("child", None)
+    blog.move("about", None)
+    assert blog.lands_on("/about/child/") == "/child/"
+    assert blog.lands_on("/docs/about/") == "/about/"
+
+
+def test_page_moved_back_after_its_parent_moved(blog: Blog) -> None:
+    blog.move("about", "docs")
+    blog.move("docs", "x")
+    blog.move("about", None)
+    assert blog.lands_on("/x/docs/about/") == "/about/"
+
+
+def test_page_moved_back_after_its_parent_was_renamed(blog: Blog) -> None:
+    blog.move("about", "docs")
+    blog.slug("docs", "d")
+    blog.move("about", None)
+    assert blog.lands_on("/d/about/") == "/about/"
+
+
+def test_revalidating_a_cached_page_still_finds_the_live_address(blog: Blog) -> None:
+    blog.slug("docs", "new")
+    cached = blog.delivery.get("/new/", base_url=HOST)
+    blog.slug("docs", "docs")
+    validators = {
+        "If-None-Match": "*",
+        "If-Modified-Since": cached.headers["Last-Modified"],
+    }
+    assert blog.delivery.get("/docs/", base_url=HOST, headers=validators).status_code == 304
+    resp = blog.delivery.get("/new/", base_url=HOST, headers=validators)
+    assert (resp.status_code, resp.location) == (301, "/docs/")
+
+
+def _make_home(factory: sessionmaker[Session], page_id: int) -> None:
+    with factory() as db:
+        site = db.scalars(select(Site)).one()
+        site.home_page_id = page_id
+        _sync_home_page_redirect(db, site.id, None, page_id)
+        db.commit()
+
+
+def _add_rules(factory: sessionmaker[Session], *rules: tuple[str, str, str]) -> None:
+    with factory() as db:
+        site_id = db.scalars(select(Site.id)).one()
+        for source, target, match_type in rules:
+            db.add(
+                Redirect(site_id=site_id, source_path=source, target=target, match_type=match_type)
+            )
+        db.commit()
+
+
+def test_renamed_home_page_takes_one_redirect(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    blog.slug("docs", "new")
+    _make_home(db_session_factory, blog.ids["docs"])
+    assert blog.lands_on("/docs/") == "/"
+
+
+@pytest.mark.parametrize("name", ["docs", "blog"])
+def test_home_page_renamed_and_back(
+    blog: Blog, db_session_factory: sessionmaker[Session], name: str
+) -> None:
+    """The home page's own address answers with a redirect to /."""
+    _make_home(db_session_factory, blog.ids[name])
+    blog.slug(name, "new")
+    blog.slug(name, name)
+    assert blog.lands_on("/new/") == "/"
+
+
+def test_old_page_parameter_on_an_index_renamed_and_back(blog: Blog) -> None:
+    blog.slug("blog", "journal")
+    blog.slug("blog", "blog")
+    assert blog.lands_on("/journal/?page=1") == "/blog/"
+
+
+@pytest.mark.parametrize("target", ["/caf%C3%A9/", "/caf%C3%A9/?q=1"])
+def test_target_written_as_a_url_is_recognised_as_live(
+    blog: Blog, db_session_factory: sessionmaker[Session], target: str
+) -> None:
+    blog.slug("docs", "caf\u00e9")
+    _add_rules(
+        db_session_factory, ("/old/", target, "exact"), ("/caf\u00e9/", "/x/caf\u00e9/", "prefix")
+    )
+    assert blog.lands_on("/old/") == target
+
+
+@pytest.mark.parametrize("stale_rule", [False, True])
+def test_target_that_fails_to_render_still_gets_its_redirect(
+    blog: Blog,
+    db_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    stale_rule: bool,
+) -> None:
+    """A target is rendered only when another rule applies to it, and a
+    failing one is reported at its own address."""
+    rendered = []
+
+    def fail(page: Page) -> None:
+        rendered.append(page.slug)
+        raise RuntimeError("render failed")
+
+    monkeypatch.setattr("bragi.contrib.page.delivery._render_static_page", fail)
+    _add_rules(
+        db_session_factory,
+        ("/old/", "/docs/", "exact"),
+        *([("/docs/", "/x/", "exact")] if stale_rule else []),
+    )
+    resp = blog.delivery.get("/old/", base_url=HOST)
+    assert (resp.status_code, resp.location) == (301, "/docs/")
+    assert rendered == (["docs"] if stale_rule else [])
+
+
+def test_another_page_reuses_an_address(blog: Blog) -> None:
+    blog.slug("about", "team")
+    blog.slug("docs", "about")
+    assert blog.lands_on("/docs/") == "/about/"
+
+
+def test_former_index_renamed_and_back(blog: Blog) -> None:
+    blog.make_index("docs")
+    blog.slug("blog", "old")
+    blog.slug("blog", "blog")
+    assert blog.lands_on("/old/") == "/blog/"
+    assert blog.lands_on("/blog/hello/") == "/docs/hello/"
+
+
+def test_index_moves_to_an_older_page(blog: Blog) -> None:
+    """Rows update in id order, so the old index has to be demoted first."""
+    assert blog.ids["about"] < blog.ids["blog"]
+    blog.make_index("about")
+    assert blog.lands_on("/blog/hello/") == "/about/hello/"
