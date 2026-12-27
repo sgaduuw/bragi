@@ -18,6 +18,9 @@ SQLAlchemy's identity map instead of the DB; sitemap generation
 on a deep-doc tree (#172) drops from `K * depth` queries to one
 query for the whole page table.
 
+Tag and archive pages have no content row, so `_listing_entries`
+derives them from the published posts they list.
+
 Entries are sorted by `updated_at` descending across all content
 types so the most recently changed URLs appear first (the
 sitemaps.org spec doesn't require ordering, but it's the
@@ -32,14 +35,44 @@ from xml.sax.saxutils import escape
 
 from flask import Blueprint, Response, abort, current_app, g
 from flask.typing import ResponseReturnValue
-from sqlalchemy import select
+from sqlalchemy import extract, func, select
+from sqlalchemy.orm import Session
 
 from bragi.core.cache import apply_cache_policy
 from bragi.core.db import SessionLocal
+from bragi.core.models.post import Post, PostStatus
+from bragi.core.models.site import Site
+from bragi.core.models.tag import Tag
 from bragi.core.seo import indexable_url
-from bragi.core.url import prewarm_page_url_cache
+from bragi.core.url import archive_url_for, prewarm_page_url_cache, tag_url_for
 
 bp = Blueprint("seo_sitemap", __name__)
+
+
+def _listing_entries(db: Session, site: Site) -> list[tuple[Any, str | None]]:
+    """`(updated_at, path)` for every tag and archive page with a published post.
+
+    Matches what the views render: a listing without posts is a 404 or noindex.
+    """
+    published = (Post.site_id == site.id, Post.status == PostStatus.PUBLISHED)
+    changed = func.max(Post.updated_at)
+    entries: list[tuple[Any, str | None]] = [
+        (updated_at, tag_url_for(site, slug))
+        for slug, updated_at in db.execute(
+            select(Tag.slug, changed).join(Post.tags).where(*published).group_by(Tag.id)
+        )
+    ]
+    year, month = extract("year", Post.published_at), extract("month", Post.published_at)
+    archive: dict[tuple[int, ...], Any] = {}
+    for y, m, updated_at in db.execute(
+        select(year, month, changed)
+        .where(*published, Post.published_at.is_not(None))
+        .group_by(year, month)
+    ):
+        for key in ((), (y,), (y, m)):
+            archive[key] = max(archive.get(key, updated_at), updated_at)
+    entries += [(updated_at, archive_url_for(site, *key)) for key, updated_at in archive.items()]
+    return entries
 
 
 @bp.route("/sitemap.xml", methods=["GET"])
@@ -83,6 +116,10 @@ def sitemap_xml() -> ResponseReturnValue:
                 url = indexable_url(item=row, site=site, public_path=path)
                 if url is not None:
                     entries.append((row.updated_at, url))
+        for updated_at, path in _listing_entries(db, site):
+            url = indexable_url(item=None, site=site, public_path=path)
+            if url is not None:
+                entries.append((updated_at, url))
 
     # Sort newest-first across all content types so the
     # most-recently-changed URLs appear at the top of the file.

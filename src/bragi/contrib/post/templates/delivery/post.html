@@ -65,6 +65,12 @@
   <div class="body">
     {{ post.body_html | internal_link_rewrite | unsplash_credit_wrap | pictureify | safe }}
   </div>
+  {% if tag_links %}
+  <p class="meta post-tags">
+    Tags:
+    {% for label, url in tag_links %}<a rel="tag"{% if url %} href="{{ url }}"{% endif %}>{{ label }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+  </p>
+  {% endif %}
   {% if show_author_bio and author_profile and (author_profile.bio or author_profile.avatar_url or author_profile.links) %}
   <aside class="author-bio h-card">
     <h2>About the author</h2>

@@ -46,7 +46,7 @@ from bragi.core.profiles import ProfileView, profile_jsonld, profile_view
 from bragi.core.render.reading_time import reading_time_minutes
 from bragi.core.render.toc import build_toc_html
 from bragi.core.seo import effective_metadata
-from bragi.core.url import author_profile_url_for, post_url_for
+from bragi.core.url import author_profile_url_for, post_url_for, tag_url_for
 
 # Re-publishing within this window of the initial publish doesn't
 # count as a meaningful "updated" event; suppresses noisy "updated
@@ -182,6 +182,7 @@ def _render_post(post: Any, _request: Any) -> str:
         noindex=metadata.noindex,
         og_image_url=metadata.image_url,
         related_posts=related,
+        tag_links=[(tag.label, tag_url_for(site, tag.slug)) for tag in post.tags] if site else [],
         toc_html=build_toc_html(post.body_html or ""),
     )
 

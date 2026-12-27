@@ -371,6 +371,22 @@ def tag_url_for(site: Site, tag_slug: str) -> str | None:
     return f"{prefix}{segment}/{tag_slug}/"
 
 
+def archive_url_for(site: Site, year: int | None = None, month: int | None = None) -> str | None:
+    """Build an archive URL: all years, one year, or one month.
+
+    Returns None when no post_index page exists.
+    """
+    prefix = post_index_url_for(site)
+    if prefix is None:
+        return None
+    url = f"{prefix}archive/"
+    if year is not None:
+        url += f"{year:04d}/"
+        if month is not None:
+            url += f"{month:02d}/"
+    return url
+
+
 def invalidate_post_index_cache() -> None:
     """Clear the per-request post_index cache.
 

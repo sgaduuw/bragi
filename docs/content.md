@@ -138,8 +138,11 @@ posts without a time need a time entered, or cancellation to Draft.
   ties"); rendered as a "You may also like" aside under the body.
   Per-site count override via `/admin/sites/<slug>/settings/`
   (`related_posts_count`, default 3); zero-tag posts render no aside.
-- **Chronological archive.** `<post_index>/archive/` lists years
-  with counts (newest first); drilling in shows months for that
+- **Tag pages.** Each post links its tags under the body.
+  `<post_index>/<tag_segment>/<slug>/` lists a tag's published posts,
+  newest first; a tag without any is marked noindex.
+- **Chronological archive.** Linked from the blog index,
+  `<post_index>/archive/` lists years with counts (newest first); drilling in shows months for that
   year, then posts in that month (oldest first, journal-style).
   Drafts are excluded; out-of-range or empty buckets 404. Each
   level carries the standard `ETag` + `Last-Modified` validators
@@ -158,8 +161,8 @@ posts without a time need a time entered, or cancellation to Draft.
   search/social previews, canonical URLs and noindex; automatic JSON-LD. Open Graph + Twitter
   Card meta on every post and page (with a per-post / per-page
   attachment override and a per-site default OG image), so
-  social shares render rich previews. Per-site `sitemap.xml`
-  (without noindex content or content whose canonical URL points
+  social shares render rich previews. Per-site `sitemap.xml`,
+  tag and archive pages included (without noindex content or content whose canonical URL points
   elsewhere), `robots.txt`, `security.txt`. Atom 1.0 feeds at `/feed.xml`
   (whole site, newest 50 by default; the per-site `feed_entry_limit`
   setting changes that, 0 for all) and

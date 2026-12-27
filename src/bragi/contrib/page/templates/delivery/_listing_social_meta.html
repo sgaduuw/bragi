@@ -1,0 +1,11 @@
+{# Open Graph + Twitter Card for tag and archive pages; context from `listing_head`. #}
+<meta property="og:title" content="{{ listing_title }}">
+<meta property="og:type" content="website">
+{% if canonical_url %}<meta property="og:url" content="{{ canonical_url }}">{% endif %}
+<meta property="og:description" content="{{ meta_description }}">
+<meta property="og:site_name" content="{{ site.title }}">
+{% if og_image_url %}<meta property="og:image" content="{{ og_image_url }}">{% endif %}
+<meta name="twitter:card" content="{{ 'summary_large_image' if og_image_url else 'summary' }}">
+<meta name="twitter:title" content="{{ listing_title }}">
+<meta name="twitter:description" content="{{ meta_description }}">
+{% if og_image_url %}<meta name="twitter:image" content="{{ og_image_url }}">{% endif %}
