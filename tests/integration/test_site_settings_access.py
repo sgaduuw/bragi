@@ -243,8 +243,11 @@ def test_the_form_offers_only_what_the_user_can_change(
         actions = {str(f["action"]) for f in content.select("form[method=post]")} - {URL}
         assert any("rebuild-excerpts" in a for a in actions) is full
         assert any("aliases" in a for a in actions) is full
-        assert "blog.example.com" in str(content)
-        assert ("www.blog.example.com" in str(content)) is full
+        shown = {c.get_text() for c in content.select("code")}
+        shown |= {str(i.get("value")) for i in content.select("input")}
+        assert shown >= {"blog.example.com"}
+        aliases = [td.get_text() for td in content.select(".aliases td:first-child")]
+        assert aliases == (["www.blog.example.com"] if full else [])
         assert ("stored-key" in str(content)) is full
 
 
