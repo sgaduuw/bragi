@@ -452,3 +452,22 @@ def test_reimport_keeps_a_slug_encoded_when_its_new_parent_has_the_decoded_one(
         db.commit()
     apply(_make_export(tmp_path, pages("1")), site, {})
     assert _slugs(file_db_session_factory, Page) == {"1": "about", "2": ENCODED}
+
+
+def test_import_decodes_uppercase_escapes(
+    site: Site, file_db_session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    apply(_make_export(tmp_path, [_item(post_id="1", slug="caf%C3%A9")]), site, {})
+    assert _slugs(file_db_session_factory, Post) == {"1": DECODED}
+
+
+def test_migration_leaves_regex_rules_alone(
+    site: Site,
+    add: Add,
+    migrate: Callable[[], None],
+    file_db_session_factory: sessionmaker[Session],
+) -> None:
+    add(Redirect, source_path="^/a%c3%a9/", target="/b/", match_type="regex")
+    migrate()
+    with file_db_session_factory() as db:
+        assert db.scalars(select(Redirect.source_path)).all() == ["^/a%c3%a9/"]

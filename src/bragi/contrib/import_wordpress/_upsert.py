@@ -310,11 +310,9 @@ def _upsert_page(
     status = _page_status(item["status"])
     parent_id = parents_by_wp_id.get(item["parent"]) if item.get("parent") else None
     siblings = select(Page.slug).where(Page.site_id == site_id, Page.parent_id == parent_id)
-    if existing is not None:
-        siblings = siblings.where(Page.id != existing.id)
-        if existing.parent_id == parent_id:
-            # Root pages can share a slug; this may be the one delivery serves.
-            siblings = siblings.where(Page.slug != existing.slug)
+    if existing is not None and existing.parent_id == parent_id:
+        # Root pages can share a slug; this may be the one delivery serves.
+        siblings = siblings.where(Page.slug != existing.slug)
     slug = _decoded_slug(db, item, siblings, warnings)
     title = item["title"] or slug
     if existing is None:
