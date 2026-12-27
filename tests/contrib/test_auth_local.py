@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from flask import Flask
@@ -365,6 +366,90 @@ def test_anonymous_htmx_hit_uses_hx_redirect_not_302(admin_app: Flask) -> None:
     assert "/auth/login" in resp.headers["HX-Redirect"]
     # And it must NOT also send a body/Location that htmx would swap.
     assert resp.data == b""
+
+
+CONNECTIONS = "/admin/account/connections/"
+HTMX = {"HX-Request": "true"}
+
+
+def _next_after_guard(resp: Any) -> str:
+    """The address the login page will return to."""
+    location = resp.headers.get("HX-Redirect") or resp.headers["Location"]
+    assert urlsplit(location).path == "/auth/login"
+    return parse_qs(urlsplit(location).query)["next"][0]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "headers", "expected"),
+    [
+        # A page visit returns to that page, wherever it was linked from.
+        ("GET", CONNECTIONS, {"Referer": "http://localhost/admin/sites/"}, CONNECTIONS),
+        (
+            "GET",
+            CONNECTIONS,
+            {**HTMX, "HX-Boosted": "true", "Referer": "http://localhost/"},
+            CONNECTIONS,
+        ),
+        # A form or an in-page request returns to the page it was on.
+        ("POST", "/auth/github/link", {"Referer": f"http://localhost{CONNECTIONS}"}, CONNECTIONS),
+        (
+            "POST",
+            "/admin/sites/blog/posts/1/pin-toggle",
+            {"Referer": "http://localhost/admin/sites/blog/posts/?status=draft&q=a%26b"},
+            "/admin/sites/blog/posts/?status=draft&q=a%26b",
+        ),
+        (
+            "POST",
+            "/auth/github/link",
+            {**HTMX, "Referer": f"http://localhost{CONNECTIONS}"},
+            CONNECTIONS,
+        ),
+        (
+            "GET",
+            "/admin/sites/blog/posts/",
+            {**HTMX, "Referer": f"http://localhost{CONNECTIONS}"},
+            CONNECTIONS,
+        ),
+        # That page may itself be the answer to a POST, so not open to a GET.
+        (
+            "POST",
+            "/admin/sites/blog/pages/1/import-linkedin/apply",
+            {"Referer": "http://localhost/admin/sites/blog/pages/1/import-linkedin/upload"},
+            "/",
+        ),
+        # Unknown, not ours, or not an address at all.
+        ("POST", "/auth/github/link", {}, "/"),
+        ("POST", "/auth/github/link", {"Referer": f"https://evil.example{CONNECTIONS}"}, "/"),
+        ("POST", "/auth/github/link", {"Referer": "http://localhost"}, "/"),
+        ("POST", "/auth/github/link", {"Referer": "http://[localhost/"}, "/"),
+    ],
+)
+def test_guard_returns_to_a_page_that_can_be_opened(
+    admin_app: Flask, method: str, path: str, headers: dict[str, str], expected: str
+) -> None:
+    resp = admin_app.test_client().open(path, method=method, headers=headers)
+    assert _next_after_guard(resp) == expected
+
+
+def test_form_sent_after_the_session_expired_returns_to_its_page(admin_app: Flask) -> None:
+    """Before, signing in again ended on "method not allowed"."""
+    client = admin_app.test_client()
+    expired = client.post(
+        "/auth/github/link", headers={"Referer": f"http://localhost{CONNECTIONS}"}
+    )
+    login_url = expired.headers["Location"]
+    resp = client.post(
+        "/auth/login",
+        data={
+            "email": TEST_EMAIL,
+            "password": TEST_PASSWORD,
+            "next": _next_after_guard(expired),
+            "_csrf_token": csrf_token(client, path=login_url),
+        },
+        follow_redirects=True,
+    )
+    assert resp.status_code == 200
+    assert resp.request.path == CONNECTIONS
 
 
 def test_authenticated_admin_hit_passes_through(admin_app: Flask) -> None:
