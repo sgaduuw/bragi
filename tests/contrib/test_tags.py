@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 
 import pytest
+from bs4 import BeautifulSoup
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import select
@@ -14,37 +15,35 @@ from sqlalchemy.orm import Session, sessionmaker
 from bragi.apps.admin import create_admin_app
 from bragi.apps.delivery import create_delivery_app
 from bragi.contrib.auth_local.passwords import hash_password
-from bragi.contrib.post.admin import _parse_tag_csv
+from bragi.contrib.post.admin import _resolve_tags_from_csv
 from bragi.core.models.local_credential import LocalCredential
 from bragi.core.models.post import Post, PostStatus
+from bragi.core.models.post_working_copy import PostWorkingCopy
 from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag
 from bragi.core.models.user import User
-from tests.conftest import csrf_token, seed_blog_index
+from tests.conftest import csrf_token, make_test_site, seed_blog_index
 
 EMAIL = "ada@example.com"
 PASSWORD = "correct-horse-battery-staple"
 
 
 # ============================================================
-# CSV parser
+# Tag field
 # ============================================================
 
 
-def test_parse_tag_csv_basic() -> None:
-    assert _parse_tag_csv("Foo, bar, BAZ Q") == [
-        ("foo", "Foo"),
-        ("bar", "bar"),
-        ("baz-q", "BAZ Q"),
-    ]
+def test_tag_field_creates_slugged_tags_once(db_session: Session) -> None:
+    site = make_test_site(
+        db_session, slug="blog", hostname="blog.example.com", title="Blog", canonical_url=""
+    )
 
+    def tags(raw: str) -> list[tuple[str, str]]:
+        return [(t.slug, t.label) for t in _resolve_tags_from_csv(db_session, raw, site.id, [])]
 
-def test_parse_tag_csv_dedupes_on_slug() -> None:
-    assert _parse_tag_csv("Foo, FOO, foo") == [("foo", "Foo")]
-
-
-def test_parse_tag_csv_ignores_empty_and_unsluggable() -> None:
-    assert _parse_tag_csv("Foo, , !!!, bar") == [("foo", "Foo"), ("bar", "bar")]
+    assert tags("Foo, bar, BAZ Q") == [("foo", "Foo"), ("bar", "bar"), ("baz-q", "BAZ Q")]
+    assert tags("Foo, FOO, foo") == [("foo", "Foo")]
+    assert tags("Foo, , !!!, bar") == [("foo", "Foo"), ("bar", "bar")]
 
 
 # ============================================================
@@ -185,6 +184,78 @@ def test_edit_post_removing_tag_detaches_it(
         assert post.tags == []
         # Tag row itself stays on disk; only the junction was rewritten.
         assert db.execute(select(Tag).where(Tag.slug == "python")).scalar_one() is not None
+
+
+@pytest.mark.parametrize(
+    ("slug", "label"), [("hash-news", "#news"), ("%e6%97%a5", "日本"), ("category:news", "News")]
+)
+def test_saving_an_imported_post_unchanged_keeps_its_tag(
+    admin_app: Flask, db_session_factory: sessionmaker[Session], slug: str, label: str
+) -> None:
+    with db_session_factory() as db:
+        post = db.execute(select(Post).where(Post.slug == "hello")).scalar_one()
+        post.tags = [Tag(site_id=post.site_id, slug=slug, label=label)]
+        db.commit()
+        post_id = post.id
+    client = admin_app.test_client()
+    _login(client)
+    url = f"/admin/sites/blog/posts/{post_id}/edit"
+    token = csrf_token(client, path=url)
+    form = BeautifulSoup(client.get(url).data, "html.parser")
+    tags = form.select_one('input[name="tags"]')
+    assert tags is not None and tags["value"] == label
+    resp = client.post(
+        url,
+        data={
+            "title": "Hello",
+            "slug": "hello",
+            "body_markdown": "h",
+            "status": "draft",
+            "tags": tags["value"],
+            "_csrf_token": token,
+        },
+    )
+    assert resp.status_code == 302
+    with db_session_factory() as db:
+        post = db.get(Post, post_id)
+        assert post is not None
+        assert [(t.slug, t.is_internal) for t in post.tags] == [(slug, label == "#news")]
+
+
+@pytest.mark.parametrize("stage", [False, True])
+def test_saving_keeps_the_posts_tag_over_a_namesake(
+    admin_app: Flask, db_session_factory: sessionmaker[Session], stage: bool
+) -> None:
+    """The form carries labels only, so two tags can share one."""
+    with db_session_factory() as db:
+        post = db.execute(select(Post).where(Post.slug == "hello")).scalar_one()
+        # The namesake would win on both slug and age.
+        db.add(Tag(site_id=post.site_id, slug="news", label="News"))
+        db.flush()
+        post.tags = [Tag(site_id=post.site_id, slug="category:news", label="News")]
+        db.commit()
+        post_id, tag_id = post.id, post.tags[0].id
+    client = admin_app.test_client()
+    _login(client)
+    edit = f"/admin/sites/blog/posts/{post_id}/edit"
+    resp = client.post(
+        f"/admin/sites/blog/posts/{post_id}/working-copy/stage" if stage else edit,
+        data={
+            "title": "Hello",
+            "slug": "hello",
+            "body_markdown": "h",
+            "status": "draft",
+            "tags": "News",
+            "_csrf_token": csrf_token(client, path=edit),
+        },
+    )
+    assert resp.status_code == 302
+    with db_session_factory() as db:
+        if stage:
+            assert db.execute(select(PostWorkingCopy)).scalar_one().tag_ids == [tag_id]
+        else:
+            saved = db.get(Post, post_id)
+            assert saved is not None and [t.id for t in saved.tags] == [tag_id]
 
 
 # ============================================================

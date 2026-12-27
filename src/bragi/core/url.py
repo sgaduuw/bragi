@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from urllib.parse import quote
 
 from flask import g, has_app_context
 from sqlalchemy import select
@@ -26,6 +27,8 @@ from bragi.core.models.site import Site
 _G_CACHE_KEY = "_bragi_post_index_cache"
 
 DEFAULT_TAG_SEGMENT = "tag"
+# Taken under the blog index: the archive, and pagination (`page/<n>/`).
+_RESERVED_SEGMENTS = {"archive", "page"}
 _TAG_SEGMENT_RE = re.compile(r"^[a-z0-9-]+$")
 
 # Dated-permalink structure for posts, stored on the POST_INDEX page's
@@ -110,6 +113,37 @@ def page_url_for(page: Page, *, db: Session | None = None) -> str:
         with SessionLocal() as owned:
             return "/" + "/".join(_resolve_segments(owned, page)) + "/"
     return "/" + "/".join(_resolve_segments(db, page)) + "/"
+
+
+def published_page_at(db: Session, site_id: int, slugs: list[str]) -> Page | None:
+    """The page delivery serves at the path `slugs`, or None.
+
+    Walks slugs left-to-right, each step rooted at the previous
+    page's id. An unpublished ancestor breaks the chain.
+
+    Tree depth is small in practice (CMS pages rarely nest beyond
+    2-3 levels), so a per-step query is fine; CONTEXT.md's mention
+    of a future LRU cache applies here too if profiles ever flag
+    it.
+    """
+    parent_id: int | None = None
+    page: Page | None = None
+    for slug in slugs:
+        stmt = select(Page).where(
+            Page.site_id == site_id,
+            Page.slug == slug,
+            Page.status == PageStatus.PUBLISHED,
+        )
+        stmt = (
+            stmt.where(Page.parent_id.is_(None))
+            if parent_id is None
+            else stmt.where(Page.parent_id == parent_id)
+        )
+        page = db.execute(stmt).scalar_one_or_none()
+        if page is None:
+            return None
+        parent_id = page.id
+    return page
 
 
 def author_profile_url_for(db: Session, site: Site, author_id: int) -> str | None:
@@ -344,7 +378,7 @@ def tag_segment_for(site: Site) -> str:
     raw = getattr(site, "extra_settings", {}).get("tag_segment")
     if not isinstance(raw, str):
         return DEFAULT_TAG_SEGMENT
-    if not _TAG_SEGMENT_RE.match(raw):
+    if not _TAG_SEGMENT_RE.match(raw) or raw in _RESERVED_SEGMENTS:
         return DEFAULT_TAG_SEGMENT
     # An all-digit segment (e.g. "2026") would collide with a `year`-style
     # dated post URL (both are `<index>/<n>/<slug>/`), shadowing the post;
@@ -354,21 +388,45 @@ def tag_segment_for(site: Site) -> str:
     return raw
 
 
-def tag_url_for(site: Site, tag_slug: str) -> str | None:
+def tag_url_for(site: Site, tag_slug: str, *, db: Session | None = None) -> str | None:
     """Build a tag listing URL under the site's post_index prefix.
 
     Tags belong to the blog, so they live under the post_index
     page's URL using a single configurable segment (default
     `tag`, singular to keep it unambiguous against a post slug
     `tags`). Returns None when no post_index page exists.
+
+    The slug is percent-encoded because WordPress imports store slugs
+    that already contain `%`; delivery decodes the path once, so an
+    unencoded one would never match. `:` is legal as is and common there
+    (`category:news`).
     """
-    prefix = post_index_url_for(site)
+    prefix = post_index_url_for(site, db=db)
     if prefix is None:
         return None
-    segment = tag_segment_for(site)
-    if prefix == "/":
-        return f"/{segment}/{tag_slug}/"
-    return f"{prefix}{segment}/{tag_slug}/"
+    return f"{prefix}{tag_segment_for(site)}/{quote(tag_slug, safe=':')}/"
+
+
+def archive_url_for(
+    site: Site,
+    year: int | None = None,
+    month: int | None = None,
+    *,
+    db: Session | None = None,
+) -> str | None:
+    """Build an archive URL: all years, one year, or one month.
+
+    Returns None when no post_index page exists.
+    """
+    prefix = post_index_url_for(site, db=db)
+    if prefix is None:
+        return None
+    url = f"{prefix}archive/"
+    if year is not None:
+        url += f"{year:04d}/"
+        if month is not None:
+            url += f"{month:02d}/"
+    return url
 
 
 def invalidate_post_index_cache() -> None:

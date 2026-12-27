@@ -29,7 +29,7 @@ from flask import (
     url_for,
 )
 from flask.typing import ResponseReturnValue
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from bragi.api import Crumb, set_breadcrumbs
@@ -167,23 +167,6 @@ def _parse_pinned_until(raw: str) -> tuple[datetime | None, str | None]:
         return None, f"Invalid auto-unpin date: {raw!r}"
 
 
-def _parse_tag_csv(raw: str) -> list[tuple[str, str]]:
-    """Split a "Foo, bar, BAZ Q" string into [(slug, label), ...].
-
-    Labels with no sluggable characters drop out. Duplicate slugs
-    are deduplicated, keeping the first label seen.
-    """
-    seen: dict[str, str] = {}
-    for chunk in raw.split(","):
-        label = chunk.strip()
-        if not label:
-            continue
-        slug = slugify(label)
-        if slug and slug not in seen:
-            seen[slug] = label
-    return list(seen.items())
-
-
 def _snapshot_post(
     db: Session,
     post: Post,
@@ -218,26 +201,50 @@ def _resolve_tags_from_csv(
     db: Session,
     raw_tags: str,
     site_id: int,
+    current: list[Tag],
 ) -> list[Tag]:
     """Upsert Tag rows from the CSV input and return them (no junction write).
 
     Shared by `_sync_post_tags` (live post; assigns the junction) and the
     working-copy stage/save path (captures the resolved ids into
-    `tag_ids` without touching `post_tags`). New tags are created and
-    flushed so they get an id; existing tags are re-used by `(site_id,
-    slug)`.
+    `tag_ids` without touching `post_tags`).
+
+    The form carries labels only, and an imported tag's slug need not be
+    the slug of its label. So an exact label match wins, preferring the
+    item's `current` tags; otherwise the label's slug finds or creates the
+    tag. Labels matching nothing and without sluggable characters drop out.
     """
-    parsed = _parse_tag_csv(raw_tags)
     tags: list[Tag] = []
-    for slug, label in parsed:
-        existing = db.execute(
-            select(Tag).where(Tag.site_id == site_id, Tag.slug == slug)
-        ).scalar_one_or_none()
-        if existing is None:
-            existing = Tag(site_id=site_id, slug=slug, label=label)
-            db.add(existing)
+    for label in filter(None, map(str.strip, raw_tags.split(","))):
+        slug = slugify(label)
+        matches = (
+            db.execute(
+                select(Tag)
+                .where(Tag.site_id == site_id, or_(Tag.label == label, Tag.slug == slug))
+                .order_by(Tag.id)
+            )
+            .scalars()
+            .all()
+        )
+        tag = max(
+            matches,
+            key=lambda t: (
+                t.label == label,
+                # Two of the item's tags can share a label; each keeps its place.
+                t in current and t not in tags,
+                t in current,
+                t.slug == slug,
+            ),
+            default=None,
+        )
+        if tag is None:
+            if not slug:
+                continue
+            tag = Tag(site_id=site_id, slug=slug, label=label)
+            db.add(tag)
             db.flush()
-        tags.append(existing)
+        if tag not in tags:
+            tags.append(tag)
     return tags
 
 
@@ -254,7 +261,7 @@ def _sync_post_tags(
     deleted when they fall off a post (other posts may still use
     them; orphan cleanup is a later admin command).
     """
-    post.tags = _resolve_tags_from_csv(db, raw_tags, site_id)
+    post.tags = _resolve_tags_from_csv(db, raw_tags, site_id, post.tags)
 
 
 def _render_post_form(
@@ -906,7 +913,9 @@ def _resolve_tags_from_ids(db: Session, site_id: int, tag_ids: list[int] | None)
     return [by_id[tid] for tid in tag_ids if tid in by_id]
 
 
-def _capture_tag_ids(db: Session, raw_tags: str, site_id: int) -> list[int] | None:
+def _capture_tag_ids(
+    db: Session, raw_tags: str, site_id: int, current: list[Tag]
+) -> list[int] | None:
     """Resolve the form's tag CSV to a list of tag ids for the WC.
 
     Upserts Tag rows (so a newly-typed tag gets an id) via the shared
@@ -915,7 +924,7 @@ def _capture_tag_ids(db: Session, raw_tags: str, site_id: int) -> list[int] | No
     and promote (Task 5c) reconciles the junction atomically. Empty -> None
     (matching the column default and the fork's empty-tags shape).
     """
-    tags = _resolve_tags_from_csv(db, raw_tags, site_id)
+    tags = _resolve_tags_from_csv(db, raw_tags, site_id, current)
     return [t.id for t in tags] or None
 
 
@@ -1000,7 +1009,7 @@ def stage_post(site_slug: str, post_id: int) -> ResponseReturnValue:
             pinned_until=pinned_until,
         )
         # Capture the selected tags as ids on the WC; no junction write.
-        wc.tag_ids = _capture_tag_ids(db, form["tags"], site.id)
+        wc.tag_ids = _capture_tag_ids(db, form["tags"], site.id, post.tags)
         # No lifecycle hooks: nothing is live. Single commit.
         db.commit()
         editor_saved()
@@ -1160,7 +1169,9 @@ def save_post_working_copy(site_slug: str, post_id: int) -> ResponseReturnValue:
             pinned_until=pinned_until,
         )
         # Capture the selected tags as ids; still no junction write.
-        wc.tag_ids = _capture_tag_ids(db, form["tags"], site.id)
+        wc.tag_ids = _capture_tag_ids(
+            db, form["tags"], site.id, _resolve_tags_from_ids(db, site.id, wc.tag_ids)
+        )
         db.commit()
         editor_saved()
         flash("Working copy saved. The live post is unchanged.", "success")

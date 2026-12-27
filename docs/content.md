@@ -141,8 +141,12 @@ posts without a time need a time entered, or cancellation to Draft.
   ties"); rendered as a "You may also like" aside under the body.
   Per-site count override via `/admin/sites/<slug>/settings/`
   (`related_posts_count`, default 3); zero-tag posts render no aside.
-- **Chronological archive.** `<post_index>/archive/` lists years
-  with counts (newest first); drilling in shows months for that
+- **Tag pages.** Each post links its tags under the body.
+  `<post_index>/<tag_segment>/<slug>/` lists a tag's published posts,
+  newest first; a tag without any is marked noindex. Internal tags
+  from a Ghost import (`#name`) are not shown, and are noindex too.
+- **Chronological archive.** Linked from the blog index,
+  `<post_index>/archive/` lists years with counts (newest first); drilling in shows months for that
   year, then posts in that month (oldest first, journal-style).
   Drafts are excluded; out-of-range or empty buckets 404. Each
   level carries the standard `ETag` + `Last-Modified` validators
@@ -161,8 +165,8 @@ posts without a time need a time entered, or cancellation to Draft.
   search/social previews, canonical URLs and noindex; automatic JSON-LD. Open Graph + Twitter
   Card meta on every post and page (with a per-post / per-page
   attachment override and a per-site default OG image), so
-  social shares render rich previews. Per-site `sitemap.xml`
-  (without noindex content or content whose canonical URL points
+  social shares render rich previews. Per-site `sitemap.xml`,
+  tag and archive pages included (without noindex content or content whose canonical URL points
   elsewhere), `robots.txt`, `security.txt`. Atom 1.0 feeds at `/feed.xml`
   (whole site, newest 50 by default; the per-site `feed_entry_limit`
   setting changes that, 0 for all) and
@@ -182,7 +186,8 @@ posts without a time need a time entered, or cancellation to Draft.
 - **HTTP caching baked in.** Delivery 2xx HTML carries
   `Cache-Control` (short browser cache, longer shared cache),
   weak `ETag`, and `Last-Modified`; `If-None-Match` /
-  `If-Modified-Since` short-circuit to 304. Admin forces
+  `If-Modified-Since` short-circuit to 304 (posts honour only the ETag,
+  because retagging does not change their date). Admin forces
   `private, no-store`. The `on_cache_purge` plugin hookspec
   fires on every content commit so a CDN invalidator has
   something to subscribe to.

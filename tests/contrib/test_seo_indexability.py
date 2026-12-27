@@ -43,6 +43,9 @@ ADVERTISED: dict[str, str | None] = {
     "/about/team/": f"{BASE}/about/team/",
     "/hidden-page/": None,
     "/writing/": f"{BASE}/writing/",
+    "/writing/archive/": f"{BASE}/writing/archive/",
+    "/writing/archive/2026/": f"{BASE}/writing/archive/2026/",
+    "/writing/archive/2026/03/": f"{BASE}/writing/archive/2026/03/",
     "/writing/2026/plain/": f"{BASE}/writing/2026/plain/",
     "/writing/2026/hidden/": None,
     "/writing/2026/syndicated/": None,
@@ -157,8 +160,10 @@ def test_search_hits_link_to_live_pages(client: FlaskClient) -> None:
     resp = client.get("/search?q=zebra", headers=HOST)
     soup = BeautifulSoup(resp.data, "html.parser")
     hrefs = {str(a["href"]) for a in soup.select("#search-results li a")}
-    # The blog index has no body to match; everything else does.
-    assert hrefs == set(ADVERTISED) - {"/writing/"}
+    # The blog index and its archive have no body to match; everything else does.
+    listings = {path for path in ADVERTISED if path == "/writing/" or "/archive/" in path}
+    assert len(listings) == 4
+    assert hrefs == set(ADVERTISED) - listings
     for href in hrefs:
         assert client.get(href, headers=HOST).status_code == 200, href
 

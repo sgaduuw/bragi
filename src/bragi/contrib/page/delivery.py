@@ -45,7 +45,6 @@ from flask import (
 )
 from flask.typing import ResponseReturnValue
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
 from werkzeug.wrappers import Response
 
 from bragi.contrib.page.archive import (
@@ -53,10 +52,11 @@ from bragi.contrib.page.archive import (
     render_archive_month,
     render_archive_year,
 )
+from bragi.contrib.page.listing import listing_head
 from bragi.core.cache import attach_validators, etag_for, fold_site_mtime, maybe_304
 from bragi.core.db import SessionLocal
 from bragi.core.feed import build_atom_feed
-from bragi.core.models.page import Page, PageKind, PageStatus
+from bragi.core.models.page import Page, PageKind
 from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag
@@ -64,10 +64,12 @@ from bragi.core.models.user import User
 from bragi.core.seo import effective_metadata
 from bragi.core.time import naive_utcnow
 from bragi.core.url import (
+    archive_url_for,
     page_url_for,
     permalink_depth,
     permalink_style_for,
     post_index_page_for,
+    published_page_at,
     tag_segment_for,
     tag_url_for,
     valid_permalink_date_segments,
@@ -110,40 +112,6 @@ bp = Blueprint(
     # the two distinct. Same shape as `theme_static`'s `/theme/<slug>/static/`.
     static_url_path="/static/page",
 )
-
-
-# ============================================================
-# Chain resolution
-# ============================================================
-
-
-def _resolve_page_chain(db: Session, site_id: int, slugs: list[str]) -> Page | None:
-    """Walk slugs left-to-right, each step rooted at the previous
-    page's id. Returns the leaf Page or None if the chain breaks.
-
-    Tree depth is small in practice (CMS pages rarely nest beyond
-    2-3 levels), so a per-step query is fine; CONTEXT.md's mention
-    of a future LRU cache applies here too if profiles ever flag
-    it.
-    """
-    parent_id: int | None = None
-    page: Page | None = None
-    for slug in slugs:
-        stmt = select(Page).where(
-            Page.site_id == site_id,
-            Page.slug == slug,
-            Page.status == PageStatus.PUBLISHED,
-        )
-        stmt = (
-            stmt.where(Page.parent_id.is_(None))
-            if parent_id is None
-            else stmt.where(Page.parent_id == parent_id)
-        )
-        page = db.execute(stmt).scalar_one_or_none()
-        if page is None:
-            return None
-        parent_id = page.id
-    return page
 
 
 # ============================================================
@@ -292,7 +260,7 @@ def render_post_index_page(site: Site, page: Page, page_n: int = 1) -> Response:
 
         etag = etag_for(
             "post_index",
-            f"{site.id}|{page.id}|{page_n}|{per_page}|{expiry_key}|aa{_pinned_autoadvance_seconds(site)}",
+            f"v2|{site.id}|{page.id}|{page_n}|{per_page}|{expiry_key}|aa{_pinned_autoadvance_seconds(site)}",
             last_modified,
         )
         not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
@@ -316,6 +284,9 @@ def render_post_index_page(site: Site, page: Page, page_n: int = 1) -> Response:
             page=page,
             posts=posts,
             pinned_posts=pinned_posts,
+            archive_url=archive_url_for(site)
+            if any(post.published_at for post in (*posts, *pinned_posts))
+            else None,
             pinned_autoadvance_seconds=_pinned_autoadvance_seconds(site),
             page_n=page_n,
             total_pages=total_pages,
@@ -415,8 +386,12 @@ def render_post(site: Site, post_slug: str, *, require_dateless: bool = False) -
         if require_dateless and post.published_at is not None:
             return None
         last_modified = fold_site_mtime(post.updated_at)
-        etag = etag_for("post", post.id, last_modified)
-        not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
+        # The page lists the post's tags, and neither retagging a post nor
+        # renaming a tag moves `post.updated_at`. Only the ETag can tell, so
+        # a date-only precondition is never answered with a 304.
+        tags = [(tag.slug, tag.label) for tag in post.tags]
+        etag = etag_for("post", (post.id, tags), last_modified)
+        not_modified = maybe_304(request, etag=etag, last_modified=None)
         if not_modified is not None:
             return not_modified
         registry = current_app.extensions["registry"]
@@ -457,6 +432,13 @@ def render_tag(site: Site, tag_slug: str) -> Response | None:
             tag=tag,
             posts=posts,
             tag_feed_url=tag_url_for(site, tag.slug),
+            **listing_head(
+                site,
+                title=f'Posts tagged "{tag.label}"',
+                description=f'Posts on {site.title} tagged "{tag.label}".',
+                path=tag_url_for(site, tag.slug),
+                noindex=not posts or tag.is_internal,
+            ),
         )
         return cast(Response, make_response(body))
 
@@ -691,7 +673,7 @@ def show_page(slug_path: str) -> ResponseReturnValue:
 
     with SessionLocal() as db:
         # 1. Exact page-chain match wins.
-        page = _resolve_page_chain(db, site.id, slugs)
+        page = published_page_at(db, site.id, slugs)
         if page is not None:
             # 2. Promoted-home shadowing: a page reachable at `/`
             #    via home_page_id should not also serve at its

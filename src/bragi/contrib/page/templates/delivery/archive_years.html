@@ -1,12 +1,13 @@
 {% extends "delivery/base.html" %}
-{% block title %}Archive &middot; {{ site.title }}{% endblock %}
+{% block title %}{{ listing_title }} &middot; {{ site.title }}{% endblock %}
+{% block social_meta %}{% include "delivery/_listing_social_meta.html" %}{% endblock %}
 {% block content %}
 <h1>Archive</h1>
 {% if years %}
 <ul class="archive-years">
   {% for year, count in years %}
   <li>
-    <a href="{{ request.path }}{{ year }}/">{{ year }}</a>
+    <a href="{{ url_for_archive(year) }}">{{ year }}</a>
     <span class="meta">{{ count }} post{{ '' if count == 1 else 's' }}</span>
   </li>
   {% endfor %}

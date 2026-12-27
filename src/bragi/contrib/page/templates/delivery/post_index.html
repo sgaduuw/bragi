@@ -53,4 +53,5 @@
 {% else %}
 <p>{{ "No more posts yet." if pinned_posts else "No posts yet." }}</p>
 {% endif %}
+{% if archive_url %}<p class="archive-link"><a href="{{ archive_url }}">Archive</a></p>{% endif %}
 {% endblock %}

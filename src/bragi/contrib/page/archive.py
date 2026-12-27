@@ -17,23 +17,27 @@ as the rest of the post-index URL space.
 
 from __future__ import annotations
 
+from calendar import month_name
 from datetime import datetime
+from functools import partial
 from typing import cast
 
 from flask import abort, make_response, render_template, request
 from sqlalchemy import Select, extract, func, select
 from werkzeug.wrappers import Response
 
+from bragi.contrib.page.listing import listing_head
 from bragi.core.cache import attach_validators, etag_for, fold_site_mtime, maybe_304
 from bragi.core.db import SessionLocal
 from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.site import Site
+from bragi.core.url import archive_url_for
 
 # Sentinel for ETag versioning: when the markup shape changes,
 # bump this so caches don't serve a stale render. Per-row
 # updated_at folds into the last-modified value for invalidation
 # of the actual data.
-ARCHIVE_ETAG_VERSION = "v1"
+ARCHIVE_ETAG_VERSION = "v2"
 
 
 def _post_archive_base_query(site_id: int) -> Select[Post]:
@@ -80,6 +84,14 @@ def render_archive_index(site: Site) -> Response:
         "delivery/archive_years.html",
         site=site,
         years=years,
+        url_for_archive=partial(archive_url_for, site),
+        **listing_head(
+            site,
+            title="Archive",
+            description=f"All posts on {site.title}, by year.",
+            path=archive_url_for(site),
+            noindex=not years,
+        ),
     )
     response = make_response(body)
     attach_validators(response, etag=etag, last_modified=last_modified)
@@ -130,6 +142,13 @@ def render_archive_year(site: Site, year: int) -> Response:
         site=site,
         year=year,
         months=months,
+        url_for_archive=partial(archive_url_for, site),
+        **listing_head(
+            site,
+            title=f"Archive {year}",
+            description=f"Posts published on {site.title} in {year}, by month.",
+            path=archive_url_for(site, year),
+        ),
     )
     response = make_response(body)
     attach_validators(response, etag=etag, last_modified=last_modified)
@@ -173,6 +192,13 @@ def render_archive_month(site: Site, year: int, month: int) -> Response:
         year=year,
         month=month,
         posts=posts,
+        url_for_archive=partial(archive_url_for, site),
+        **listing_head(
+            site,
+            title=f"Archive {year}-{month:02d}",
+            description=f"Posts published on {site.title} in {month_name[month]} {year}.",
+            path=archive_url_for(site, year, month),
+        ),
     )
     response = make_response(body)
     attach_validators(response, etag=etag, last_modified=last_modified)
