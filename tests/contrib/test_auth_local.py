@@ -390,6 +390,12 @@ def _next_after_guard(resp: Any) -> str:
             {**HTMX, "HX-Boosted": "true", "Referer": "http://localhost/"},
             CONNECTIONS,
         ),
+        (
+            "GET",
+            "/admin/sites/blog/posts/?status=draft",
+            {},
+            "/admin/sites/blog/posts/?status=draft",
+        ),
         # A form or an in-page request returns to the page it was on.
         ("POST", "/auth/github/link", {"Referer": f"http://localhost{CONNECTIONS}"}, CONNECTIONS),
         (
@@ -415,6 +421,13 @@ def _next_after_guard(resp: Any) -> str:
             "POST",
             "/admin/sites/blog/pages/1/import-linkedin/apply",
             {"Referer": "http://localhost/admin/sites/blog/pages/1/import-linkedin/upload"},
+            "/",
+        ),
+        # Not a page: a slug can't hold an (encoded) slash.
+        (
+            "POST",
+            "/auth/github/link",
+            {"Referer": "http://localhost/admin/sites/a%2Fb/posts/"},
             "/",
         ),
         # Unknown, not ours, or not an address at all.

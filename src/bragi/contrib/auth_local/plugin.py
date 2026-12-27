@@ -45,20 +45,16 @@ def _return_path() -> str:
     sent from, or to the dashboard when that page is unknown, or was
     itself the answer to a POST.
     """
-    if request.method in ("GET", "HEAD") and not wants_partial():
-        return request.path
+    if request.method == "GET" and not wants_partial():
+        return request.full_path.removesuffix("?")
     try:
         page = urlsplit(request.referrer or "")
     except ValueError:
         return "/"
-    adapter = current_app.create_url_adapter(request)
-    if (
-        page.netloc != request.host
-        or adapter is None
-        or not adapter.test(unquote(page.path), method="GET")
-    ):
+    can_open = current_app.url_map.bind("").test(unquote(page.path), method="GET")
+    if page.netloc != request.host or not can_open:
         return "/"
-    return page._replace(scheme="", netloc="", fragment="").geturl() or "/"
+    return page._replace(scheme="", netloc="").geturl() or "/"
 
 
 # Endpoints that anonymous users may hit without being redirected
@@ -102,10 +98,10 @@ def _require_authentication() -> ResponseReturnValue | None:
     """before_request guard on the admin app.
 
     Redirects anonymous users to /auth/login, with the page to
-    return to as ?next= (see `_return_path`). Logged-in users pass through; the route or its 404
-    handler then runs. Users with a must-change flag are funnelled
-    to /auth/change-password and only let off that page once
-    they've rotated.
+    return to as ?next= (see `_return_path`). Logged-in users pass
+    through; the route or its 404 handler then runs. Users with a
+    must-change flag are funnelled to /auth/change-password and only
+    let off that page once they've rotated.
     """
     if request.endpoint in PUBLIC_ENDPOINTS:
         return None
