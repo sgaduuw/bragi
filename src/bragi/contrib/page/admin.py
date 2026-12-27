@@ -2363,7 +2363,8 @@ def patch_slug(site_slug: str, page_id: int) -> ResponseReturnValue:
 
     with SessionLocal() as db:
         # Lock before the slug check: nothing else guards root pages.
-        db.execute(text("BEGIN IMMEDIATE"))
+        if error is None:
+            db.execute(text("BEGIN IMMEDIATE"))
         site = resolve_site_or_abort(db, site_slug)
         require_role("editor", site.id)
         page = db.get(Page, page_id)

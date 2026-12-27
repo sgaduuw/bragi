@@ -202,3 +202,22 @@ def test_promote_checks_the_staged_parent(
         page = db.get(Page, page_id)
         assert page is not None and page.parent_id is None
         assert db.scalars(select(PageWorkingCopy)).one().parent_id == parent_id
+
+
+def test_rejected_inline_slug_does_not_wait_for_the_writer_lock(
+    client: FlaskClient, db_engine: Engine, db_session_factory: sessionmaker[Session]
+) -> None:
+    with db_session_factory() as db:
+        page_id = db.scalars(select(Page.id)).one()
+    token = csrf_token(client)
+    other = sqlite3.connect(str(db_engine.url.database))
+    other.execute("BEGIN IMMEDIATE")
+    try:
+        resp = client.patch(
+            f"/admin/sites/blog/pages/{page_id}/patch/slug",
+            data={"_csrf_token": token, "slug": ""},
+        )
+    finally:
+        other.close()
+    assert resp.status_code == 200
+    assert "Slug cannot be empty" in resp.get_data(as_text=True)
