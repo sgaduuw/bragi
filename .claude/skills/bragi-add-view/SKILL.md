@@ -25,6 +25,8 @@ Views in bragi follow a specific dispatch convention (per bragi/CLAUDE.md "htmx 
 
 ## Skeleton
 
+The names below are illustrative; the real Posts list has no partial.
+
 ### View
 
 ```python

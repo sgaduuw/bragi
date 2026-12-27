@@ -434,7 +434,9 @@ td.is-editing .inline-edit-error { font-size: 0.75em; color: #b22; margin-top: 0
   border: 1px solid #bbb; border-radius: 4px;
 }
 
-.bulk-row-title { font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.bulk-row-title { font-weight: 600; text-decoration: none; }
+/* Posts only: on the wider Pages table this would squeeze the titles. */
+#post-list .bulk-row-title { overflow-wrap: anywhere; }
 a.bulk-row-title:hover { text-decoration: underline; }
 .row-sub { display: block; font-size: 0.85em; color: var(--dim); overflow-wrap: anywhere; }
 td.col-date { white-space: nowrap; color: var(--dim); }

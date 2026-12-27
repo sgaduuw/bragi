@@ -130,8 +130,9 @@ because:
   only by construction. Once those landed, the partial no-JS
   paths became cosmetic vestiges.
 - New admin features land without a no-JS fallback by default.
-  A mutating route has one response shape, either the partial or
-  a redirect back to the list (as the Posts list does); htmx
+  A new mutating route needs only one response shape, either the
+  partial or a redirect back to the list (as the Posts list does),
+  though some bulk actions still have both; htmx
   dispatch in *list views* still distinguishes full-page (cold
   load / direct nav / bookmark) from partial swap (htmx-driven
   pagination, filter changes). That is the canonical full-page

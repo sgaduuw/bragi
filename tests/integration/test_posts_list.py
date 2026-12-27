@@ -15,6 +15,7 @@ from bragi.core.models.post import Post
 from bragi.core.models.post_working_copy import PostWorkingCopy
 from bragi.core.models.site import Site
 from bragi.core.models.user import User
+from bragi.settings import settings
 from tests.conftest import seed_blog_index
 from tests.integration import test_admin_link_permissions as links
 
@@ -236,10 +237,15 @@ def test_view_on_site_only_for_posts_with_an_address(
 
 @pytest.mark.parametrize("change", [{"canonical_url": ""}, {"active": False}])
 def test_no_view_link_when_the_site_cannot_serve_it(
-    admin_app: Flask, db_session: Session, posts: dict[str, Post], change: dict[str, object]
+    admin_app: Flask,
+    db_session: Session,
+    posts: dict[str, Post],
+    monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, object],
 ) -> None:
     """Without an origin the path would resolve against the admin host, and
     delivery answers only for active sites."""
+    monkeypatch.setattr(settings, "delivery_base_url", "")
     client = links._client(admin_app, db_session, "superuser")
     assert _soup(client).select("main a[target=_blank]")
     site = db_session.execute(select(Site).where(Site.slug == "blog")).scalar_one()
@@ -249,6 +255,25 @@ def test_no_view_link_when_the_site_cannot_serve_it(
     soup = _soup(client)
     assert len(_titles(soup)) == 6
     assert soup.select("main a[target=_blank]") == []
+
+
+def test_view_link_prefers_the_delivery_base_url(
+    admin_app: Flask,
+    db_session: Session,
+    posts: dict[str, Post],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = links._client(admin_app, db_session, "editor")
+    monkeypatch.setattr(settings, "delivery_base_url", "http://localhost:8002")
+    site = db_session.execute(select(Site).where(Site.slug == "blog")).scalar_one()
+    for canonical in (site.canonical_url, ""):
+        site.canonical_url = canonical
+        db_session.commit()
+        hrefs = [str(a["href"]) for a in _soup(client).select("main a[target=_blank]")]
+        assert len(hrefs) == 3
+        assert {h.split("/posts/")[0].split("/blog/")[0] for h in hrefs} == {
+            "http://localhost:8002"
+        }
 
 
 @pytest.mark.parametrize("role", ["author", "editor", "admin", "owner", "superuser"])

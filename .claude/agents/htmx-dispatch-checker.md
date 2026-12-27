@@ -13,7 +13,7 @@ You are a read-only auditor for bragi's htmx dispatch convention.
 - Partial templates live next to their full-page sibling with a `_` prefix (e.g. `admin/page_list.html` includes `admin/_page_list_table.html`).
 - The partial is wrapped in a stable id (e.g. `<div id="page-list-table">`) so `hx-target` works against either response shape.
 - The full-page template `{% include %}`s the partial so the markup isn't duplicated.
-- Views dispatch on `is_htmx()` from `bragi.core.htmx`.
+- Views a rail link can reach dispatch on `wants_partial()` from `bragi.core.htmx`; `is_htmx()` alone also matches boosted navigation, which needs the full page.
 - Canonical reference: page admin list (`src/bragi/contrib/page/`).
 
 Rationale: SEO is a first-class citizen. A JS-router-style "fetch the data on second render" approach blocks crawlers and breaks first-load. The dispatch keeps the full document reachable while letting htmx swap partials on user actions.
@@ -27,14 +27,15 @@ For changed view modules and templates:
 Sweep view modules for conditional template rendering:
 
 ```sh
-grep -rn -E 'is_htmx|HX-Request|hx-target|hx-get|hx-post|hx-swap' \
+grep -rn -E 'is_htmx|wants_partial|HX-Request|hx-target|hx-get|hx-post|hx-swap' \
   src/bragi/contrib/ src/bragi/apps/ src/bragi/templates/ 2>/dev/null \
   | grep -v __pycache__
 ```
 
 For each view that branches on htmx:
 
-- **PREFER**: `is_htmx()` from `bragi.core.htmx`. The import should be `from bragi.core.htmx import is_htmx`.
+- **PREFER**: `wants_partial()` from `bragi.core.htmx`. `is_htmx()` is correct only where a boosted GET cannot arrive (POST-only handlers, delivery-side search).
+- **FAIL**: `is_htmx()` at the partial fork of a section list view.
 - **WARN**: direct `request.headers.get("HX-Request")` checks. Functionally correct but bypasses the helper; the helper is the single point to change behaviour (e.g. add staging-bypass header). Suggest switching.
 - **FAIL**: views that ALWAYS return a partial (no cold-load path). Crawlers and feed readers can't reach the content.
 
