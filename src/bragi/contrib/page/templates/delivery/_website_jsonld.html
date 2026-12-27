@@ -1,0 +1,10 @@
+{# Names the site for search engines, on the site root only: the home page,
+   unless its canonical is elsewhere or this is `/page/2/` of a blog index. #}
+{% if site and page is defined and page.id == site.home_page_id and canonical_url == site.base_url ~ "/" %}
+  <script type="application/ld+json">{{ {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": site.title,
+        "url": canonical_url,
+  } | tojson }}</script>
+{% endif %}

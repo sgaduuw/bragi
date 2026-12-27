@@ -328,5 +328,102 @@ def test_younger_page_with_the_profile_slug_changes_nothing(
 ) -> None:
     _page(db_session, site, "ada", PageKind.PROFILE)
     _page(db_session, site, "ada", PageKind.STATIC)
-    assert _jsonld(_soup(client, "/ada/"))["@type"] == "Person"
+    assert _jsonld(_soup(client, "/ada/"))["@type"] == "ProfilePage"
     assert _jsonld(_soup(client, "/posts/one/"))["author"]["url"] == f"{BASE}/ada/"
+
+
+def _websites(soup: BeautifulSoup) -> list[dict[str, Any]]:
+    docs = [json.loads(s.get_text()) for s in soup.find_all("script", type="application/ld+json")]
+    return [doc for doc in docs if doc["@type"] == "WebSite"]
+
+
+@pytest.mark.parametrize(
+    "kind", [PageKind.STATIC, PageKind.PROFILE, PageKind.RESUME, PageKind.POST_INDEX]
+)
+def test_only_the_home_page_describes_the_website(
+    client: FlaskClient, db_session: Session, site: Site, kind: str
+) -> None:
+    index = db_session.query(Page).filter_by(kind=PageKind.POST_INDEX).one()
+    home = index if kind == PageKind.POST_INDEX else _page(db_session, site, "start", kind)
+    path = f"/{home.slug}/"
+    site.home_page_id = None
+    db_session.commit()
+    assert _websites(_soup(client, path)) == []
+
+    site.home_page_id = home.id
+    db_session.commit()
+    assert _websites(_soup(client, "/")) == [
+        {"@context": "https://schema.org", "@type": "WebSite", "name": "Blog", "url": f"{BASE}/"}
+    ]
+
+
+@pytest.mark.parametrize("override", [None, "https://elsewhere.example/"])
+def test_home_page_without_its_own_address_describes_no_website(
+    client: FlaskClient, db_session: Session, site: Site, override: str | None
+) -> None:
+    home = _page(db_session, site, "start", PageKind.STATIC, canonical_url=override)
+    site.home_page_id = home.id
+    if override is None:
+        site.canonical_url = ""
+    db_session.commit()
+    assert _websites(_soup(client, "/")) == []
+
+
+def test_later_index_pages_have_their_own_title(
+    client: FlaskClient, db_session: Session, site: Site
+) -> None:
+    index = db_session.query(Page).filter_by(kind=PageKind.POST_INDEX).one()
+    index.title = "Writing"
+    site.extra_settings = {"posts_per_page": 1}
+    site.home_page_id = index.id
+    db_session.commit()
+    first, second = _soup(client, "/"), _soup(client, "/page/2/")
+    assert first.title is not None and first.title.text == "Writing · Blog"
+    assert _meta(first, "og:title") == "Writing"
+    assert second.title is not None and second.title.text == "Writing, page 2 · Blog"
+    assert _meta(second, "og:title") == "Writing, page 2"
+    assert _websites(first) and not _websites(second)
+
+
+@pytest.mark.parametrize("kind", [PageKind.STATIC, PageKind.PROFILE, PageKind.RESUME])
+def test_inner_page_with_root_override_is_not_the_website(
+    client: FlaskClient, db_session: Session, site: Site, kind: str
+) -> None:
+    """A page elsewhere that names the home page canonical is not the site root."""
+    _page(db_session, site, "about", kind, canonical_url=f"{BASE}/")
+    soup = _soup(client, "/about/")
+    link = soup.find("link", rel="canonical")
+    assert isinstance(link, Tag) and link["href"] == f"{BASE}/"
+    assert _websites(soup) == []
+
+
+@pytest.mark.parametrize("path", ["/ada/", "/"])
+def test_profile_etag_changed_with_its_structured_data(
+    client: FlaskClient, db_session: Session, site: Site, path: str
+) -> None:
+    from bragi.core.cache import etag_for, fold_site_mtime
+
+    page = _page(db_session, site, "ada", PageKind.PROFILE)
+    if path == "/":
+        site.home_page_id = page.id
+        db_session.commit()
+    author = db_session.get(User, page.author_id)
+    assert author is not None
+    with client.application.test_request_context(path, headers=HOST):
+        client.application.preprocess_request()
+        old = etag_for("profile", page.id, fold_site_mtime(max(page.updated_at, author.updated_at)))
+    resp = client.get(path, headers={**HOST, "If-None-Match": old})
+    assert resp.status_code == 200
+
+
+@pytest.mark.parametrize("canonical", [None, f"{BASE}/", f"{BASE}/x/"])
+def test_website_partial_renders_without_a_page(
+    client: FlaskClient, site: Site, canonical: str | None
+) -> None:
+    """A theme's own home or base template can include it with no `page` in context."""
+    app = client.application
+    template = app.jinja_env.from_string('{% include "delivery/_website_jsonld.html" %}')
+    with app.test_request_context("/", headers=HOST):
+        app.preprocess_request()
+        html = template.render(site=site, **({"canonical_url": canonical} if canonical else {}))
+    assert html.strip() == ""

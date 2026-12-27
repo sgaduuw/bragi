@@ -33,6 +33,7 @@
 {% block jsonld %}
   {% set resume_jsonld = build_resume_jsonld(page.title, resume) %}
   <script type="application/ld+json">{{ resume_jsonld | tojson }}</script>
+  {% include "delivery/_website_jsonld.html" %}
   <link rel="stylesheet" href="/theme/{{ active_theme_slug() }}/static/resume.css">
 {% endblock %}
 
