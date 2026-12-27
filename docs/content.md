@@ -195,8 +195,8 @@ posts without a time need a time entered, or cancellation to Draft.
   delete enqueue a debounced ping so participating search engines
   (Bing, Yandex, Seznam, Naver, ...) hear about the change. Content that
   is noindex or canonical elsewhere is skipped, apart from a ping when
-  it starts or stops being so, or is unpublished. Saves that skip
-  the redirect or make the content Unlisted send no update ping. The POST
+  it starts or stops being so, or is unpublished or made Unlisted. Saves
+  that skip the redirect send no update ping. The POST
   is off the request path: the lifecycle hook records the URL and the
   `bragi-tasks` worker (`bragi indexnow send-pending`) sends it once
   the hold-off window (`BRAGI_INDEXNOW_DEBOUNCE_SECONDS`, default

@@ -29,6 +29,7 @@ from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag
 from bragi.core.models.user import User
+from bragi.core.seo import indexable_url
 from tests.conftest import csrf_token, seed_blog_index
 
 HOST = {"Host": "blog.example.com"}
@@ -112,6 +113,21 @@ def test_unlisted_excluded_from_tag_listing(delivery_app: Flask) -> None:
     body = delivery_app.test_client().get("/posts/tag/python/", headers=HOST).data.decode()
     assert "Shown Post" in body
     assert "Hidden Post" not in body
+
+
+def test_unlisted_is_noindex(delivery_app: Flask) -> None:
+    robots = '<meta name="robots" content="noindex">'
+    client = delivery_app.test_client()
+    assert robots in client.get("/posts/hidden/", headers=HOST).data.decode()
+    assert robots not in client.get("/posts/shown/", headers=HOST).data.decode()
+
+
+@pytest.mark.parametrize(
+    ("status", "url"), [("published", "https://blog.example.com/p/"), ("unlisted", None)]
+)
+def test_unlisted_is_never_announced(status: str, url: str | None) -> None:
+    site = Site(canonical_url="https://blog.example.com")
+    assert indexable_url(item=Post(status=status), site=site, public_path="/p/") == url
 
 
 # --- Admin lifecycle: stamping + no federation --------------------------

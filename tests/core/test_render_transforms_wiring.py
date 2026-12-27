@@ -26,7 +26,7 @@ def app() -> Flask:
 def test_render_outside_app_context_skips_transforms() -> None:
     """Without an app context the renderer just produces baseline HTML."""
     out = render_markdown("# Title")
-    assert "<h1>Title</h1>" in out
+    assert "<h2>Title</h2>" in out
 
 
 def test_md_transform_runs_before_parse(app: Flask) -> None:
@@ -40,8 +40,8 @@ def test_md_transform_runs_before_parse(app: Flask) -> None:
     with app.app_context():
         out = render_markdown("# title")
     # The md transform upper-cased the source; the parser then saw
-    # the upper-case version and produced an H1.
-    assert "<h1>TITLE</h1>" in out
+    # the upper-case version.
+    assert "<h2>TITLE</h2>" in out
 
 
 def test_html_transform_runs_after_parse(app: Flask) -> None:
@@ -101,3 +101,16 @@ def test_missing_registries_are_tolerated() -> None:
     with a.app_context():
         out = render_markdown("**bold**")
     assert "<strong>bold</strong>" in out
+
+
+@pytest.mark.parametrize("source", ["# One", "One\n===", "> # One", "- # One"])
+def test_first_level_headings_render_as_second_level(source: str) -> None:
+    """The page title is the page's h1, so content never adds another."""
+    assert "<h2>One</h2>" in render_markdown(source)
+
+
+def test_other_heading_levels_and_code_are_untouched() -> None:
+    out = render_markdown("## Two\n\n### Three\n\n```\n# <h1>\n```")
+    assert "<h2>Two</h2>" in out
+    assert "<h3>Three</h3>" in out
+    assert "# &lt;h1&gt;" in out

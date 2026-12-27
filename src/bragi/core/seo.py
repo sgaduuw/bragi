@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from bragi.core.db import SessionLocal
 from bragi.core.models.attachment import Attachment
+from bragi.core.models.post import PostStatus
 from bragi.core.models.site import Site
 from bragi.core.profiles import ProfileView
 from bragi.core.renditions import social_card_storage_key
@@ -124,6 +125,17 @@ def _same_page(a: str, b: str) -> bool:
         return False
 
 
+def is_noindex(item: Any) -> bool:
+    """Whether `item`'s page asks search engines not to list it.
+
+    Unlisted means "publish by link, not by discovery", so it always does,
+    whatever the item's own setting. `getattr` for the same reason as in
+    `canonical_url_for`; pages have a status but are never unlisted.
+    """
+    unlisted = getattr(item, "status", None) == PostStatus.UNLISTED
+    return unlisted or bool(getattr(item, "noindex", False))
+
+
 def canonical_url_for(
     *, item: Any, site: Site | None, public_path: str | None, page_kind: str | None = None
 ) -> str | None:
@@ -151,7 +163,7 @@ def indexable_url(*, item: Any, site: Site, public_path: str | None) -> str | No
     never contradict the page's own head. Publication status is the
     caller's concern.
     """
-    if getattr(item, "noindex", False):
+    if is_noindex(item):
         return None
     canonical = canonical_url_for(
         item=item, site=site, public_path=public_path, page_kind=getattr(item, "kind", None)
@@ -195,7 +207,7 @@ def effective_metadata(
         description=description,
         canonical_url=canonical,
         image_url=image,
-        noindex=bool(item.noindex),
+        noindex=is_noindex(item),
         title_source="Meta title" if item.meta_title else "Content title",
         description_source=description_source if description else "No description",
         canonical_source=canonical_source if canonical else "No absolute public address",

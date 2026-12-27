@@ -315,6 +315,10 @@ def _render_post_form(
         body = form.get("body_markdown", "")
         candidate = Post(
             title=form.get("title", ""),
+            # A working copy has no status of its own: promoting keeps the live one.
+            status=live.status
+            if is_working_copy and isinstance(live, Post)
+            else form.get("status"),
             featured_image_id=featured_id,
             body_excerpt=post.body_excerpt
             if request.method != "POST" and post and body == post.body_markdown

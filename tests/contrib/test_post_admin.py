@@ -228,7 +228,7 @@ def test_new_post_creates_row(admin_app: Flask, db_session_factory: sessionmaker
         created = db.execute(select(Post).where(Post.slug == "brand-new")).scalar_one()
     assert created.title == "Brand New"
     # Markdown actually rendered; the anchors transform tags h1 with an id.
-    assert '<h1 id="hi">Hi</h1>' in created.body_html
+    assert '<h2 id="hi">Hi</h2>' in created.body_html
 
 
 def test_new_requires_title_and_slug(admin_app: Flask) -> None:

@@ -1,7 +1,7 @@
 """Profile links (social / `rel="me"` section) in the public footer.
 
 Renders the site owner's account-profile links (GitHub, Mastodon,
-LinkedIn, ...) in the public chrome (the default theme's footer) as
+LinkedIn, ...) in the public chrome (the theme's footer or sidebar) as
 `rel="me"` anchors. This is the *identity*
 case: the links are the owner's own profiles, so `rel="me"` doubles
 as Mastodon profile verification.
