@@ -255,13 +255,13 @@ class OAuthProviderSpec:
     """Registration record for an OAuth (or OIDC) provider.
 
     `login_endpoint` is the Flask endpoint that starts the provider's
-    OAuth flow (e.g. ``"auth_github.login"``); the login page and the
-    account "Connections" page build their buttons from it via
-    ``url_for``, so a provider is surfaced generically without the UI
-    knowing its name. `is_configured` returns whether the provider has
+    OAuth flow (e.g. ``"auth_github.login"``); the login page builds its
+    button from it via ``url_for``, and the account "Connections" page
+    does the same with `link_endpoint`, so a provider is surfaced
+    generically without the UI knowing its name. `is_configured` returns whether the provider has
     its credentials set, so the login page only shows a button that
     will actually work (an unconfigured provider's login route 503s).
-    Both were added when GitHub OAuth became first-class (login-page
+    `login_endpoint` and `is_configured` were added when GitHub OAuth became first-class (login-page
     button + account linking); older single-field construction still
     works because `is_configured` defaults to "always".
     """
@@ -273,6 +273,9 @@ class OAuthProviderSpec:
     # given a token dict, return a profile
     login_endpoint: str  # Flask endpoint that starts the flow
     is_configured: Callable[[], bool] = _always_configured
+    # POST endpoint that links an account to the signed-in user. Without
+    # one, the Connections page offers no Link button.
+    link_endpoint: str | None = None
 
 
 @dataclass

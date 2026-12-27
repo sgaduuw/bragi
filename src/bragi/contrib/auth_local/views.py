@@ -134,6 +134,10 @@ def login() -> ResponseReturnValue:
             # `user_id`; regenerate() preserves dict contents so any
             # already-present flash messages survive.
             rotate_sid()
+            # The session may hold a forced password change of whoever was
+            # signed in before; this user's own is set below.
+            session.pop("must_change_password", None)
+            session.pop("post_change_next", None)
             session["user_id"] = user.id
             session["user_email"] = user.email
             session["user_display_name"] = user.display_name

@@ -17,6 +17,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Themes that override `delivery/post.html` or `delivery/post_index.html` need to add these links themselves, from `tag_links` (label and address pairs) and `archive_url`.
 
 ### Changed
+- Plugin API: `OAuthProviderSpec` has an optional `link_endpoint`, a POST endpoint that links an account to the signed-in user. The Connections page shows a Link button only for providers that set it, and no longer uses `login_endpoint` with `mode=link`.
 - Titles, slugs and statuses are no longer edited inside the Posts list; open the post instead. Pinning, revisions, deleting and a new "View on site" link moved to a menu on each row, and afterwards you return to the same filter, search and page. Selecting posts for deletion covers the page you are on.
 - Authors can open and pin only their own posts from the Posts list, and no longer see buttons that refuse them.
 - The admin's standard buttons are blue instead of dark, and its secondary buttons white with a border instead of grey.
@@ -29,6 +30,9 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Plugin API: `SearchHit` has an optional `url`, which the search view fills in from the content type. Search backends leave it unset; theme overrides of `delivery/_search_results.html` should link to `hit.url` instead of building an address from the slug.
 
 ### Fixed
+- **Sign in with GitHub** works. Before, the button and the **Link** button in Connections always gave a server error. Only a GitHub account that a user linked from Connections can sign in, and only while that user is active. Signing in never creates a user. bragi no longer asks GitHub for your email addresses.
+- Cancelling on GitHub, or GitHub not answering, returns to the login page or Connections with a message.
+- Signing in no longer inherits a forced password change from the user who was signed in before in the same browser.
 - The Pages list no longer shows its selection checkboxes before you press **Select** when opened from the menu.
 - A post or page with a working copy now says so: its editor and its row in the list link to the copy, and the staging button reads "Replace working copy with these edits" and asks first. Before, staging again silently discarded the edits already staged.
 - The admin menu and notices no longer link people to pages that refuse them. Site settings shows only for site admins and up; Tags, 404s and Import only for editors and up; notices keep their text but drop the link.

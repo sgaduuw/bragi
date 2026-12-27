@@ -32,7 +32,7 @@ from bragi.core.time import naive_utcnow
 
 # `auth.login.failure` is emitted by more than the login form (the
 # change-password wrong-current-password path and the GitHub OAuth
-# email-collision path also write it). Scoping the count to the login
+# callback also write it). Scoping the count to the login
 # form's own reason keeps those unrelated failures from throttling
 # ordinary logins (e.g. an operator fumbling their current password on
 # the change-password form).
