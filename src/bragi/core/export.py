@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from datetime import UTC
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -170,7 +171,8 @@ def _aliases_by_target(redirects: list[Redirect]) -> dict[str, list[str]]:
     for r in redirects:
         if r.status_code != 301 or r.match_type != "exact":
             continue
-        grouped.setdefault(r.target, []).append(r.source_path)
+        # Targets are URLs, so a non-ASCII one can be percent-encoded.
+        grouped.setdefault(unquote(r.target), []).append(r.source_path)
     for paths in grouped.values():
         paths.sort()
     return grouped
@@ -213,7 +215,7 @@ def _write_post(
     tag_labels = sorted(t.label for t in post.tags)
     if tag_labels:
         fm["tags"] = tag_labels
-    canonical_target = f"/posts/{post.slug}/"
+    canonical_target = unquote(f"/posts/{post.slug}/")
     aliases = aliases_by_target.get(canonical_target, [])
     if aliases:
         fm["aliases"] = aliases

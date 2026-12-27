@@ -213,7 +213,9 @@ def apply(path: Any, site: Any, options: dict[str, Any]) -> ImportResult:
             excerpt = _compute_excerpt(item, body_md)
             resolved_author = _resolve_author(db, data, item, author_id, warnings, warned_multi)
             tags = _attach_terms(item, tag_lookup)
-            post, created = _upsert_post(db, site_id, item, tags, resolved_author, body_md, excerpt)
+            post, created = _upsert_post(
+                db, site_id, item, tags, resolved_author, body_md, excerpt, warnings
+            )
             if created:
                 posts_created += 1
             else:
@@ -240,7 +242,7 @@ def apply(path: Any, site: Any, options: dict[str, Any]) -> ImportResult:
             excerpt = _compute_excerpt(item, body_md)
             resolved_author = _resolve_author(db, data, item, author_id, warnings, warned_multi)
             page, created = _upsert_page(
-                db, site_id, item, parents_by_wp_id, resolved_author, body_md, excerpt
+                db, site_id, item, parents_by_wp_id, resolved_author, body_md, excerpt, warnings
             )
             parents_by_wp_id[item["post_id"]] = page.id
             if created:

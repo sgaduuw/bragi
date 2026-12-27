@@ -24,6 +24,7 @@ handling is needed.
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -166,6 +167,17 @@ def _count_comments(item: ET.Element) -> int:
     return len(item.findall(f"{{{_NS['wp']}}}comment"))
 
 
+def _decode_slug(slug: str) -> str:
+    """WordPress stores non-ASCII slugs percent-encoded; delivery looks up
+    the decoded path. Escapes that are ASCII (`%2f`) or not UTF-8 (cut off
+    at WordPress's length limit) stay as they are.
+    """
+    try:
+        return re.sub(r"(?i)(?:%[89a-f][0-9a-f])+", lambda m: unquote(m[0], errors="strict"), slug)
+    except UnicodeDecodeError:
+        return slug
+
+
 def _parse_item(item: ET.Element) -> dict[str, Any] | None:
     post_id = _text(item, "post_id")
     post_type = _text(item, "post_type") or "post"
@@ -179,9 +191,7 @@ def _parse_item(item: ET.Element) -> dict[str, Any] | None:
     guid = _plain_text(item, "guid")
     body_html = _content_encoded(item)
     excerpt_html = _excerpt_encoded(item)
-    # WordPress stores non-ASCII slugs percent-encoded; delivery looks up the
-    # decoded path.
-    slug = unquote(_text(item, "post_name") or "")
+    slug = _decode_slug(_text(item, "post_name") or "")
     status = _text(item, "status") or "draft"
     post_date = _text(item, "post_date")
     post_date_gmt = _text(item, "post_date_gmt")

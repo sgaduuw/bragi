@@ -31,6 +31,7 @@ from __future__ import annotations
 
 from html import escape
 from typing import Any
+from urllib.parse import unquote
 
 from flask import current_app, g, has_app_context
 from markdown_it import MarkdownIt
@@ -61,7 +62,11 @@ def _resolve(prefix: str, key: str) -> tuple[int | None, str | None]:
     site = g.get("site") if g else None
     if site is None or not getattr(site, "id", None):
         return None, None
-    resolution = spec.resolve_internal_link(key, int(site.id))
+    # markdown-it percent-encodes the href. The key as written comes second,
+    # for slugs that are themselves stored encoded.
+    resolution = spec.resolve_internal_link(unquote(key), int(site.id))
+    if resolution is None and unquote(key) != key:
+        resolution = spec.resolve_internal_link(key, int(site.id))
     if resolution is None:
         return None, None
     return resolution.entity_id, resolution.href

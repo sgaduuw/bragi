@@ -28,6 +28,7 @@ from bragi.core.models.redirect import Redirect, RedirectSource
 from bragi.core.models.tag import Tag
 from bragi.core.models.user import User
 from bragi.core.render.markdown import render_markdown
+from bragi.core.text import first_free_slug
 
 # Category slug namespace. WP's category and tag taxonomies share
 # the same surface for an author but are separate taxonomies in
@@ -201,6 +202,28 @@ def _maybe_emit_redirect(
     return False
 
 
+def _free_slug(
+    db: Any,
+    item: dict[str, Any],
+    keep: bool,
+    siblings: Any,
+    warnings: list[str],
+) -> str:
+    """The item's slug, or a numbered one when another item has it.
+
+    `siblings` selects the slugs it must differ from. `keep` is for a row
+    that has the slug already: root pages can share one, and this may be the
+    page delivery serves.
+    """
+    slug: str = item["slug"]
+    if keep:
+        return slug
+    free = first_free_slug(slug, set(db.scalars(siblings)))
+    if free != slug:
+        warnings.append(f"{item['post_type']} {slug!r}: slug already in use; imported as {free!r}")
+    return free
+
+
 def _upsert_post(
     db: Any,
     site_id: int,
@@ -209,6 +232,7 @@ def _upsert_post(
     resolved_author_id: int,
     body_md: str,
     excerpt: str,
+    warnings: list[str],
 ) -> tuple[Post, bool]:
     """Idempotent post upsert via `(site_id, source_id)`.
 
@@ -224,10 +248,17 @@ def _upsert_post(
     title = item["title"] or item["slug"]
     status = _post_status(item["status"])
     published_at = _parsed_wp_date(item.get("post_date_gmt") or item.get("post_date"))
+    siblings = select(Post.slug).where(
+        Post.site_id == site_id, Post.slug.startswith(item["slug"], autoescape=True)
+    )
+    if existing is not None:
+        siblings = siblings.where(Post.id != existing.id)
+    keep = existing is not None and existing.slug == item["slug"]
+    slug = _free_slug(db, item, keep, siblings, warnings)
     if existing is None:
         post = Post(
             site_id=site_id,
-            slug=item["slug"],
+            slug=slug,
             title=title,
             body_markdown=body_md,
             body_html=render_markdown(body_md),
@@ -241,7 +272,7 @@ def _upsert_post(
         db.add(post)
         created = True
     else:
-        existing.slug = item["slug"]
+        existing.slug = slug
         existing.title = title
         existing.body_markdown = body_md
         existing.body_html = render_markdown(body_md)
@@ -265,6 +296,7 @@ def _upsert_page(
     resolved_author_id: int,
     body_md: str,
     excerpt: str,
+    warnings: list[str],
 ) -> tuple[Page, bool]:
     """Idempotent page upsert via `(site_id, source_id)`.
 
@@ -279,11 +311,20 @@ def _upsert_page(
     title = item["title"] or item["slug"]
     status = _page_status(item["status"])
     parent_id = parents_by_wp_id.get(item["parent"]) if item.get("parent") else None
+    siblings = select(Page.slug).where(
+        Page.site_id == site_id,
+        Page.parent_id == parent_id,
+        Page.slug.startswith(item["slug"], autoescape=True),
+    )
+    if existing is not None:
+        siblings = siblings.where(Page.id != existing.id)
+    keep = existing is not None and (existing.slug, existing.parent_id) == (item["slug"], parent_id)
+    slug = _free_slug(db, item, keep, siblings, warnings)
     if existing is None:
         page = Page(
             site_id=site_id,
             parent_id=parent_id,
-            slug=item["slug"],
+            slug=slug,
             title=title,
             body_markdown=body_md,
             body_html=render_markdown(body_md),
@@ -296,7 +337,7 @@ def _upsert_page(
         db.add(page)
         created = True
     else:
-        existing.slug = item["slug"]
+        existing.slug = slug
         existing.parent_id = parent_id
         existing.title = title
         existing.body_markdown = body_md
