@@ -1559,30 +1559,12 @@ def patch_slug(site_slug: str, post_id: int) -> ResponseReturnValue:
         if post is None or post.site_id != site.id:
             abort(404)
 
-        if error is None and raw != post.slug:
-            # Sibling collision check.
-            existing = db.execute(
-                select(Post.id).where(
-                    Post.site_id == site.id,
-                    Post.slug == raw,
-                    Post.id != post.id,
-                )
-            ).scalar_one_or_none()
-            if existing is not None:
-                # Suggest a "-2" alternative; nudge upward if 2 is also taken.
-                suffix = 2
-                while True:
-                    candidate = f"{raw}-{suffix}"
-                    taken = db.execute(
-                        select(Post.id).where(
-                            Post.site_id == site.id,
-                            Post.slug == candidate,
-                        )
-                    ).scalar_one_or_none()
-                    if taken is None:
-                        break
-                    suffix += 1
-                error = f"Slug already taken: try {candidate}"
+        if error is None and _slug_in_use(db, site.id, raw, exclude_post_id=post.id):
+            # Suggest a "-2" alternative; nudge upward if 2 is also taken.
+            suffix = 2
+            while _slug_in_use(db, site.id, f"{raw}-{suffix}"):
+                suffix += 1
+            error = f"Slug already taken: try {raw}-{suffix}"
 
         if error is not None:
             return render_template(
