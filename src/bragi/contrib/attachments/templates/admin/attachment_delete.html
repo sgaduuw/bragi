@@ -11,7 +11,7 @@
 <h2>{{ row.filename }}</h2>
 <ul>
 {% for ref in usages[row.id] %}
-<li>{% if ref.source_type.startswith('post') %}<a href="{{ url_for('post_admin.edit_post', site_slug=site.slug, post_id=ref.content_id or ref.source_id) }}">{{ ref.title }}</a>{% elif ref.source_type.startswith('page') %}<a href="{{ url_for('page_admin.edit_page', site_slug=site.slug, page_id=ref.content_id or ref.source_id) }}">{{ ref.title }}</a>{% elif permission_allows('superuser', site) %}<a href="{{ url_for('site_admin.edit_site_current', site_slug=site.slug) }}">{{ ref.title }}</a>{% else %}{{ ref.title }}{% endif %}: {{ status_labels.get(ref.status, ref.status|capitalize) }} · {{ field_labels[ref.field] }}</li>
+<li>{% if ref.source_type.startswith('post') %}<a href="{{ url_for('post_admin.edit_post', site_slug=site.slug, post_id=ref.content_id or ref.source_id) }}">{{ ref.title }}</a>{% elif ref.source_type.startswith('page') %}<a href="{{ url_for('page_admin.edit_page', site_slug=site.slug, page_id=ref.content_id or ref.source_id) }}">{{ ref.title }}</a>{% elif permission_allows('admin', site) %}<a href="{{ url_for('site_admin.edit_site_current', site_slug=site.slug) }}">{{ ref.title }}</a>{% else %}{{ ref.title }}{% endif %}: {{ status_labels.get(ref.status, ref.status|capitalize) }} · {{ field_labels[ref.field] }}</li>
 {% else %}<li>No known usage.</li>{% endfor %}
 </ul>
 {% endfor %}

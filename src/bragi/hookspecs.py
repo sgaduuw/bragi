@@ -466,6 +466,9 @@ def register_site_setting() -> SiteSetting | None:
         def _register_pinned_autoadvance() -> SiteSetting:
             return SiteSetting(...)
 
+    Only superusers see and change a setting, unless it is declared
+    with `site_admin_can_edit=True`.
+
     Return `None` to opt out at runtime (e.g., the plugin loads
     but the operator hasn't configured a prerequisite).
 

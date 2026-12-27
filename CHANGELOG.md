@@ -7,6 +7,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- Site admins and owners can open **Site settings** for their own site and change the title, locale, timezone, theme, home page, default featured image, feed limit, posts per page, related posts, author bio and carousel timing. Slug, hostname, canonical URL, aliases, the tag URL segment, the IndexNow key, activating a site and rebuilding excerpts stay with superusers.
+- Plugin API: `SiteSetting.site_admin_can_edit` opens a plugin's setting to site admins. It is off by default, so existing plugin settings stay superuser-only.
 - The post and page editors link to **Revisions**, which previously could only be reached by typing the address.
 - `NavItem.permission` accepts the site roles `"author"`, `"editor"` and `"admin"`, and `AdminNotice` has a matching `cta_permission`, so plugins can hide links from people who cannot open them.
 - Posts list their tags, and the blog index links to the archive, so readers and search engines can reach the tag and archive pages.
@@ -17,12 +19,14 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Unlisted posts are marked noindex, so a search engine that finds the link does not list them. Making a published post Unlisted now sends an IndexNow ping, so engines that already list it notice.
 - A `#` heading in a post, page or profile biography is shown as a second-level heading, because the title is already the page's first-level one. It now also appears in the table of contents. `##` and deeper stay as they are. A migration converts existing content; the Markdown itself is not changed. A live post or page that has a working copy is converted when it is next saved in the editor or the copy is promoted.
 - The minimal and serif themes show the site owner's profile links (`rel="me"`) in the footer, like the default theme.
+- Posts per page, related posts, the carousel timing and the feed limit accept at most 1000 (0 still lists every post in the feed). Much larger numbers could make pages fail with a server error. A higher stored value keeps working, but has to be lowered the next time the settings are saved.
+- Saving Site settings from a site's own menu returns to that site instead of the list of all sites.
 - Theme overrides of delivery templates should write dates as `{{ post.published_at | utc_iso }}` instead of calling `.isoformat()`, which leaves out the timezone.
 - Plugin API: `SearchHit` has an optional `url`, which the search view fills in from the content type. Search backends leave it unset; theme overrides of `delivery/_search_results.html` should link to `hit.url` instead of building an address from the slug.
 
 ### Fixed
 - A post or page with a working copy now says so: its editor and its row in the list link to the copy, and the staging button reads "Replace working copy with these edits" and asks first. Before, staging again silently discarded the edits already staged.
-- The admin menu and notices no longer link people to pages that refuse them. Site settings shows only for superusers; Tags, 404s and Import only for editors and up; notices keep their text but drop the link.
+- The admin menu and notices no longer link people to pages that refuse them. Site settings shows only for site admins and up; Tags, 404s and Import only for editors and up; notices keep their text but drop the link.
 - Superusers see deactivated sites in the Sites list again, so a site can be reactivated.
 - Search results link to the real address of each post and page. They pointed at `/posts/<slug>/` and `/pages/<slug>/`, which returned 404 for pages, for blogs at another address, and for dated permalinks.
 - The search page shows the site's header, navigation, footer and language like every other page, and is marked noindex.
@@ -53,6 +57,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Making an older page the post index while a newer page holds that role works. Before, it failed with a server error.
 - Promoting a page's working copy is refused with a message when the site already has another post index, or when the chosen parent has since moved below the page. Before, the first failed with a server error and the second made the two pages each other's parent.
 - Changing a page's slug in the Pages list only refuses slugs used under the same parent, like the page editor. Before, it refused slugs used anywhere on the site, and failed with a server error when several pages had the slug.
+- Site settings keeps showing the site's aliases, and what you typed in plugin settings, when a save is refused. Before, the page said there were no aliases, and a taken slug or hostname reset the plugin settings.
 
 ### Security
 - A crafted link can no longer use a redirect rule to send visitors to another site. Before, a prefix rule to `/` allowed this, for example `/blog//evil.example/`; making the post index the home page creates such a rule. So did old rules to another host without a slash after its name. These links now give a 404. Some of them also caused a server error. Active redirects whose target starts with `//` or an uppercase scheme such as `HTTPS://`, which only versions before 1.12.0 accepted, no longer work; change them to a path on the site.

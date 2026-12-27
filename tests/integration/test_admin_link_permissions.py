@@ -88,8 +88,8 @@ def test_every_dashboard_link_opens(admin_app: Flask, db_session: Session, role:
     [
         ("author", False, False),
         ("editor", True, False),
-        ("admin", True, False),
-        ("owner", True, False),
+        ("admin", True, True),
+        ("owner", True, True),
         ("superuser", True, True),
     ],
 )
@@ -104,12 +104,14 @@ def test_rail_still_offers_what_the_role_can_open(
     assert ("Site settings" in labels) is settings
 
 
-@pytest.mark.parametrize(("role", "linked"), [("editor", False), ("superuser", True)])
+@pytest.mark.parametrize(
+    ("role", "linked"), [("editor", False), ("admin", True), ("superuser", True)]
+)
 def test_in_page_site_settings_links_follow_access(
     admin_app: Flask, db_session: Session, role: str, linked: bool
 ) -> None:
     """The home-page hint and the attachment usage list both point at Site
-    settings, which only superusers can open."""
+    settings, which only site admins and up can open."""
     site = db_session.execute(select(Site)).scalar_one()
     home = Page(
         site_id=site.id,
@@ -156,6 +158,20 @@ def test_in_page_site_settings_links_follow_access(
         assert bool(found) is linked, path
 
 
+@pytest.mark.parametrize(("role", "linked"), [("editor", False), ("admin", True), ("owner", True)])
+def test_dashboard_offers_site_settings_to_those_who_can_open_it(
+    admin_app: Flask, db_session: Session, role: str, linked: bool
+) -> None:
+    page = _client(admin_app, db_session, role).get("/admin/sites/blog/")
+    links = BeautifulSoup(page.data, "html.parser").select(
+        'a[href="/admin/sites/blog/current/edit"]'
+    )
+    labels = {a.get_text(strip=True).lstrip("!") for a in links}
+    # The link beside the title, and the welcome notice.
+    expected = {"Settings", "Visitors are seeing the default welcome page"}
+    assert labels & expected == (expected if linked else set())
+
+
 @pytest.fixture
 def ids(admin_app: Flask, db_session: Session) -> dict[str, int]:
     """A post by the author and a page by the owner, both published."""
@@ -193,8 +209,8 @@ def _stage(client: FlaskClient, root: str, **extra: str) -> None:
 def test_chrome_looks_a_role_up_once_however_many_items_declare_it(
     admin_app: Flask, db_session: Session, ids: dict[str, int]
 ) -> None:
-    """Three rail items declare "editor". The view's own check and the
-    rail's single one are the two lookups; per-item checks made it four."""
+    """Three rail items declare "editor" and one "admin". The view's own
+    check and one per declared role make three lookups, not five."""
     client = _client(admin_app, db_session, "editor")
     url = f"/admin/sites/blog/posts/{ids['post']}/cell/title"
     assert client.get(url).status_code == 200
@@ -209,7 +225,7 @@ def test_chrome_looks_a_role_up_once_however_many_items_declare_it(
         assert client.get(url).status_code == 200
     finally:
         event.remove(bind, "before_cursor_execute", record)
-    assert len([s for s in seen if s.startswith("SELECT sites.owner_user_id FROM sites")]) == 2
+    assert len([s for s in seen if s.startswith("SELECT sites.owner_user_id FROM sites")]) == 3
 
 
 def test_site_admin_is_not_told_to_ask_an_administrator(

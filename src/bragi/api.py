@@ -472,6 +472,11 @@ class SiteSetting(BaseModel):
     help_text: str
     """Rendered below the input."""
 
+    site_admin_can_edit: bool = False
+    """Whether site admins see and change this setting. By default only
+    superusers do; open it when a wrong value cannot affect other sites,
+    credentials or the site's addresses."""
+
     enabled: bool = True
     """Set to False to suppress the row and skip default-against-
     type validation. Useful for plugins that load but only

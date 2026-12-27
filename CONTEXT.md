@@ -833,6 +833,15 @@ A few choices worth recording the reasoning on:
   key-value table. We never query "sites with setting X"; we
   always read all settings for one site. JSON keeps the schema
   flat for plugin extensibility.
+- **Site admins edit part of Site settings; the save uses an
+  allowlist.** Fields that decide which addresses reach a site
+  (slug, hostname, canonical URL, aliases, tag URL segment) and
+  credentials (IndexNow key) stay with superusers. `_SITE_ADMIN_FIELDS`
+  and `SiteSetting.site_admin_can_edit` name what is open, and both
+  the form and the save read them, so a new field or plugin setting
+  is locked until someone opens it. Locked fields are skipped, not
+  re-saved: an absent checkbox reads as "off", and an empty canonical
+  URL would be filled in.
 - **AuditLog target is polymorphic** via `(target_type, target_id)`,
   weakly referenced. SQL FK can't enforce across tables;
   trade-off acceptable for audit data and lets every plugin emit

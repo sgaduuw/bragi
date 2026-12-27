@@ -50,8 +50,9 @@ def _register_feed_bp() -> Blueprint:
 def _register_feed_entry_limit() -> SiteSetting:
     return SiteSetting(
         key="feed_entry_limit",
-        type=Annotated[int, Field(ge=0)],
+        type=Annotated[int, Field(ge=0, le=1000)],
         default=FEED_ENTRY_LIMIT,
+        site_admin_can_edit=True,
         label="Feed entry limit",
-        help_text="How many of the newest posts /feed.xml lists. 0 lists every published post.",
+        help_text="How many of the newest posts /feed.xml lists. At most 1000; 0 lists them all.",
     )

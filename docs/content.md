@@ -140,7 +140,7 @@ posts without a time need a time entered, or cancellation to Draft.
 - **Related posts at end of article.** Tag-overlap ranks
   same-site published posts ("more shared tags wins, recency
   ties"); rendered as a "You may also like" aside under the body.
-  Per-site count override via `/admin/sites/<slug>/settings/`
+  Per-site count override via **Site settings**
   (`related_posts_count`, default 3); zero-tag posts render no aside.
 - **Tag pages.** Each post links its tags under the body.
   `<post_index>/<tag_segment>/<slug>/` lists a tag's published posts,

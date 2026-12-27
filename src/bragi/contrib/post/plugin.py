@@ -280,8 +280,9 @@ def register_admin_nav() -> list[NavItem]:
 def _register_related_posts_count() -> SiteSetting:
     return SiteSetting(
         key="related_posts_count",
-        type=Annotated[int, Field(gt=0)],
+        type=Annotated[int, Field(gt=0, le=1000)],
         default=3,
+        site_admin_can_edit=True,
         label="Related posts count",
         help_text='How many "You may also like" cards render under each post.',
     )
@@ -308,6 +309,7 @@ def _register_show_author_bio() -> SiteSetting:
         key="show_author_bio",
         type=bool,
         default=True,
+        site_admin_can_edit=True,
         label='Show "About the author" on posts',
         help_text=(
             "Render the author-bio card at the foot of each post. The byline at "

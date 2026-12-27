@@ -248,7 +248,7 @@
       It is automatically hidden from the navigation menu
       regardless of the checkbox below. To change this, edit
       the site's home-page setting in
-      {% if permission_allows('superuser', site) %}<a href="{{ url_for('site_admin.edit_site_current', site_slug=request.view_args['site_slug']) }}">Site settings</a>{% else %}Site settings (ask a superuser){% endif %}.
+      {% if permission_allows('admin', site) %}<a href="{{ url_for('site_admin.edit_site_current', site_slug=request.view_args['site_slug']) }}">Site settings</a>{% else %}Site settings (ask a site admin){% endif %}.
     </p>
     {% endif %}
     <div style="display: flex; align-items: center; gap: 0.5rem;">
