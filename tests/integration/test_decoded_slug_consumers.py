@@ -193,11 +193,33 @@ def test_migration_makes_no_redirect_loops(
     assert list(got.values()) == [404, 404, 301, 301], got
 
 
-def test_undecodable_slugs_stay_distinct(site: Site, tmp_path: Path) -> None:
+def test_import_keeps_escapes_it_cannot_decode(
+    site: Site, file_db_session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    """Cut off by WordPress's length limit, or ASCII with another meaning."""
+    slugs = ["a%e3%81", "a%e3%82", "a%2fb"]
     export = _make_export(
-        tmp_path, [_item(post_id="1", slug="a%e3%81"), _item(post_id="2", slug="a%e3%82")]
+        tmp_path, [_item(post_id=str(n), slug=slug) for n, slug in enumerate(slugs, 1)]
     )
-    assert apply(export, site, {}).counts["posts"] == 2
+    assert apply(export, site, {}).counts["posts"] == 3
+    with file_db_session_factory() as db:
+        assert db.scalars(select(Post.slug).order_by(Post.id)).all() == slugs
+
+
+def test_import_lets_pages_under_other_parents_share_a_slug(
+    site: Site, file_db_session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    export = _make_export(
+        tmp_path,
+        [
+            _item(post_id="1", slug="about", post_type="page"),
+            _item(post_id="2", slug="team", post_type="page"),
+            _item(post_id="3", slug="team", post_type="page", parent="1"),
+        ],
+    )
+    apply(export, site, {})
+    with file_db_session_factory() as db:
+        assert db.scalars(select(Page.slug).where(Page.source_id == "3")).all() == ["team"]
 
 
 def test_reimport_checks_the_slug_under_a_new_parent(site: Site, tmp_path: Path) -> None:
