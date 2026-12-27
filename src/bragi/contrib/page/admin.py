@@ -2168,13 +2168,13 @@ def restore_page_revision(site_slug: str, page_id: int, rev_id: int) -> Response
     with SessionLocal() as db:
         site = resolve_site_or_abort(db, site_slug)
         require_role("editor", site.id)
-        page = db.get(Page, page_id)
-        if page is None or page.site_id != site.id:
-            abort(404)
-        # Rendering can be slow, so it happens before the lock. The stored
+        # Rendering can be slow, so it happens before the lock, reading only
+        # the revision: everything else is checked under the lock. The stored
         # HTML may date from an older renderer.
         revision = db.get(PageRevision, rev_id)
-        body_html = render_markdown(revision.body_markdown) if revision else ""
+        body_html = ""
+        if revision is not None and revision.page_id == page_id:
+            body_html = render_markdown(revision.body_markdown)
         # The slug check below is the only guard for root pages, so it
         # must hold the writer lock until the commit.
         lock_editor_write(db)

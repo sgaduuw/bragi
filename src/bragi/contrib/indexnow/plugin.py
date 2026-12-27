@@ -167,8 +167,8 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
     recrawl = _is_published(before) and (
         _declared(before) != _declared(after) or not _is_published(after)
     )
-    # Engines know the address the item had while published, not one it got
-    # in the same save as it was taken down.
+    # Engines know the address a post had while published, not one it got in
+    # the same save as it was taken down. Pages still ping their new address.
     old_slug = None if _is_published(after) else before.get("slug")
     _push_url_for_item(item, session, recrawl=recrawl, old_slug=old_slug)
 
@@ -176,8 +176,8 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
 @hookimpl
 def on_post_deleted(item: Any, session: Any) -> None:
     # Fires BEFORE the row is deleted, so url_for still works.
-    # No status filter: a deletion of any status wants the search
-    # engine to recrawl-and-confirm-404. (Draft deletions are
+    # No status filter, except that unlisted posts are noindex and so stay
+    # silent: a deletion wants the search engine to recrawl-and-confirm-404. (Draft deletions are
     # almost no-ops because the URL was never crawled in the first
     # place, but pinging is harmless and avoids a stale-cache edge
     # case if a draft was ever briefly published.)

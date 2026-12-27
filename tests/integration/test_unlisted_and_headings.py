@@ -6,7 +6,10 @@ from alembic.config import Config
 from bs4 import BeautifulSoup
 from sqlalchemy import select
 
+from bragi.contrib.page import admin as page_admin
+from bragi.contrib.post import admin as post_admin
 from bragi.core.models.indexnow_ping import IndexNowPing
+from bragi.core.models.page import Page
 from bragi.core.models.page_revision import PageRevision
 from bragi.core.models.post import Post
 from bragi.core.models.post_revision import PostRevision
@@ -111,3 +114,43 @@ def test_unlisting_with_a_new_slug_pings_the_address_engines_know(editor, db_ses
         urls = list(db.scalars(select(IndexNowPing.url)))
     assert not [u for u in urls if "secret-address" in u], urls
     assert [u for u in urls if f"/{old_slug}/" in u], urls
+
+
+@pytest.mark.parametrize("editor", ["posts"], indirect=True)
+def test_unlisting_with_a_new_slug_keeps_the_dated_permalink(editor, db_session_factory):
+    client, root, form, model, item_id = editor
+    with db_session_factory() as db:
+        post = db.get(Post, item_id)
+        post.noindex, post.canonical_url = False, None
+        old_slug = post.slug
+        site = db.get(Site, post.site_id)
+        site.extra_settings = {**(site.extra_settings or {}), "indexnow_key": "a" * 32}
+        index = db.scalars(select(Page).where(Page.kind == "post_index")).one()
+        index.extra_settings = {**(index.extra_settings or {}), "permalink_style": "year_month"}
+        db.commit()
+    data = dict(form(), slug="secret-address", status="unlisted")
+    assert client.post(root + "/edit", data=data).status_code == 302
+    with db_session_factory() as db:
+        urls = list(db.scalars(select(IndexNowPing.url)))
+    assert urls == [f"https://blog.example.com/posts/2024/06/{old_slug}/"]
+
+
+def test_foreign_revision_is_not_rendered(editor, db_session_factory, monkeypatch):
+    client, root, form, model, item_id = editor
+    rev_model, key = (PostRevision, "post_id") if model is Post else (PageRevision, "page_id")
+    module = post_admin if model is Post else page_admin
+    with db_session_factory() as db:
+        it = db.get(model, item_id)
+        other = model(site_id=it.site_id, author_id=it.author_id, slug="o", title="o")
+        db.add(other)
+        db.flush()
+        rev = rev_model(**{key: other.id}, slug="o", title="o", status="draft", body_markdown="F")
+        db.add(rev)
+        db.commit()
+        rid = rev.id
+    seen = []
+    monkeypatch.setattr(module, "render_markdown", lambda t, *a, **k: seen.append(t) or "")
+    tok = {"_csrf_token": csrf_token(client, path=root + "/edit")}
+    refused = client.post(f"{root}/revisions/{rid}/restore", data=tok)
+    assert refused.location.endswith("/revisions")
+    assert seen == []

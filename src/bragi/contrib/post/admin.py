@@ -1886,16 +1886,14 @@ def restore_revision(site_slug: str, post_id: int, rev_id: int) -> ResponseRetur
     after capturing the now-current state as a fresh revision so
     the restore is itself undoable."""
     with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        post = db.get(Post, post_id)
-        if post is None or post.site_id != site.id:
-            abort(404)
-        if not _can_view_post(post):
-            abort(403)
-        # Rendering can be slow, so it happens before the lock. The stored
+        resolve_site_or_abort(db, site_slug)
+        # Rendering can be slow, so it happens before the lock, reading only
+        # the revision: everything else is checked under the lock. The stored
         # HTML may date from an older renderer.
         revision = db.get(PostRevision, rev_id)
-        body_html = render_markdown(revision.body_markdown) if revision else ""
+        body_html = ""
+        if revision is not None and revision.post_id == post_id:
+            body_html = render_markdown(revision.body_markdown)
         # Read hook state under the same writer lock as scheduled publication.
         lock_editor_write(db)
         site = resolve_site_or_abort(db, site_slug)

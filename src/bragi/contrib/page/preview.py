@@ -254,7 +254,7 @@ class PostPreviewView:
       `body_excerpt`, `meta_title`, `meta_description`, `canonical_url`,
       `noindex`, `featured_image_id`, `is_pinned`, `pinned_until`, `tags`)
       from the **working copy**, so the preview shows the staged edits; and
-    - **identity + URL** (`id`, `site_id`, `slug`, `author_id`,
+    - **identity + URL** (`id`, `site_id`, `slug`, `author_id`, `status`,
       `published_at`, `updated_at`, `featured_image`) from the **live
       post**, so the preview renders at the live post's canonical URL with
       its real author byline, publish date, and the live featured-image
