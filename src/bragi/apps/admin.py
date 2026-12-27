@@ -353,9 +353,12 @@ def create_admin_app() -> Flask:
     @app.context_processor
     def _inject_admin_context() -> dict[str, object]:
         site = getattr(g, "current_site", None)
-        visible_nav = [
-            i for i in registry.admin_nav if permission_allows(getattr(i, "permission", None), site)
-        ]
+        # Resolved once per distinct permission: each role check costs two
+        # queries, and this runs for every render including htmx cells.
+        allowed = {
+            p: permission_allows(p, site) for p in {i.permission for i in registry.admin_nav}
+        }
+        visible_nav = [i for i in registry.admin_nav if allowed[i.permission]]
         sorted_nav = sorted(visible_nav, key=lambda i: (i.section, i.weight))
         # P2: nav items split by scope. `global_nav_items` always
         # show in the chrome (Sites, Sessions, Audit, Account, ...).

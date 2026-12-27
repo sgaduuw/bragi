@@ -512,7 +512,16 @@ def list_posts(site_slug: str) -> ResponseReturnValue:
             .scalars()
             .all()
         )
-        working_copy_ids = _working_copy_post_ids(db, site.id)
+        # Empty below editor: the working-copy routes would refuse the link.
+        working_copy_ids = (
+            set(
+                db.scalars(
+                    select(PostWorkingCopy.post_id).where(PostWorkingCopy.site_id == site.id)
+                )
+            )
+            if has_role("editor", site.id)
+            else set()
+        )
     # htmx dispatch: return just the table partial for hx-get
     # refreshes; full page for cold loads (and crawlers).
     if wants_partial():
@@ -826,18 +835,6 @@ def edit_post(site_slug: str, post_id: int) -> ResponseReturnValue:
 # pin state, and tags-as-`tag_ids` (captured without writing the
 # `post_tags` junction; promote, Task 5c, writes the real rows).
 # ============================================================
-
-
-def _working_copy_post_ids(db: Session, site_id: int) -> set[int]:
-    """Post ids whose list row links to a working copy.
-
-    Empty below editor: the working-copy routes would refuse the link.
-    """
-    if not has_role("editor", site_id):
-        return set()
-    return set(
-        db.scalars(select(PostWorkingCopy.post_id).where(PostWorkingCopy.site_id == site_id))
-    )
 
 
 def _wc_for_post(db: Session, site_id: int, post_id: int) -> PostWorkingCopy | None:

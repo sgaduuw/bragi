@@ -613,8 +613,6 @@ def _render_page_form(
         metadata_unsaved=request.method == "POST",
         metadata_image_src=metadata_image_src(metadata.image_url) if metadata else None,
         edit_token=editor_token(page, existing_copy),
-        # Every working-copy route needs the editor role.
-        can_stage=has_role("editor", site.id),
         has_working_copy=existing_copy is not None,
         parents=parents,
         site=site,
@@ -788,7 +786,16 @@ def list_pages(site_slug: str) -> ResponseReturnValue:
             )
             for p in pages
         }
-        working_copy_ids = _working_copy_page_ids(db, site.id)
+        # Empty below editor: the working-copy routes would refuse the link.
+        working_copy_ids = (
+            set(
+                db.scalars(
+                    select(PageWorkingCopy.page_id).where(PageWorkingCopy.site_id == site.id)
+                )
+            )
+            if has_role("editor", site.id)
+            else set()
+        )
     if wants_partial():
         return render_template(
             "admin/_page_list_table.html",
@@ -1340,18 +1347,6 @@ def edit_page(site_slug: str, page_id: int) -> ResponseReturnValue:
 # stays untouched. Editing a working copy fires NO lifecycle hooks
 # (nothing is live) and never mutates the live `Page`.
 # ============================================================
-
-
-def _working_copy_page_ids(db: Session, site_id: int) -> set[int]:
-    """Page ids whose list row links to a working copy.
-
-    Empty below editor: the working-copy routes would refuse the link.
-    """
-    if not has_role("editor", site_id):
-        return set()
-    return set(
-        db.scalars(select(PageWorkingCopy.page_id).where(PageWorkingCopy.site_id == site_id))
-    )
 
 
 def _wc_for_page(db: Session, site_id: int, page_id: int) -> PageWorkingCopy | None:

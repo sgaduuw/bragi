@@ -13,11 +13,11 @@
   <a href="{{ url_for('internal_links_admin.backlinks', target_type='page', target_id=page.id) }}">Backlinks &raquo;</a>
   &middot; <a href="{{ url_for('page_admin.list_page_revisions', page_id=page.id) }}">Revisions &raquo;</a>
 </p>
-{% if can_stage and has_working_copy %}
+{% if has_working_copy %}
 <div class="banner banner--info">
   <p>
     <strong>This page has a working copy with staged edits.</strong>
-    This editor shows the live page, not those edits.
+    This editor does not show those edits.
     <a href="{{ url_for('page_admin.working_copy_editor', page_id=page.id) }}">Open the working copy &raquo;</a>
   </p>
 </div>
@@ -248,7 +248,7 @@
       It is automatically hidden from the navigation menu
       regardless of the checkbox below. To change this, edit
       the site's home-page setting in
-      {% if permission_allows('superuser', site) %}<a href="{{ url_for('site_admin.edit_site_current', site_slug=request.view_args['site_slug']) }}">Site settings</a>{% else %}Site settings (ask an administrator){% endif %}.
+      {% if permission_allows('superuser', site) %}<a href="{{ url_for('site_admin.edit_site_current', site_slug=request.view_args['site_slug']) }}">Site settings</a>{% else %}Site settings (ask a superuser){% endif %}.
     </p>
     {% endif %}
     <div style="display: flex; align-items: center; gap: 0.5rem;">
@@ -311,7 +311,7 @@
        SAME form with its own `formaction` carries the typed body/title/etc.
        to stage_page; a separate form (illegal to nest) would submit none of
        it. #}
-    {% if is_published_live and can_stage %}
+    {% if is_published_live %}
     <button type="submit" class="btn"
             {% if has_working_copy %}onclick="return confirm('Replace the existing working copy? The edits staged in it will be lost.');"{% endif %}
             formaction="{{ url_for('page_admin.stage_page', page_id=page.id) }}">
