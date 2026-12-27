@@ -68,5 +68,9 @@ def revalidate_by_content(response: Response, request: Request) -> Response:
     if response.status_code == 200 and response.mimetype == "text/html":
         # Weak, because a proxy may compress the body.
         response.add_etag(weak=True)
-        response.make_conditional(request)
+        etag = response.get_etag()[0]
+        # Not `make_conditional`: it also honours `If-Match`, which a weak
+        # ETag never satisfies, so anyone could get a 412 into a shared cache.
+        if etag and request.method in {"GET", "HEAD"} and request.if_none_match.contains_weak(etag):
+            response.status_code = 304
     return response

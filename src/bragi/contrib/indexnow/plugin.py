@@ -86,7 +86,7 @@ def _push_url_for_item(
         slug = before.get("slug", item.slug)
         path = post_url_for(site, slug, published_at=item.published_at, db=session)
     elif before and isinstance(item, Page):
-        # Inline edits cannot move a page, so their snapshots have no parent.
+        # Snapshots of edits that cannot move a page have no parent.
         path = page_path_preview(
             session,
             site=site,

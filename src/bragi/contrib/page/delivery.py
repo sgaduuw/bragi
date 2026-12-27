@@ -581,8 +581,7 @@ def show_page(slug_path: str) -> ResponseReturnValue:
     """Dispatch a request path through the page/post/tag rules.
 
     See module docstring for the full order. Each helper returns
-    either a full Response or
-    None to defer to the next branch.
+    either a full Response or None to defer to the next branch.
     """
     site = g.get("site")
     if site is None:

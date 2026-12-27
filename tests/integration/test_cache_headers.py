@@ -298,6 +298,16 @@ def test_changes_outside_the_page_date_reach_cached_pages(
 
 
 @pytest.mark.parametrize("path", HTML_PATHS)
+@pytest.mark.parametrize("own", [True, False])
+def test_if_match_gets_the_page(every_kind: Flask, path: str, own: bool) -> None:
+    """A 412 would carry the page's cache policy and end up in shared caches."""
+    client = every_kind.test_client()
+    host = {"Host": "blog.example.com"}
+    etag = client.get(path, headers=host).headers["ETag"] if own else '"nope"'
+    assert client.get(path, headers={**host, "If-Match": etag}).status_code == 200
+
+
+@pytest.mark.parametrize("path", HTML_PATHS)
 def test_a_date_alone_never_gets_a_304(every_kind: Flask, path: str) -> None:
     client = every_kind.test_client()
     host = {"Host": "blog.example.com"}

@@ -41,7 +41,7 @@ def test_apply_cache_policy_rejects_unknown_name() -> None:
 
 
 def test_downloads_are_not_read_to_hash_them() -> None:
-    """Attachments stream from disk and bring their own ETag."""
+    """Only HTML is hashed; reading a large file for it would be waste."""
 
     def body() -> Iterator[bytes]:
         raise AssertionError("body was read")
@@ -51,3 +51,12 @@ def test_downloads_are_not_read_to_hash_them() -> None:
     with app.test_request_context("/"):
         resp = app.response_class(body(), mimetype="image/png")
         assert "ETag" not in revalidate_by_content(resp, request).headers
+
+
+@pytest.mark.parametrize(
+    ("method", "status"), [("GET", 304), ("HEAD", 304), ("POST", 200), ("PUT", 200)]
+)
+def test_only_reads_get_a_304(method: str, status: int) -> None:
+    app = Flask(__name__)
+    with app.test_request_context("/", method=method, headers={"If-None-Match": "*"}):
+        assert revalidate_by_content(make_response("body"), request).status_code == status
