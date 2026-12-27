@@ -81,7 +81,9 @@ def test_every_builtin_theme_shows_the_links_once(
     site = db_session.execute(select(Site).where(Site.hostname == "t.example")).scalar_one()
     site.theme = theme
     db_session.commit()
-    html = delivery_app.test_client().get("/search/", headers={"Host": "t.example"}).data.decode()
+    response = delivery_app.test_client().get("/search", headers={"Host": "t.example"})
+    assert response.status_code == 200
+    html = response.data.decode()
     assert f"/theme/{theme}/static/theme.css" in html
     assert html.count('rel="me"') == 2
 

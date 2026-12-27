@@ -2166,6 +2166,15 @@ def show_page_revision(site_slug: str, page_id: int, rev_id: int) -> ResponseRet
 @bp.route("/<int:page_id>/revisions/<int:rev_id>/restore", methods=["POST"])
 def restore_page_revision(site_slug: str, page_id: int, rev_id: int) -> ResponseReturnValue:
     with SessionLocal() as db:
+        site = resolve_site_or_abort(db, site_slug)
+        require_role("editor", site.id)
+        page = db.get(Page, page_id)
+        if page is None or page.site_id != site.id:
+            abort(404)
+        # Rendering can be slow, so it happens before the lock. The stored
+        # HTML may date from an older renderer.
+        revision = db.get(PageRevision, rev_id)
+        body_html = render_markdown(revision.body_markdown) if revision else ""
         # The slug check below is the only guard for root pages, so it
         # must hold the writer lock until the commit.
         lock_editor_write(db)
@@ -2226,7 +2235,7 @@ def restore_page_revision(site_slug: str, page_id: int, rev_id: int) -> Response
         page.status = revision.status
         page.parent_id = restored_parent_id
         page.body_markdown = revision.body_markdown
-        page.body_html = revision.body_html
+        page.body_html = body_html
         page.body_excerpt = revision.body_excerpt
         page.meta_description = revision.meta_description
         page.featured_image_id = featured_image_id

@@ -227,7 +227,7 @@ def test_new_post_creates_row(admin_app: Flask, db_session_factory: sessionmaker
     with db_session_factory() as db:
         created = db.execute(select(Post).where(Post.slug == "brand-new")).scalar_one()
     assert created.title == "Brand New"
-    # Markdown actually rendered; the anchors transform tags h1 with an id.
+    # Markdown actually rendered; a `#` heading becomes h2 and gets an id.
     assert '<h2 id="hi">Hi</h2>' in created.body_html
 
 

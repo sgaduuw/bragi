@@ -307,6 +307,10 @@ class PostPreviewView:
         return self._live.author_id
 
     @property
+    def status(self) -> str:
+        return self._live.status
+
+    @property
     def published_at(self) -> Any:
         return self._live.published_at
 

@@ -38,10 +38,9 @@ class PostRevision(IdMixin, TimestampsMixin, Base):
 
     # Snapshot fields. Mirrors the subset of `Post` that an editor
     # would want to inspect or roll back to. Body is kept as
-    # markdown (source of truth) plus the cached HTML render, so a
-    # restore doesn't re-pay the render cost; if the render
-    # pipeline changes between save and restore, the admin can
-    # opt to re-render after restore through a normal save.
+    # markdown (source of truth) plus the HTML render of the time. A
+    # restore renders the markdown again, so content never goes back
+    # to the output of an older renderer.
     title: Mapped[str] = mapped_column(String(255))
     slug: Mapped[str] = mapped_column(String(255))
     status: Mapped[str] = mapped_column(String(16))

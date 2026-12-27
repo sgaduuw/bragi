@@ -135,7 +135,8 @@ posts without a time need a time entered, or cancellation to Draft.
   pronouns, bio, rel="me" links) surfaces as an h-card "About the
   author" aside below the body (per-site optional), and enriches the
   post's JSON-LD author. A table of contents auto-renders for multi-section posts
-  (h2 / h3 headings).
+  (h2 / h3 headings). A `#` heading in the body renders as h2, because
+  the title is the page's h1.
 - **Related posts at end of article.** Tag-overlap ranks
   same-site published posts ("more shared tags wins, recency
   ties"); rendered as a "You may also like" aside under the body.

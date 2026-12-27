@@ -9,10 +9,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from bragi.core.editor_state import fingerprint
 from bragi.core.models.page import Page
-from bragi.core.models.page_revision import PageRevision
 from bragi.core.models.page_working_copy import PageWorkingCopy
 from bragi.core.models.post import Post
-from bragi.core.models.post_revision import PostRevision
 from bragi.core.models.post_working_copy import PostWorkingCopy
 from bragi.core.models.user import User
 from tests.conftest import make_test_site
@@ -30,9 +28,9 @@ def test_stored_headings_are_demoted(
         db.add(user)
         db.flush()
         site = make_test_site(db, slug="t", hostname="t.example", title="T", owner_user_id=user.id)
-        for model, copy_model, revision_model, key in (
-            (Post, PostWorkingCopy, PostRevision, "post_id"),
-            (Page, PageWorkingCopy, PageRevision, "page_id"),
+        for model, copy_model, key in (
+            (Post, PostWorkingCopy, "post_id"),
+            (Page, PageWorkingCopy, "page_id"),
         ):
             plain = model(site_id=site.id, author_id=user.id, slug="plain", **text)
             staged = model(site_id=site.id, author_id=user.id, slug="staged", **text)
@@ -42,7 +40,6 @@ def test_stored_headings_are_demoted(
             if copy_model is PageWorkingCopy:
                 copy.kind = "static"
             db.add(copy)
-            db.add(revision_model(slug="plain", status="draft", **{key: plain.id}, **text))
         db.commit()
         # Read back: the fingerprint must match what the editor will load.
         db.expire_all()
@@ -59,13 +56,12 @@ def test_stored_headings_are_demoted(
     command.upgrade(config, "head")
 
     with file_db_session_factory() as db:
-        for model, copy_model, revision_model in (
-            (Post, PostWorkingCopy, PostRevision),
-            (Page, PageWorkingCopy, PageRevision),
+        for model, copy_model in (
+            (Post, PostWorkingCopy),
+            (Page, PageWorkingCopy),
         ):
             assert db.scalars(select(model.body_html).where(model.slug == "plain")).all() == [NEW]
             assert db.scalars(select(copy_model.body_html)).all() == [NEW]
-            assert db.scalars(select(revision_model.body_html)).all() == [NEW]
             # A staged copy can only be promoted while its live item is unchanged.
             staged = db.scalars(select(model).where(model.slug == "staged")).one()
             copy = db.scalars(select(copy_model)).one()
