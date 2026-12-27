@@ -36,9 +36,12 @@
               Unlink
             </button>
           </form>
-        {% else %}
-          <a class="btn"
-             href="{{ url_for(p.login_endpoint, mode='link', next=url_for('account_connections.list_connections')) }}">Link</a>
+        {% elif p.link_endpoint %}
+          <form method="post" action="{{ url_for(p.link_endpoint) }}"
+                style="display: inline; margin: 0;">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+            <button type="submit">Link</button>
+          </form>
         {% endif %}
       </td>
     </tr>

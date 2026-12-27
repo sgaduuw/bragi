@@ -443,8 +443,8 @@ turned out to be unmaintained and broken on Python 3.14 (it imports
 Two auth paths:
 
 - **GitHub OAuth** via Authlib. The author already has a GitHub
-  account; the GitHub identity becomes the canonical link to a
-  `User` row in bragi. Technically GitHub does OAuth 2.0 + a
+  account, and links it to an existing `User` row from the
+  Connections page. Technically GitHub does OAuth 2.0 + a
   `/user` API call rather than full OIDC, but Authlib abstracts
   this; a later swap to Authentik or Keycloak (real OIDC
   providers) is a config change, not a rewrite.
@@ -497,7 +497,7 @@ Retry-After before the credential check runs. Three decisions:
   "no throttle" rather than "global lockout."
 - **Counts only login-form failures.** `auth.login.failure` is also
   written by the change-password wrong-current-password path and the
-  GitHub OAuth email-collision path; counting those would let a
+  GitHub callback for unlinked accounts; counting those would let a
   logged-in operator fumbling their current password throttle their
   own logins. The count filters on the login form's own
   `reason == "invalid-credentials"`, so only genuine login-form
@@ -528,9 +528,9 @@ adding the two front-door pieces, with a few decisions worth recording.
   buttons and the Connections page read the registered
   `OAuthProviderSpec`s from the registry and render whatever is
   present, so a future Authentik/Keycloak/Google provider lights up the
-  same UI with no template change. Two fields were added to the spec to
-  make that possible: `login_endpoint` (so the UI can `url_for` the
-  provider's start route without knowing its name) and `is_configured`
+  same UI with no template change. Three fields on the spec make
+  that possible: `login_endpoint` and `link_endpoint` (so the UI can
+  `url_for` the provider's routes without knowing its name) and `is_configured`
   (so an unconfigured provider, whose login route 503s, is not offered
   as a button).
 - **No auto-link by email, ever, resolved via an explicit link flow.**
@@ -539,12 +539,21 @@ adding the two front-door pieces, with a few decisions worth recording.
   SEC-H1 admin-takeover primitive). That left a dead-end: an operator
   whose GitHub email matched their local account could never combine
   the two. The Connections page is the sanctioned path: log in with
-  your password, then link GitHub. The link intent is carried in the
-  *session* (set only when a real user starts it), never a query param,
-  so a crafted `?mode=link` callback can't silently attach an identity
-  to someone. Linking refuses an identity already owned by a different
+  your password, then link GitHub. Linking starts with a POST,
+  so another site can't start it, and the route is not public, so a user
+  who still has to change a temporary password can't use it to get
+  around that. The OAuth state carries the purpose and the user who
+  started, because a flag in the session mixed up tabs and users.
+  Linking refuses an identity already owned by a different
   bragi user (the `(provider, provider_user_id)` unique key is the
   guard).
+- **GitHub sign-in never creates a user.** Anyone can have a GitHub
+  account, so creating a user on first sign-in made the admin open to
+  registration. Only a GitHub account linked from Connections can sign
+  in, and only while its user is active. This went unnoticed because
+  sign-in never worked before 1.56.0: Authlib was not bound to the app,
+  and every test replaced the Authlib client. The round-trip tests in
+  `test_auth_github.py` now run the real one.
 - **Unlink can't lock you out.** Removing an identity is refused when it
   would leave the user with no password and no other identity. The last
   remaining sign-in method is always protected; the button is disabled

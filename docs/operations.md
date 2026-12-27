@@ -69,6 +69,21 @@ to port 8001 and the public site's hostname to port 8002 through your TLS
 reverse proxy. In the admin, create pages and configure a post-index page
 before publishing posts.
 
+### Sign in with GitHub (optional)
+
+1. Register an OAuth app under GitHub's developer settings, with
+   `https://<your admin hostname>/auth/github/callback` as the callback URL.
+2. Set `BRAGI_GITHUB_CLIENT_ID` and `BRAGI_GITHUB_CLIENT_SECRET` on the admin
+   service and restart it.
+3. Sign in with your password, open **Connections** in the account menu, and
+   link your GitHub account.
+
+After that you can use **Sign in with GitHub** on the login page. It works
+only for GitHub accounts linked this way. It never creates a user.
+
+Resetting a password does not unlink GitHub. If someone else may have had
+access to an account, sign in as that user and check **Connections** too.
+
 ## Proxy and security settings
 
 `BRAGI_ENV=production` (set on both web services in the example
