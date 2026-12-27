@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Any
+from urllib.parse import quote
 
 from flask import (
     Blueprint,
@@ -739,11 +740,13 @@ def _in_tree_order(pages: Sequence[Page]) -> list[tuple[Page, int]]:
     children: dict[int | None, list[Page]] = {}
     for page in ordered:
         children.setdefault(page.parent_id, []).append(page)
+    ids = {page.id for page in ordered}
+    roots = [page for page in ordered if page.parent_id not in ids]
     rows: list[tuple[Page, int]] = []
     seen: set[int] = set()
     # Pages in a parent loop hang below no root page. The second pass lists
     # them anyway: this is where someone would look to repair them.
-    for start in [*children.get(None, []), *ordered]:
+    for start in [*roots, *ordered]:
         stack = [(start, 0)]
         while stack:
             page, depth = stack.pop()
@@ -759,6 +762,8 @@ def _reachable_ids(site: Site, tree: list[tuple[Page, int]]) -> set[int]:
     """Ids of the pages visitors can open, as `published_page_at` decides it.
 
     Works on the loaded tree, so a long list does not need queries per page.
+    Does not know about addresses another route answers first, such as a page
+    "2" below a page "page".
     """
     oldest_root: dict[str, int] = {}
     for page, _ in tree:
@@ -766,9 +771,10 @@ def _reachable_ids(site: Site, tree: list[tuple[Page, int]]) -> set[int]:
             oldest_root[page.slug] = min(page.id, oldest_root.get(page.slug, page.id))
     reachable: set[int] = set()
     for page, _ in tree:
-        if page.status == PageStatus.PUBLISHED and (
-            page.parent_id in reachable or oldest_root.get(page.slug) == page.id
-        ):
+        # A slug with a slash never matches: delivery splits the address there.
+        if page.status != PageStatus.PUBLISHED or "/" in page.slug:
+            continue
+        if page.parent_id in reachable or oldest_root.get(page.slug) == page.id:
             reachable.add(page.id)
     # The home page is served at "/" whatever its parents are.
     return reachable | {
@@ -836,7 +842,10 @@ def list_pages(site_slug: str) -> ResponseReturnValue:
         # delivery answers only for active sites.
         origin = (settings.delivery_base_url or site.canonical_url or "").rstrip("/")
         public_urls = (
-            {page_id: origin + paths[page_id] for page_id in _reachable_ids(site, tree) & {*paths}}
+            {
+                page_id: origin + quote(paths[page_id])
+                for page_id in _reachable_ids(site, tree) & {*paths}
+            }
             if origin and site.active
             else {}
         )

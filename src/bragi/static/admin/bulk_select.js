@@ -89,7 +89,7 @@
     enterBtn.addEventListener("click", enterMode);
     cancelBtn.addEventListener("click", exitMode);
 
-    // Event-delegated change tracking so htmx swaps survive. Header
+    // Event-delegated change tracking. Header
     // toggles all visible rows; rows feed back into the header's
     // indeterminate / fully-checked state via updateCount().
     wrapper.addEventListener("change", function (evt) {

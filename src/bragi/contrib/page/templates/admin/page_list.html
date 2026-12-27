@@ -75,7 +75,8 @@
             <a href="{{ public_url }}" target="_blank" rel="noopener">View on site</a>
             {% endif %}
             {% if is_editor %}
-            {% if not is_home %}
+            {# Changing the live page would block publishing its staged edits. #}
+            {% if not is_home and page.id not in staged_ids %}
             <form method="post" action="{{ url_for('page_admin.nav_toggle', page_id=page.id, **list_args) }}">
               <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
               <button type="submit">{{ 'Hide from menu' if page.show_in_nav else 'Show in menu' }}</button>

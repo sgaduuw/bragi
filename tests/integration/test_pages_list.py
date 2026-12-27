@@ -16,7 +16,7 @@ from bragi.core.models.page import Page
 from bragi.core.models.page_working_copy import PageWorkingCopy
 from bragi.core.models.site import Site
 from bragi.settings import settings
-from tests.conftest import csrf_token
+from tests.conftest import csrf_token, save_page
 from tests.integration import test_admin_link_permissions as links
 
 admin_app = links.admin_app
@@ -185,6 +185,7 @@ def test_tabs_count_and_filter(client: FlaskClient, pages: dict[str, Page]) -> N
         ("?q=TEA", ["Team"]),
         ("?q=%20lead%20", ["Lead"]),
         ("?q=CAF%C3%89", ["Bistro"]),
+        ("?q=bistro", ["Bistro"]),
         ("?q=%25", []),
         ("?q=l&status=draft", ["Plan"]),
         ("?q=" + "x" * 60_000, []),
@@ -230,10 +231,13 @@ def test_view_on_site_is_offered_exactly_where_the_page_is_served(
     client: FlaskClient, db_session: Session, pages: dict[str, Page], home: str
 ) -> None:
     """The list decides this from the tree; ask delivery itself. "Twin" sits
-    at the address of an older page. "Step" has a draft parent, so it is
+    at the address of an older page, "Heir" at that of an older draft. "Step"
+    has a draft parent, so it is
     reachable only as the home page."""
     pages["twin"] = _add(db_session, "zoo", title="Twin")
     pages["below"] = _add(db_session, "below", pages["twin"])
+    pages["heir"] = _add(db_session, "plan", title="Heir")
+    pages["note"] = _add(db_session, "note", pages["about"], status="draft")
     site = db_session.execute(select(Site).where(Site.slug == "blog")).scalar_one()
     site.home_page_id = pages[home].id
     for page in pages.values():
@@ -259,7 +263,8 @@ def test_view_on_site_is_offered_exactly_where_the_page_is_served(
             served.add(page.title)
             assert links_.get(page.title) == HOST + path
     assert set(links_) == served
-    assert "Twin" not in served and "Below" not in served
+    assert "Heir" in served
+    assert not {"Twin", "Below", "Note"} & served
 
 
 @pytest.mark.parametrize("change", ["inactive", "no address"])
@@ -370,6 +375,82 @@ def test_actions_return_to_the_same_view(
     assert resp.status_code == 302 and resp.location == URL + view
     remaining = select(func.count()).select_from(Page).where(Page.site_id == pages["about"].site_id)
     assert db_session.scalar(remaining) == 7
+
+
+def test_empty_filters_are_hidden_unless_in_use(
+    client: FlaskClient, pages: dict[str, Page]
+) -> None:
+    def labels(query: str) -> list[str]:
+        return [a.get_text(" ", strip=True) for a in _soup(client, query).select(".list-tabs a")]
+
+    assert labels("?q=zoo") == ["All 1", "Published 1"]
+    assert labels("?q=zoo&status=draft") == ["All 1", "Published 1", "Drafts 0"]
+
+
+def test_menu_toggle_tells_plugins_the_cache_and_the_audit_log(
+    admin_app: Flask,
+    client: FlaskClient,
+    pages: dict[str, Page],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    updates: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    purged: list[tuple[str, str]] = []
+    audited: list[dict[str, Any]] = []
+    hook = admin_app.extensions["plugin_manager"].hook
+    monkeypatch.setattr(
+        hook,
+        "on_post_updated",
+        lambda item, before, after, session: updates.append((before, after)),
+    )
+    monkeypatch.setattr(hook, "on_cache_purge", lambda scope, key: purged.append((scope, key)))
+    monkeypatch.setattr("bragi.contrib.page.admin.audit", lambda action, **kw: audited.append(kw))
+    page_id = pages["zoo"].id
+    client.post(f"{URL}{page_id}/nav-toggle", data={"_csrf_token": csrf_token(client)})
+    [(before, after)] = updates
+    assert (before["show_in_nav"], after["show_in_nav"]) == (True, False)
+    assert before | {"show_in_nav": False} == after
+    assert purged == [("page", str(page_id))]
+    assert [(a["target_id"], a["extra"]["after"]) for a in audited] == [(page_id, False)]
+
+
+def test_no_menu_toggle_beside_staged_edits(client: FlaskClient, pages: dict[str, Page]) -> None:
+    """Changing the live page would stop the staged edits from being published."""
+    soup = _soup(client)
+    assert "Hide from menu" in _row(soup, pages["about"]).get_text()
+    assert "Hide from menu" not in _row(soup, pages["team"]).get_text()
+
+
+def test_the_editor_saves_the_menu_position(
+    client: FlaskClient, db_session: Session, pages: dict[str, Page]
+) -> None:
+    assert save_page(client, pages["zoo"].id, menu_order="7").status_code == 302
+    db_session.expire_all()
+    assert pages["zoo"].menu_order == 7
+
+
+@pytest.mark.parametrize("slug", ["what?", "a#b", "50%25", "a/b", "caf\u00e9"])
+def test_view_link_opens_a_page_with_an_unusual_slug(
+    client: FlaskClient, db_session: Session, pages: dict[str, Page], slug: str
+) -> None:
+    _add(db_session, slug, title="Probe", body_html="<p>marker-probe-</p>")
+    link = _view_links(_soup(client)).get("Probe")
+    if slug == "a/b":  # No address reaches it.
+        assert link is None
+        return
+    assert link is not None
+    path = link.removeprefix(HOST).partition("#")[0]
+    resp = create_delivery_app().test_client().get(path, base_url=HOST)
+    assert resp.status_code == 200 and "marker-probe-" in resp.text
+
+
+def test_children_stay_below_a_page_whose_parent_is_not_on_this_site(
+    client: FlaskClient, db_session: Session, pages: dict[str, Page]
+) -> None:
+    foreign = db_session.scalars(select(Page).where(Page.slug == "foreign")).one()
+    orphan = _add(db_session, "zz-orphan", foreign)
+    _add(db_session, "aa-kid", orphan)
+    rows = _rows(_soup(client))
+    assert rows[rows.index(("Zz-Orphan", 0)) + 1] == ("Aa-Kid", 1)
 
 
 def test_an_empty_site_invites_a_first_page(client: FlaskClient) -> None:
