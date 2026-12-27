@@ -1890,6 +1890,19 @@ def restore_revision(site_slug: str, post_id: int, rev_id: int) -> ResponseRetur
         if revision is None or revision.post_id != post.id:
             flash("Revision not found.", "error")
             return redirect(url_for("post_admin.list_revisions", post_id=post.id))
+        # Another post may have taken the slug since this revision was
+        # captured. Refuse before the snapshot, so nothing is written.
+        if db.scalar(
+            select(Post.id).where(
+                Post.site_id == site.id, Post.slug == revision.slug, Post.id != post.id
+            )
+        ):
+            flash(
+                f"Cannot restore this revision: another post now uses the slug "
+                f"{revision.slug!r}. Change that post's slug first.",
+                "error",
+            )
+            return redirect(url_for("post_admin.list_revisions", post_id=post.id))
 
         editor_user_id = int(session["user_id"])
         _snapshot_post(db, post, editor_user_id=editor_user_id)

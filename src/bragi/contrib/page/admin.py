@@ -415,7 +415,8 @@ def _slug_in_use(
     )
     if exclude_page_id is not None:
         stmt = stmt.where(Page.id != exclude_page_id)
-    return db.execute(stmt).scalar_one_or_none() is not None  # type: ignore[attr-defined]
+    # Not scalar_one_or_none: existing root pages can already share a slug.
+    return db.execute(stmt).first() is not None  # type: ignore[attr-defined]
 
 
 def _snapshot_page(
@@ -2127,6 +2128,9 @@ def show_page_revision(site_slug: str, page_id: int, rev_id: int) -> ResponseRet
 @bp.route("/<int:page_id>/revisions/<int:rev_id>/restore", methods=["POST"])
 def restore_page_revision(site_slug: str, page_id: int, rev_id: int) -> ResponseReturnValue:
     with SessionLocal() as db:
+        # The slug check below is the only guard for root pages, so it
+        # must hold the writer lock until the commit.
+        lock_editor_write(db)
         site = resolve_site_or_abort(db, site_slug)
         require_role("editor", site.id)
         page = db.get(Page, page_id)
@@ -2152,6 +2156,15 @@ def restore_page_revision(site_slug: str, page_id: int, rev_id: int) -> Response
                 f"Cannot restore this revision: {parent_err} "
                 f"(captured `parent_id={revision.parent_id}` no longer points "
                 "at a page on this site).",
+                "error",
+            )
+            return redirect(url_for("page_admin.list_page_revisions", page_id=page.id))
+        if _slug_in_use(
+            db, page.site_id, restored_parent_id, revision.slug, exclude_page_id=page.id
+        ):
+            flash(
+                f"Cannot restore this revision: another page under the same parent now "
+                f"uses the slug {revision.slug!r}. Change that page's slug first.",
                 "error",
             )
             return redirect(url_for("page_admin.list_page_revisions", page_id=page.id))
