@@ -32,18 +32,19 @@ from bragi.api import SiteSetting, hookimpl
 from bragi.contrib.indexnow.cli import indexnow_group
 from bragi.contrib.indexnow.views import bp as indexnow_bp
 from bragi.core.models.indexnow_ping import IndexNowPing
+from bragi.core.models.page import Page
 from bragi.core.models.post import Post
 from bragi.core.models.site import Site
 from bragi.core.seo import indexable_url
 from bragi.core.time import naive_utcnow
-from bragi.core.url import post_url_for
+from bragi.core.url import page_path_preview, post_url_for
 from bragi.settings import settings
 
 LOG = logging.getLogger(__name__)
 
 
 def _push_url_for_item(
-    item: Any, session: Any, *, recrawl: bool = False, old_slug: str | None = None
+    item: Any, session: Any, *, recrawl: bool = False, before: dict[str, Any] | None = None
 ) -> None:
     """Resolve site + URL + key, then enqueue a debounced ping on
     the supplied session.
@@ -51,10 +52,10 @@ def _push_url_for_item(
     Only indexable URLs are pushed, unless `recrawl` says the engine
     may hold a copy that just went stale (unpublished, or newly
     noindex / canonical elsewhere) and must fetch it again to
-    find out. `old_slug` pushes a post's previous address instead of
-    its current one. Quiet on every miss path so a missing key,
-    a missing site, or a missing content-type spec never raises into
-    the calling lifecycle hook."""
+    find out. `before` pushes the address the item had at that
+    snapshot instead of its current one. Quiet on every miss path so
+    a missing key, a missing site, or a missing content-type spec
+    never raises into the calling lifecycle hook."""
     site_id = getattr(item, "site_id", None)
     if not isinstance(site_id, int):
         return
@@ -81,8 +82,18 @@ def _push_url_for_item(
     except Exception as exc:  # noqa: BLE001 -- url_for is plugin-defined
         LOG.warning("IndexNow: url_for failed for %r: %s", item, exc)
         return
-    if old_slug and isinstance(item, Post):
-        path = post_url_for(site, old_slug, published_at=item.published_at, db=session)
+    if before and isinstance(item, Post):
+        slug = before.get("slug", item.slug)
+        path = post_url_for(site, slug, published_at=item.published_at, db=session)
+    elif before and isinstance(item, Page):
+        # Snapshots of edits that cannot move a page have no parent.
+        path = page_path_preview(
+            session,
+            site=site,
+            parent_id=before.get("parent_id", item.parent_id),
+            slug=before.get("slug", item.slug),
+            page_id=item.id,
+        )
     if path is None:
         # No public URL on this site (e.g. a post when the site
         # has no POST_INDEX page). Nothing to enqueue.
@@ -167,10 +178,10 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
     recrawl = _is_published(before) and (
         _declared(before) != _declared(after) or not _is_published(after)
     )
-    # Engines know the address a post had while published, not one it got in
-    # the same save as it was taken down. Pages still ping their new address.
-    old_slug = None if _is_published(after) else before.get("slug")
-    _push_url_for_item(item, session, recrawl=recrawl, old_slug=old_slug)
+    # Engines know the address the item had while published, not one it got
+    # in the same save as it was taken down.
+    left = None if _is_published(after) else before
+    _push_url_for_item(item, session, recrawl=recrawl, before=left)
 
 
 @hookimpl

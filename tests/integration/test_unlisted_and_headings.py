@@ -135,6 +135,62 @@ def test_unlisting_with_a_new_slug_keeps_the_dated_permalink(editor, db_session_
     assert urls == [f"https://blog.example.com/posts/2024/06/{old_slug}/"]
 
 
+@pytest.mark.parametrize("editor", ["pages"], indirect=True)
+@pytest.mark.parametrize("change", ["slug", "parent", "both", "home"])
+def test_unpublishing_a_page_pings_the_address_it_leaves(editor, db_session_factory, change):
+    client, root, form, model, item_id = editor
+    with db_session_factory() as db:
+        page = db.get(Page, item_id)
+        page.noindex, page.canonical_url = False, None
+        site = db.get(Site, page.site_id)
+        site.extra_settings = {**(site.extra_settings or {}), "indexnow_key": "a" * 32}
+        parents = [
+            Page(site_id=site.id, author_id=page.author_id, slug=s, title=s, status="published")
+            for s in ("old-parent", "new-parent")
+        ]
+        db.add_all(parents)
+        db.flush()
+        page.parent_id, new_parent_id = parents[0].id, parents[1].id
+        if change == "home":
+            site.home_page_id = item_id
+        db.commit()
+        old_parent_id = page.parent_id
+    slug = "original" if change == "parent" else "never-public"
+    parent_id = new_parent_id if change in ("parent", "both") else old_parent_id
+    data = dict(form(), slug=slug, parent_id=str(parent_id), status="draft")
+    assert client.post(root + "/edit", data=data).status_code == 302
+    with db_session_factory() as db:
+        page = db.get(Page, item_id)
+        assert (page.status, page.slug, page.parent_id) == ("draft", slug, parent_id)
+        urls = list(db.scalars(select(IndexNowPing.url)))
+    path = "/" if change == "home" else "/old-parent/original/"
+    assert urls == [f"https://blog.example.com{path}"]
+
+
+@pytest.mark.parametrize("editor", ["pages"], indirect=True)
+def test_unpublishing_a_nested_page_from_the_list_pings_its_address(editor, db_session_factory):
+    """The list's snapshot has no parent, which must not read as a root page."""
+    client, root, form, model, item_id = editor
+    with db_session_factory() as db:
+        page = db.get(Page, item_id)
+        page.noindex, page.canonical_url = False, None
+        site = db.get(Site, page.site_id)
+        site.extra_settings = {**(site.extra_settings or {}), "indexnow_key": "a" * 32}
+        parent = Page(
+            site_id=site.id, author_id=page.author_id, slug="up", title="Up", status="published"
+        )
+        db.add(parent)
+        db.flush()
+        page.parent_id = parent.id
+        db.commit()
+    data = {"_csrf_token": csrf_token(client, path=root + "/edit"), "status": "draft"}
+    assert client.patch(root + "/patch/status", data=data).status_code == 200
+    with db_session_factory() as db:
+        assert list(db.scalars(select(IndexNowPing.url))) == [
+            "https://blog.example.com/up/original/"
+        ]
+
+
 def test_foreign_revision_is_not_rendered(editor, db_session_factory, monkeypatch):
     client, root, form, model, item_id = editor
     rev_model, key = (PostRevision, "post_id") if model is Post else (PageRevision, "page_id")

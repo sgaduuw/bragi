@@ -26,14 +26,11 @@ from bragi.api import (
     hookimpl,
 )
 from bragi.contrib.page.admin import bp as page_admin_bp
+from bragi.contrib.page.delivery import bp as page_delivery_bp
 from bragi.contrib.page.delivery import (
-    PAGE_ETAG_VERSION,
-    _render_profile_page,
     render_or_redirect_post_index,
     render_post_index_page,
 )
-from bragi.contrib.page.delivery import bp as page_delivery_bp
-from bragi.core.cache import attach_validators, etag_for, fold_site_mtime, maybe_304
 from bragi.core.db import SessionLocal
 from bragi.core.models.page import Page, PageKind, PageStatus
 from bragi.core.models.site import Site
@@ -108,9 +105,8 @@ def _render_page(page: Any, _request: Any) -> str:
 
     STATIC pages render the regular page template. POST_INDEX
     pages render the listing template via the dispatcher's helper
-    (which queries posts and applies cache validators), then we
-    drop the validators and return the body string per the
-    `ContentTypeSpec.render` contract (callers attach their own).
+    (which queries posts), then we return the body string per the
+    `ContentTypeSpec.render` contract.
     RESUME pages render the structured resume template with inline
     microdata and a JSON-LD block.
     """
@@ -316,9 +312,7 @@ def resolve_home(site: Any) -> Response | None:
     - `home_page_id IS NULL`,
     - the referenced page is missing, draft, archived, or on
       another site (defensive: the FK can't enforce same-site),
-    so the next resolve_home impl gets a turn. The conditional-GET
-    headers are computed inside the renderer (handles both STATIC
-    and POST_INDEX kinds).
+    so the next resolve_home impl gets a turn.
     """
     home_page_id = getattr(site, "home_page_id", None)
     if home_page_id is None:
@@ -331,33 +325,15 @@ def resolve_home(site: Any) -> Response | None:
             return None
         if page.status != PageStatus.PUBLISHED:
             return None
-        # The POST_INDEX render path constructs its own Response
-        # (it needs pagination + post-listing state in the
-        # validators). The STATIC path goes through the Spec for
-        # symmetry with the dispatcher.
+        # The POST_INDEX render path constructs its own Response,
+        # because it needs pagination. The other kinds go through the
+        # Spec for symmetry with the dispatcher.
         if page.kind == PageKind.POST_INDEX:
             db.expunge(page)
             return render_or_redirect_post_index(site, page)
-        if page.kind == PageKind.PROFILE:
-            # Same author-aware validator as the slug-path dispatcher, so a
-            # profile edit busts the home cache too (a PROFILE page is a
-            # plausible personal-site home).
-            db.expunge(page)
-            return _render_profile_page(page)
-        # Fold the site mtime like the slug-path static renderer, so a site
-        # settings / title / theme / nav change busts the home cache too (the
-        # home page is the most-visited URL). See core.cache.fold_site_mtime.
-        last_modified = fold_site_mtime(page.updated_at)
-        etag = etag_for("page", f"{PAGE_ETAG_VERSION}|{page.id}", last_modified)
-        not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
-        if not_modified is not None:
-            return not_modified
         registry = current_app.extensions["registry"]
         spec = registry.content_type("page")
-        body = spec.render(page, request)
-        response = make_response(body)
-        attach_validators(response, etag=etag, last_modified=last_modified)
-        return response
+        return make_response(spec.render(page, request))
 
 
 @hookimpl

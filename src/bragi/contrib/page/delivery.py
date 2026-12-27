@@ -30,7 +30,6 @@ similarly invisible to the dispatcher.
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any, cast
 
 from flask import (
@@ -53,7 +52,6 @@ from bragi.contrib.page.archive import (
     render_archive_year,
 )
 from bragi.contrib.page.listing import listing_head
-from bragi.core.cache import attach_validators, etag_for, fold_site_mtime, maybe_304
 from bragi.core.db import SessionLocal
 from bragi.core.feed import build_atom_feed
 from bragi.core.models.page import Page, PageKind
@@ -65,7 +63,6 @@ from bragi.core.seo import effective_metadata
 from bragi.core.time import naive_utcnow
 from bragi.core.url import (
     archive_url_for,
-    author_profile_page_for,
     page_url_for,
     permalink_depth,
     permalink_style_for,
@@ -77,9 +74,6 @@ from bragi.core.url import (
 )
 
 DEFAULT_POSTS_PER_PAGE = 10
-
-# Bump when the page, profile or resume markup changes shape, like ARCHIVE_ETAG_VERSION.
-PAGE_ETAG_VERSION = "v2"
 
 DEFAULT_PINNED_AUTOADVANCE_SECONDS = 7
 
@@ -133,46 +127,10 @@ def _posts_per_page(site: Site) -> int:
     return n if n > 0 else DEFAULT_POSTS_PER_PAGE
 
 
-def _render_static_page(page: Page) -> Response:
-    """Render a STATIC page using the page content-type Spec."""
-    last_modified = fold_site_mtime(page.updated_at)
-    etag = etag_for("page", f"{PAGE_ETAG_VERSION}|{page.id}", last_modified)
-    not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
-    if not_modified is not None:
-        return not_modified
-    registry = current_app.extensions["registry"]
-    spec = registry.content_type("page")
-    body = cast(str, spec.render(page, request))
-    response = make_response(body)
-    attach_validators(response, etag=etag, last_modified=last_modified)
-    return response
-
-
-def _render_profile_page(page: Page) -> Response:
-    """Render a PROFILE page with an author-aware cache validator.
-
-    A profile page's content is the *author's* profile, which changes
-    independently of the page row, so the last-modified spans both: an
-    edit to the author's profile must bust the cache even when the page
-    itself is untouched.
-    """
-    last_modified: datetime | None = page.updated_at
-    with SessionLocal() as db:
-        if page.author_id:
-            author = db.get(User, page.author_id)
-            if author is not None and author.updated_at is not None:
-                last_modified = max(page.updated_at, author.updated_at)
-    last_modified = fold_site_mtime(last_modified)
-    etag = etag_for("profile", f"{PAGE_ETAG_VERSION}|{page.id}", last_modified)
-    not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
-    if not_modified is not None:
-        return not_modified
-    registry = current_app.extensions["registry"]
-    spec = registry.content_type("page")
-    body = cast(str, spec.render(page, request))
-    response = make_response(body)
-    attach_validators(response, etag=etag, last_modified=last_modified)
-    return response
+def _render_page(page: Page) -> Response:
+    """Render a page through the page content-type Spec."""
+    spec = current_app.extensions["registry"].content_type("page")
+    return make_response(cast(str, spec.render(page, request)))
 
 
 def _paginated_index_url(index_base: str, page_n: int) -> str:
@@ -249,28 +207,6 @@ def render_post_index_page(site: Site, page: Page, page_n: int = 1) -> Response:
             .all()
         )
 
-        # ETag inputs include pinned_posts' updated_at (they're rendered
-        # on page 1) plus a minute-truncated min(pinned_until) so the
-        # cached response invalidates when an expiry passes.
-        candidates = [p.updated_at for p in posts] + [page.updated_at]
-        candidates.extend(p.updated_at for p in pinned_posts)
-        last_modified = fold_site_mtime(max(candidates))
-
-        expiry_key = ""
-        pinned_with_expiry = [p.pinned_until for p in pinned_posts if p.pinned_until]
-        if pinned_with_expiry:
-            min_exp = min(pinned_with_expiry)
-            expiry_key = min_exp.strftime("%Y%m%d%H%M")
-
-        etag = etag_for(
-            "post_index",
-            f"v2|{site.id}|{page.id}|{page_n}|{per_page}|{expiry_key}|aa{_pinned_autoadvance_seconds(site)}",
-            last_modified,
-        )
-        not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
-        if not_modified is not None:
-            return not_modified
-
         # The post-index page is served at "/" when it's the home (its
         # slug-derived URL 301s to root), so its page-1 base is the root
         # there rather than page_url_for's "//" (an empty slug chain joins
@@ -282,31 +218,30 @@ def render_post_index_page(site: Site, page: Page, page_n: int = 1) -> Response:
         metadata = effective_metadata(
             item=page, site=site, public_path=index_path, db=db, page_kind=page.kind, page_n=page_n
         )
-        body = render_template(
-            "delivery/post_index.html",
-            site=site,
-            page=page,
-            posts=posts,
-            pinned_posts=pinned_posts,
-            archive_url=archive_url_for(site)
-            if any(post.published_at for post in (*posts, *pinned_posts))
-            else None,
-            pinned_autoadvance_seconds=_pinned_autoadvance_seconds(site),
-            page_n=page_n,
-            total_pages=total_pages,
-            has_prev=page_n > 1,
-            has_next=page_n < total_pages,
-            prev_url=_paginated_index_url(index_base, page_n - 1),
-            next_url=_paginated_index_url(index_base, page_n + 1),
-            metadata=metadata,
-            meta_description=metadata.description,
-            canonical_url=metadata.canonical_url,
-            noindex=metadata.noindex,
-            og_image_url=metadata.image_url,
+        return make_response(
+            render_template(
+                "delivery/post_index.html",
+                site=site,
+                page=page,
+                posts=posts,
+                pinned_posts=pinned_posts,
+                archive_url=archive_url_for(site)
+                if any(post.published_at for post in (*posts, *pinned_posts))
+                else None,
+                pinned_autoadvance_seconds=_pinned_autoadvance_seconds(site),
+                page_n=page_n,
+                total_pages=total_pages,
+                has_prev=page_n > 1,
+                has_next=page_n < total_pages,
+                prev_url=_paginated_index_url(index_base, page_n - 1),
+                next_url=_paginated_index_url(index_base, page_n + 1),
+                metadata=metadata,
+                meta_description=metadata.description,
+                canonical_url=metadata.canonical_url,
+                noindex=metadata.noindex,
+                og_image_url=metadata.image_url,
+            )
         )
-        response = make_response(body)
-        attach_validators(response, etag=etag, last_modified=last_modified)
-        return response
 
 
 def _redirect_legacy_page_param(site: Site, index_page: Page, raw: str) -> Response:
@@ -389,28 +324,8 @@ def render_post(site: Site, post_slug: str, *, require_dateless: bool = False) -
             return None
         if require_dateless and post.published_at is not None:
             return None
-        last_modified = fold_site_mtime(post.updated_at)
-        # The page shows the post's tags and its author, and links the
-        # author's profile page. Changing those does not move
-        # `post.updated_at`. Only the ETag can tell, so a date-only
-        # precondition is never answered with a 304.
-        tags = [(tag.slug, tag.label) for tag in post.tags]
-        author = db.get(User, post.author_id) if post.author_id else None
-        profile = author_profile_page_for(db, site, author.id) if author else None
-        byline = (
-            author and author.updated_at,
-            profile and (profile[0].updated_at, profile[1]),
-        )
-        etag = etag_for("post", (post.id, tags, byline), last_modified)
-        not_modified = maybe_304(request, etag=etag, last_modified=None)
-        if not_modified is not None:
-            return not_modified
-        registry = current_app.extensions["registry"]
-        spec = registry.content_type("post")
-        body = cast(str, spec.render(post, request))
-        response = make_response(body)
-        attach_validators(response, etag=etag, last_modified=last_modified)
-        return response
+        spec = current_app.extensions["registry"].content_type("post")
+        return make_response(cast(str, spec.render(post, request)))
 
 
 def render_tag(site: Site, tag_slug: str) -> Response | None:
@@ -666,8 +581,7 @@ def show_page(slug_path: str) -> ResponseReturnValue:
     """Dispatch a request path through the page/post/tag rules.
 
     See module docstring for the full order. Each helper returns
-    either a full Response (cache validators already attached) or
-    None to defer to the next branch.
+    either a full Response or None to defer to the next branch.
     """
     site = g.get("site")
     if site is None:
@@ -696,10 +610,8 @@ def show_page(slug_path: str) -> ResponseReturnValue:
         else:
             kind = None
 
-    if page is not None and kind in (PageKind.STATIC, PageKind.RESUME):
-        return _render_static_page(page)
-    if page is not None and kind == PageKind.PROFILE:
-        return _render_profile_page(page)
+    if page is not None and kind in (PageKind.STATIC, PageKind.RESUME, PageKind.PROFILE):
+        return _render_page(page)
     if page is not None and kind == PageKind.POST_INDEX:
         return render_or_redirect_post_index(site, page)
 
