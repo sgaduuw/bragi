@@ -49,6 +49,9 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Promoting a page's working copy is refused with a message when the site already has another post index, or when the chosen parent has since moved below the page. Before, the first failed with a server error and the second made the two pages each other's parent.
 - Changing a page's slug in the Pages list only refuses slugs used under the same parent, like the page editor. Before, it refused slugs used anywhere on the site, and failed with a server error when several pages had the slug.
 
+### Security
+- A crafted link can no longer use a redirect rule to send visitors to another site. Before, a prefix rule to `/` allowed this, for example `/blog//evil.example/`; making the post index the home page creates such a rule. So did old rules to another host without a slash after its name. These links now give a 404. Some of them also caused a server error. Active redirects whose target starts with `//` or an uppercase scheme such as `HTTPS://`, which only versions before 1.12.0 accepted, no longer work; change them to a path on the site.
+
 ## [1.55.0] - 2026-12-08
 
 This release requires Pillow 13. AVIF renditions are now encoded by Pillow
