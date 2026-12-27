@@ -22,6 +22,7 @@ from bragi.core.models.page import Page
 from bragi.core.models.post import Post
 from bragi.core.models.redirect import Redirect
 from bragi.core.models.site import Site
+from bragi.core.models.site_alias import SiteAlias
 from bragi.core.models.user import User
 from bragi.core.render.markdown import render_markdown
 from tests.conftest import make_test_site, seed_blog_index
@@ -208,98 +209,6 @@ def _status(path: str) -> int:
 KINDS = pytest.mark.parametrize(("model", "kind"), [(Post, "post"), (Page, "page")])
 
 
-@KINDS
-def test_import_skips_a_new_item_whose_slug_is_taken(
-    site: Site,
-    add: Add,
-    file_db_session_factory: sessionmaker[Session],
-    tmp_path: Path,
-    model: Any,
-    kind: str,
-) -> None:
-    add(model, slug=DECODED)
-    items = [_item(post_id="1", slug=ENCODED, post_type=kind)]
-    items.append(_item(post_id="2", slug="other", post_type=kind))
-    result = apply(_make_export(tmp_path, items), site, {})
-    assert result.counts[f"{kind}s"] == 1
-    assert [w for w in result.warnings if DECODED in w and "skipped" in w]
-    assert _slugs(file_db_session_factory, model) == {"2": "other"}
-
-
-@KINDS
-def test_reimport_keeps_an_address_when_the_new_one_is_taken(
-    site: Site,
-    add: Add,
-    migrate: Callable[[], None],
-    file_db_session_factory: sessionmaker[Session],
-    tmp_path: Path,
-    model: Any,
-    kind: str,
-) -> None:
-    add(model, slug=DECODED)
-    add(model, slug=ENCODED, source_id="1", title="Old")
-    migrate()  # Leaves the second one encoded.
-    export = _make_export(tmp_path, [_item(post_id="1", slug=ENCODED, post_type=kind, title="New")])
-    result = apply(export, site, {})
-    assert result.counts[f"{kind}s_updated"] == 1
-    assert [w for w in result.warnings if "keeps" in w]
-    with file_db_session_factory() as db:
-        item = db.scalars(select(model).where(model.source_id == "1")).one()
-        assert (item.slug, item.title) == (ENCODED, "New")
-
-
-def test_slugs_on_another_site_do_not_count_as_taken(
-    site: Site, file_db_session_factory: sessionmaker[Session], tmp_path: Path
-) -> None:
-    with file_db_session_factory() as db:
-        other = make_test_site(
-            db, slug="o", hostname="o.example", title="O", owner_user_id=site.owner_user_id
-        )
-        for model in (Post, Page):
-            db.add(
-                model(
-                    site_id=other.id,
-                    slug="about",
-                    title="T",
-                    author_id=site.owner_user_id,
-                    body_markdown="",
-                )
-            )
-        db.commit()
-    items = [_item(post_id="1", slug="about"), _item(post_id="2", slug="about", post_type="page")]
-    counts = apply(_make_export(tmp_path, items), site, {}).counts
-    assert (counts["posts"], counts["pages"]) == (1, 1)
-
-
-def test_children_of_a_skipped_page_go_under_the_page_at_its_address(
-    site: Site, add: Add, tmp_path: Path
-) -> None:
-    add(Page, slug="about")
-    items = [
-        _item(post_id="1", slug="about", post_type="page"),
-        _item(post_id="2", slug="team", post_type="page", parent="1"),
-    ]
-    apply(_make_export(tmp_path, items), site, {})
-    assert _status("/about/team/") == 200
-
-
-def test_reimport_leaves_a_page_in_place_when_its_new_parent_has_that_slug(
-    site: Site, file_db_session_factory: sessionmaker[Session], tmp_path: Path
-) -> None:
-    def pages(parent_of_first: str) -> list[str]:
-        return [
-            _item(post_id="1", slug="team", post_type="page", parent=parent_of_first),
-            _item(post_id="2", slug="team", post_type="page", parent="3"),
-            _item(post_id="3", slug="about", post_type="page"),
-        ]
-
-    apply(_make_export(tmp_path, pages("0")), site, {})
-    result = apply(_make_export(tmp_path, pages("3")), site, {})
-    assert result.counts["pages_updated"] == 3
-    assert [w for w in result.warnings if "keeps" in w]
-    assert (_status("/team/"), _status("/about/team/")) == (200, 200)
-
-
 @pytest.mark.parametrize(
     "rules",
     [
@@ -322,14 +231,21 @@ def test_reimport_leaves_a_page_in_place_when_its_new_parent_has_that_slug(
         # Its own address, with a query or another scheme.
         [("/x%c3%a9/", "/x%c3%a9/?a=1", {})],
         [("/x%c3%a9/", "http://t.example/x%c3%a9/", {})],
+        [("/x%c3%a9/", "https://T.example:443/x%c3%a9/", {})],
+        [("/x%c3%a9/", "https://www.t.example/x%c3%a9/", {})],
+        [("/x%c3%a9/", "/b/", {}), ("/b/", "/x%c3%a9/", {"match_type": "regex"})],
     ],
 )
 def test_migration_closes_no_loop(
     site: Site,
     add: Add,
     migrate: Callable[[], None],
+    file_db_session_factory: sessionmaker[Session],
     rules: list[tuple[str, str, dict[str, Any]]],
 ) -> None:
+    with file_db_session_factory() as db:
+        db.add(SiteAlias(site_id=site.id, hostname="www.t.example"))
+        db.commit()
     for source, target, extra in rules:
         add(Redirect, source_path=source, target=target, **extra)
     migrate()
@@ -429,3 +345,110 @@ def test_page_link_with_a_shared_slug_does_not_crash(site: Site, add: Add) -> No
     with create_delivery_app().test_request_context("/", base_url=HOST):
         g.site = site
         assert "bragi-link--broken" not in render_markdown(f"[x](page:{DECODED})")
+
+
+@KINDS
+@pytest.mark.parametrize("known", [True, False])
+def test_import_keeps_a_slug_encoded_when_its_decoded_form_is_taken(
+    site: Site,
+    add: Add,
+    file_db_session_factory: sessionmaker[Session],
+    tmp_path: Path,
+    model: Any,
+    kind: str,
+    known: bool,
+) -> None:
+    add(model, slug=DECODED, status="draft")
+    if known:
+        add(model, slug=ENCODED, source_id="1")
+    prefix = "/posts" if model is Post else ""
+    link = f"{HOST}{prefix}/{ENCODED}/"
+    items = [_item(post_id="1", slug=ENCODED, post_type=kind, link=link)]
+    items.append(_item(post_id="2", slug="other", post_type=kind))
+    for _ in range(2):
+        result = apply(_make_export(tmp_path, items), site, {})
+        assert [w for w in result.warnings if DECODED in w]
+        assert _slugs(file_db_session_factory, model) == {"1": ENCODED, "2": "other"}
+    # The old permalink is the same address, not a reason to redirect.
+    assert _status(f"{prefix}/{ENCODED}/") == 404
+
+
+def test_reimport_keeps_a_decoded_page_that_shares_its_address(
+    site: Site, add: Add, file_db_session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    add(Page, slug=DECODED, source_id="1")
+    add(Page, slug=DECODED)
+    export = _make_export(tmp_path, [_item(post_id="1", slug=ENCODED, post_type="page")])
+    apply(export, site, {})
+    assert _slugs(file_db_session_factory, Page) == {"1": DECODED}
+
+
+def test_a_decoded_slug_is_only_taken_on_its_own_site_and_under_its_own_parent(
+    site: Site, add: Add, file_db_session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    with file_db_session_factory() as db:
+        other = make_test_site(
+            db, slug="o", hostname="o.example", title="O", owner_user_id=site.owner_user_id
+        )
+        common = {"slug": DECODED, "title": "T", "body_markdown": ""}
+        for model in (Post, Page):
+            db.add(model(site_id=other.id, author_id=site.owner_user_id, **common))
+        db.commit()
+    items = [
+        _item(post_id="1", slug=ENCODED, post_type="page"),
+        _item(post_id="2", slug=ENCODED, post_type="page", parent="1"),
+    ]
+    apply(_make_export(tmp_path, [*items, _item(post_id="1", slug=ENCODED)]), site, {})
+    assert _slugs(file_db_session_factory, Post) == {"1": DECODED}
+    assert _slugs(file_db_session_factory, Page) == {"1": DECODED, "2": DECODED}
+
+
+def test_import_of_a_cut_off_slug_makes_no_loop(site: Site, tmp_path: Path) -> None:
+    items = [_item(post_id="1", slug="a%e3%81", post_type="page", link=f"{HOST}/a%e3%81/")]
+    apply(_make_export(tmp_path, items), site, {})
+    assert _status("/a%e3%81/") == 404
+
+
+@pytest.mark.parametrize("deep", [False, True])
+def test_reimport_makes_no_parent_cycle(site: Site, tmp_path: Path, deep: bool) -> None:
+    """A page renamed and moved below a new page that takes its old address."""
+
+    def page(n: str, slug: str, parent: str = "0") -> str:
+        return _item(post_id=n, slug=slug, post_type="page", parent=parent)
+
+    first, second = [page("1", "about")], [page("3", "about")]
+    if deep:
+        first.append(page("2", "team", "1"))
+        second.append(page("2", "team", "3"))
+    second.append(page("1", "history", "2" if deep else "3"))
+    apply(_make_export(tmp_path, first), site, {})
+    apply(_make_export(tmp_path, second), site, {})
+    history = "/about/team/history/" if deep else "/about/history/"
+    assert (_status("/about/"), _status(history)) == (200, 200)
+
+
+def test_reimport_keeps_a_slug_encoded_when_its_new_parent_has_the_decoded_one(
+    site: Site, file_db_session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    def pages(parent: str) -> list[str]:
+        return [
+            _item(post_id="1", slug="about", post_type="page"),
+            _item(post_id="2", slug=ENCODED, post_type="page", parent=parent),
+        ]
+
+    apply(_make_export(tmp_path, pages("0")), site, {})
+    with file_db_session_factory() as db:
+        about = db.scalars(select(Page).where(Page.source_id == "1")).one()
+        db.add(
+            Page(
+                site_id=site.id,
+                parent_id=about.id,
+                slug=DECODED,
+                title="T",
+                author_id=site.owner_user_id,
+                body_markdown="",
+            )
+        )
+        db.commit()
+    apply(_make_export(tmp_path, pages("1")), site, {})
+    assert _slugs(file_db_session_factory, Page) == {"1": "about", "2": ENCODED}

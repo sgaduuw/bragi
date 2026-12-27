@@ -216,8 +216,6 @@ def apply(path: Any, site: Any, options: dict[str, Any]) -> ImportResult:
             post, created = _upsert_post(
                 db, site_id, item, tags, resolved_author, body_md, excerpt, warnings
             )
-            if post is None:
-                continue
             if created:
                 posts_created += 1
             else:
@@ -246,8 +244,6 @@ def apply(path: Any, site: Any, options: dict[str, Any]) -> ImportResult:
             page, created = _upsert_page(
                 db, site_id, item, parents_by_wp_id, resolved_author, body_md, excerpt, warnings
             )
-            if page is None:
-                continue
             parents_by_wp_id[item["post_id"]] = page.id
             if created:
                 pages_created += 1
