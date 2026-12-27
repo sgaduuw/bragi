@@ -377,8 +377,9 @@ def register_admin_nav() -> list[NavItem]:
 def _register_pinned_autoadvance_seconds() -> SiteSetting:
     return SiteSetting(
         key="pinned_autoadvance_seconds",
-        type=Annotated[int, Field(ge=0)],
+        type=Annotated[int, Field(ge=0, le=1000)],
         default=7,
+        site_admin_can_edit=True,
         label="Pinned carousel auto-advance (seconds)",
         help_text=(
             "How long each pinned post stays visible before the carousel "
@@ -391,8 +392,9 @@ def _register_pinned_autoadvance_seconds() -> SiteSetting:
 def _register_posts_per_page() -> SiteSetting:
     return SiteSetting(
         key="posts_per_page",
-        type=Annotated[int, Field(gt=0)],
+        type=Annotated[int, Field(gt=0, le=1000)],
         default=10,
+        site_admin_can_edit=True,
         label="Posts per page",
-        help_text=("Number of posts on a single listing page (index, tag, archive). Must be > 0."),
+        help_text=("Number of posts on a single listing page (index, tag, archive). 1 to 1000."),
     )

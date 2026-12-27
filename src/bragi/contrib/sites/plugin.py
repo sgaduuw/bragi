@@ -34,11 +34,12 @@ def register_admin_nav() -> list[NavItem]:
     conditional).
 
     Site settings (site, section="manage") is the per-site config
-    edit page, visible only inside a site context; clicking
+    edit page, for site admins and up. Visible only inside a site
+    context; clicking
     lands on `site_admin.edit_site_current` which resolves the
     site through the admin's site-resolver middleware and renders
     the same form `edit_site(site_id)` does for the global path.
-    Plugin-contributed settings appear as a fieldset on this same
+    Some fields are superuser-only. Plugin-contributed settings appear as a fieldset on this same
     page; there is no separate settings sub-page.
     """
     return [
@@ -55,6 +56,6 @@ def register_admin_nav() -> list[NavItem]:
             scope="site",
             section="manage",
             weight=10,
-            permission="superuser",
+            permission="admin",
         ),
     ]

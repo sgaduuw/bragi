@@ -803,7 +803,7 @@ def test_edit_post_rejects_cross_site_home_page(
         },
     )
     assert resp.status_code == 200
-    assert b"belong to this site" in resp.data.lower()
+    assert b"home page not found" in resp.data.lower()
     with db_session_factory() as db:
         site = db.get(Site, blog_id)
         assert site is not None

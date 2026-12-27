@@ -89,8 +89,8 @@ def _pinned_autoadvance_seconds(site: Site) -> int:
 
     Returns the per-site override (int), the default 7, or 0 to
     disable. Malformed values (non-int, negative) fall back to the
-    default rather than 500-ing the public page; no admin UI exists
-    yet so the safest posture is "ignore garbage".
+    default rather than 500-ing the public page: the form
+    validates, but older rows and SQL can hold anything.
     """
     raw = site.extra_settings.get("pinned_autoadvance_seconds")
     if raw is None:

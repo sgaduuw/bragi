@@ -125,10 +125,9 @@ def load_featured_image(db: Session, raw: str | None, site_id: int) -> Attachmen
     if not raw:
         return None
     try:
-        att_id = int(raw)
-    except ValueError:
+        attachment = db.get(Attachment, int(raw))
+    except ValueError, OverflowError:
         return None
-    attachment = db.get(Attachment, att_id)
     if attachment is None or attachment.site_id != site_id:
         return None
     return attachment

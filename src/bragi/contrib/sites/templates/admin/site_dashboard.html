@@ -3,8 +3,8 @@
 {% block content %}
 <div style="display: flex; align-items: baseline; gap: 1rem; margin-bottom: 0.5rem;">
   <h1 style="margin: 0;">{{ site.title }}</h1>
-  {% if is_superuser %}
-    <a href="{{ url_for('site_admin.edit_site', site_id=site.id) }}"
+  {% if permission_allows('admin', site) %}
+    <a href="{{ url_for('site_admin.edit_site_current', site_slug=site.slug) }}"
        style="font-size: 0.9em;">Settings</a>
   {% endif %}
 </div>
