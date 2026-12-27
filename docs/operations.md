@@ -82,7 +82,7 @@ After that you can use **Sign in with GitHub** on the login page. It works
 only for GitHub accounts linked this way. It never creates a user.
 
 Resetting a password does not unlink GitHub. If someone else may have had
-access to an account, also check its **Connections** page.
+access to an account, sign in as that user and check **Connections** too.
 
 ## Proxy and security settings
 

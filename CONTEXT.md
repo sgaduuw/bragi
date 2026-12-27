@@ -526,9 +526,9 @@ adding the two front-door pieces, with a few decisions worth recording.
   buttons and the Connections page read the registered
   `OAuthProviderSpec`s from the registry and render whatever is
   present, so a future Authentik/Keycloak/Google provider lights up the
-  same UI with no template change. Two fields were added to the spec to
-  make that possible: `login_endpoint` (so the UI can `url_for` the
-  provider's start route without knowing its name) and `is_configured`
+  same UI with no template change. Three fields on the spec make
+  that possible: `login_endpoint` and `link_endpoint` (so the UI can
+  `url_for` the provider's routes without knowing its name) and `is_configured`
   (so an unconfigured provider, whose login route 503s, is not offered
   as a button).
 - **No auto-link by email, ever, resolved via an explicit link flow.**

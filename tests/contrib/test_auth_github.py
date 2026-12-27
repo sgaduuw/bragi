@@ -308,8 +308,11 @@ def test_link_attaches_only_to_the_user_who_started_it(
     github_http: list[requests.PreparedRequest],
 ) -> None:
     """Someone else signs in in the same browser before GitHub answers."""
+    # One id starts with the other, so comparing only the start is not enough.
     first = make_test_user(db_session, email="first@example.com")
+    first.id = 100
     second = make_test_user(db_session, email="second@example.com")
+    second.id = 10
     db_session.commit()
     first_id, second_id = first.id, second.id
     client = admin_app.test_client()
@@ -335,7 +338,8 @@ def test_two_tabs_keep_their_own_purpose(
     linking = _state(_start_link(client))
     client.get("/auth/github/login")  # a later sign-in must not cancel the link
 
-    _finish(client, sign_in)
+    resp = _finish(client, sign_in)
+    assert resp.headers["Location"] == "/auth/login"  # refused as a sign-in
     assert _linked_ids(db_session_factory) == []
     _finish(client, linking)
     assert _linked_ids(db_session_factory) == [uid]
