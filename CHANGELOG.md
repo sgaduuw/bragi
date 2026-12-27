@@ -10,7 +10,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The post and page editors link to **Revisions**, which previously could only be reached by typing the address.
 - `NavItem.permission` accepts the site roles `"author"`, `"editor"` and `"admin"`, and `AdminNotice` has a matching `cta_permission`, so plugins can hide links from people who cannot open them.
 - Posts list their tags, and the blog index links to the archive, so readers and search engines can reach the tag and archive pages.
-- Tag and archive pages have a canonical URL, a meta description and Open Graph / Twitter Card tags, and are listed in `sitemap.xml`. Tag pages and archives without published posts are marked noindex and left out.
+- Tag and archive pages have a canonical URL, a meta description and Open Graph / Twitter Card tags, and are listed in `sitemap.xml`. Tag pages and archives without published posts are marked noindex and left out. Internal tags imported from Ghost (`#name`) are not shown on posts, and their pages are noindex.
+- Themes that override `delivery/post.html` or `delivery/post_index.html` need to add these links themselves, from `tag_links` (label and address pairs) and `archive_url`.
 
 ### Changed
 - Plugin API: `SearchHit` has an optional `url`, which the search view fills in from the content type. Search backends leave it unset; theme overrides of `delivery/_search_results.html` should link to `hit.url` instead of building an address from the slug.
@@ -24,6 +25,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `sitemap.xml` leaves out posts and pages that are marked noindex or name another page as canonical, and lists the address the page itself declares. Imported posts that still name an old address as canonical therefore drop out; clear the canonical URL field to list them again. A site without a canonical URL gets an empty sitemap instead of invalid relative addresses.
 - IndexNow no longer submits posts and pages that are marked noindex or name another page as canonical. Marking a published item noindex, pointing it at another page, undoing either, or unpublishing it still sends a ping so search engines notice, unless that save skips the redirect or makes the item Unlisted.
 - A canonical URL override that is only another spelling of the page's own address (letter case, `:443`, a missing trailing slash, credentials) now shows as that address in the page head, instead of exactly as typed.
+- Tag addresses are percent-encoded, so tags imported from WordPress with non-Latin names no longer return 404.
+- The "Tag URL segment" setting ignores `archive` and `page`, which clash with the archive and pagination, and uses `tag` instead. A site using either will see its tag pages move to `tag`.
 - Archive links work when the page is opened without a trailing slash.
 - IndexNow submits the home page as `/` instead of its slug address, which only redirects.
 

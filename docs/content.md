@@ -143,7 +143,8 @@ posts without a time need a time entered, or cancellation to Draft.
   (`related_posts_count`, default 3); zero-tag posts render no aside.
 - **Tag pages.** Each post links its tags under the body.
   `<post_index>/<tag_segment>/<slug>/` lists a tag's published posts,
-  newest first; a tag without any is marked noindex.
+  newest first; a tag without any is marked noindex. Internal tags
+  from a Ghost import (`#name`) are not shown, and are noindex too.
 - **Chronological archive.** Linked from the blog index,
   `<post_index>/archive/` lists years with counts (newest first); drilling in shows months for that
   year, then posts in that month (oldest first, journal-style).
@@ -185,7 +186,8 @@ posts without a time need a time entered, or cancellation to Draft.
 - **HTTP caching baked in.** Delivery 2xx HTML carries
   `Cache-Control` (short browser cache, longer shared cache),
   weak `ETag`, and `Last-Modified`; `If-None-Match` /
-  `If-Modified-Since` short-circuit to 304. Admin forces
+  `If-Modified-Since` short-circuit to 304 (posts honour only the ETag,
+  because retagging does not change their date). Admin forces
   `private, no-store`. The `on_cache_purge` plugin hookspec
   fires on every content commit so a CDN invalidator has
   something to subscribe to.

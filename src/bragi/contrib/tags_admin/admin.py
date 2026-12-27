@@ -15,6 +15,7 @@ one transaction.
 from __future__ import annotations
 
 import re
+from urllib.parse import unquote
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask.typing import ResponseReturnValue
@@ -67,7 +68,8 @@ def _redirect_tag_url(db: Session, site: Site, old_slug: str, new_slug: str) -> 
     upsert_redirect(
         db,
         site_id=site.id,
-        source_path=old_url,
+        # Redirects match the decoded request path.
+        source_path=unquote(old_url),
         target=new_url,
         match_type=MatchType.EXACT,
         source=RedirectSource.TAG_CHANGE,

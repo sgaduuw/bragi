@@ -29,6 +29,16 @@ class Tag(IdMixin, TimestampsMixin, Base):
     slug: Mapped[str] = mapped_column(String(64))
     label: Mapped[str] = mapped_column(String(128))
 
+    @property
+    def is_internal(self) -> bool:
+        """Whether this is a Ghost internal tag, which Ghost never shows readers.
+
+        The import keeps them as ordinary tags, recognisable by Ghost's
+        naming: label `#news`, slug `hash-news`. bragi's own slugs drop
+        the `#`, so a tag typed here never matches both.
+        """
+        return self.slug.startswith("hash-") and self.label.startswith("#")
+
 
 # Junction table: (post_id, tag_id) composite PK. Plain Table
 # (not a mapped class) since this carries no extra columns.

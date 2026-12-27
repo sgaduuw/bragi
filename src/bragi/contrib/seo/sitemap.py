@@ -52,15 +52,17 @@ bp = Blueprint("seo_sitemap", __name__)
 def _listing_entries(db: Session, site: Site) -> list[tuple[Any, str | None]]:
     """`(updated_at, path)` for every tag and archive page with a published post.
 
-    Matches what the views render: a listing without posts is a 404 or noindex.
+    Matches what the views render: a listing without posts is a 404 or
+    noindex, and an internal tag's page is noindex.
     """
     published = (Post.site_id == site.id, Post.status == PostStatus.PUBLISHED)
     changed = func.max(Post.updated_at)
     entries: list[tuple[Any, str | None]] = [
-        (updated_at, tag_url_for(site, slug))
-        for slug, updated_at in db.execute(
-            select(Tag.slug, changed).join(Post.tags).where(*published).group_by(Tag.id)
+        (updated_at, tag_url_for(site, tag.slug, db=db))
+        for tag, updated_at in db.execute(
+            select(Tag, changed).join(Post.tags).where(*published).group_by(Tag.id)
         )
+        if not tag.is_internal
     ]
     year, month = extract("year", Post.published_at), extract("month", Post.published_at)
     archive: dict[tuple[int, ...], Any] = {}
@@ -71,7 +73,9 @@ def _listing_entries(db: Session, site: Site) -> list[tuple[Any, str | None]]:
     ):
         for key in ((), (y,), (y, m)):
             archive[key] = max(archive.get(key, updated_at), updated_at)
-    entries += [(updated_at, archive_url_for(site, *key)) for key, updated_at in archive.items()]
+    entries += [
+        (updated_at, archive_url_for(site, *key, db=db)) for key, updated_at in archive.items()
+    ]
     return entries
 
 
@@ -89,6 +93,7 @@ def sitemap_xml() -> ResponseReturnValue:
     )
 
     entries: list[tuple[Any, str]] = []
+    claimed: set[str | None] = set()
     with SessionLocal() as db:
         # Bulk-load the site's pages so every per-row `url_for`'s
         # parent-chain walk hits the session identity map rather
@@ -113,10 +118,15 @@ def sitemap_xml() -> ResponseReturnValue:
                     # A misbehaving content-type plugin shouldn't
                     # take the whole sitemap out; skip and move on.
                     continue
+                claimed.add(path)
                 url = indexable_url(item=row, site=site, public_path=path)
                 if url is not None:
                     entries.append((row.updated_at, url))
         for updated_at, path in _listing_entries(db, site):
+            # Delivery serves a real page in place of a listing at the same
+            # address, and that page may be noindex.
+            if path in claimed:
+                continue
             url = indexable_url(item=None, site=site, public_path=path)
             if url is not None:
                 entries.append((updated_at, url))

@@ -137,6 +137,7 @@ def _render_post(post: Any, _request: Any) -> str:
     author_profile: ProfileView | None = None
     author_url: str | None = None
     related: list[Post] = []
+    tag_links: list[tuple[str, str | None]] = []
     with SessionLocal() as db:
         metadata = effective_metadata(item=post, site=site, public_path=post_path, db=db)
         if post.author_id:
@@ -149,6 +150,11 @@ def _render_post(post: Any, _request: Any) -> str:
                 if site is not None:
                     author_url = author_profile_url_for(db, site, post.author_id)
         if site is not None:
+            tag_links = [
+                (tag.label, tag_url_for(site, tag.slug, db=db))
+                for tag in post.tags
+                if not tag.is_internal
+            ]
             related = related_posts_for(db, post, limit=related_posts_count_for(site))
             # Expunge so the template can read attributes after the
             # session closes without a DetachedInstance issue.
@@ -182,7 +188,7 @@ def _render_post(post: Any, _request: Any) -> str:
         noindex=metadata.noindex,
         og_image_url=metadata.image_url,
         related_posts=related,
-        tag_links=[(tag.label, tag_url_for(site, tag.slug)) for tag in post.tags] if site else [],
+        tag_links=tag_links,
         toc_html=build_toc_html(post.body_html or ""),
     )
 
@@ -284,7 +290,8 @@ def _register_tag_segment() -> SiteSetting:
         label="Tag URL segment",
         help_text=(
             "URL segment for tag listings (/blog/<segment>/python/). "
-            "Lowercase letters, digits, hyphens."
+            'Lowercase letters, digits, hyphens. "archive", "page" and '
+            'all-digit values are reserved and fall back to "tag".'
         ),
     )
 

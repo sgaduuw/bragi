@@ -90,7 +90,7 @@ def render_archive_index(site: Site) -> Response:
             title="Archive",
             description=f"All posts on {site.title}, by year.",
             path=archive_url_for(site),
-            empty=not years,
+            noindex=not years,
         ),
     )
     response = make_response(body)

@@ -13,19 +13,18 @@ from bragi.core.seo import canonical_url_for, featured_image_url_for
 
 
 def listing_head(
-    site: Site, *, title: str, description: str, path: str | None, empty: bool = False
+    site: Site, *, title: str, description: str, path: str | None, noindex: bool = False
 ) -> dict[str, Any]:
     """Template context for a listing's title, description, canonical and robots.
 
     `path` is the canonical path, not the requested one, so spelling
-    variants (`/2026/3`, `/2026/03/`) all declare the same address. An
-    `empty` listing is noindex: it has nothing to find, and the sitemap
-    leaves it out.
+    variants (`/2026/3`, `/2026/03/`) all declare the same address. A
+    listing passed as `noindex` must be left out of the sitemap too.
     """
     return {
         "listing_title": title,
         "meta_description": description,
         "canonical_url": canonical_url_for(item=None, site=site, public_path=path),
-        "noindex": empty,
+        "noindex": noindex,
         "og_image_url": featured_image_url_for(item=None, site=site),
     }
