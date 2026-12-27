@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
+from urllib.parse import urldefrag, urlsplit
 
 from sqlalchemy.orm import Session
 
@@ -119,6 +120,25 @@ def canonical_url_for(
     return None
 
 
+def _same_page(a: str, b: str) -> bool:
+    """Whether two absolute URLs reach the same page on this site.
+
+    Ignores what the URL standard calls equivalent (scheme and host case,
+    the default port), fragments, and the trailing slash delivery treats
+    as optional. A different scheme or query is a different URL.
+    """
+
+    def key(url: str) -> tuple[object, ...]:
+        parts = urlsplit(url)
+        port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+        return parts.scheme, parts.hostname, port, parts.path.rstrip("/"), parts.query
+
+    try:
+        return key(a) == key(b)
+    except ValueError:  # Legacy overrides can be malformed.
+        return False
+
+
 def indexable_url(*, item: Any, site: Site, public_path: str | None) -> str | None:
     """The URL to advertise to search engines for `item`, or None to stay silent.
 
@@ -133,12 +153,10 @@ def indexable_url(*, item: Any, site: Site, public_path: str | None) -> str | No
     canonical = canonical_url_for(
         item=item, site=site, public_path=public_path, page_kind=getattr(item, "kind", None)
     )
-    own = f"{site.base_url}{public_path}"
-    # An override may spell the page's own address without the trailing slash.
-    # Delivery serves both, so return the tag's spelling instead of dropping it.
-    if canonical is None or canonical.rstrip("/") != own.rstrip("/"):
+    if canonical is None or not _same_page(canonical, f"{site.base_url}{public_path}"):
         return None
-    return canonical
+    # Repeat the tag's own spelling, minus a fragment, which crawlers discard.
+    return urldefrag(canonical).url
 
 
 def effective_metadata(

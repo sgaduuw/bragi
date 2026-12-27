@@ -158,6 +158,9 @@ def test_non_indexable_item_is_not_pinged(
         pytest.param({}, {"canonical_url": ELSEWHERE}, id="becomes-elsewhere"),
         pytest.param({"noindex": True}, {}, id="becomes-indexable"),
         pytest.param({}, {"status": "draft"}, id="unpublish"),
+        pytest.param(
+            {"noindex": True}, {"noindex": "1", "status": "draft"}, id="unpublish-noindex"
+        ),
     ],
 )
 def test_indexable_or_newly_changed_item_is_pinged_once(
@@ -179,3 +182,88 @@ def test_home_page_is_pinged_at_its_canonical_root(
         admin_app_file_db, file_db_session_factory, "pages", stored={}, form={}, home=True
     )
     assert pings == [f"{BASE}/"]
+
+
+@pytest.mark.parametrize(
+    ("target", "form"),
+    [
+        pytest.param("item", {"kind": "post_index", "acknowledge_swap": "1"}, id="swap"),
+        pytest.param(
+            "writing",
+            {"kind": "static", "canonical_url": ELSEWHERE, "acknowledge_demotion": "1"},
+            id="direct-edit",
+        ),
+    ],
+)
+def test_demoted_blog_index_with_stored_canonical_is_recrawled(
+    admin_app_file_db: Flask,
+    file_db_session_factory: sessionmaker[Session],
+    target: str,
+    form: dict[str, str],
+) -> None:
+    """A blog index ignores its stored override, so losing the kind changes the head."""
+    with file_db_session_factory() as db:
+        user = User(email="ada@example.com", display_name="Ada", is_active=True, is_superuser=True)
+        db.add(user)
+        db.flush()
+        db.add(LocalCredential(user_id=user.id, password_hash=hash_password(PASSWORD)))
+        site = Site(
+            slug="blog",
+            hostname="blog.example.com",
+            title="Blog",
+            canonical_url=BASE,
+            extra_settings={"indexnow_key": "a" * 32},
+            owner_user_id=user.id,
+        )
+        db.add(site)
+        db.flush()
+        common = {
+            "site_id": site.id,
+            "author_id": user.id,
+            "body_markdown": "",
+            "body_html": "",
+            "body_excerpt": "",
+            "status": PageStatus.PUBLISHED,
+        }
+        rows = {
+            "writing": Page(
+                slug="writing",
+                title="Writing",
+                kind=PageKind.POST_INDEX,
+                canonical_url=ELSEWHERE,
+                **common,
+            ),
+            "item": Page(slug="item", title="Item", **common),
+        }
+        db.add_all(rows.values())
+        db.commit()
+        ids = {slug: row.id for slug, row in rows.items()}
+
+    client = admin_app_file_db.test_client()
+    client.post(
+        "/auth/login",
+        data={
+            "email": "ada@example.com",
+            "password": PASSWORD,
+            "_csrf_token": csrf_token(client),
+        },
+    )
+    path = f"/admin/sites/blog/pages/{ids[target]}/edit"
+    client.post(
+        path,
+        data={
+            "title": "After",
+            "slug": target,
+            "body_markdown": "x",
+            "status": "published",
+            "_metadata_fields": "1",
+            "_csrf_token": csrf_token(client, path=path),
+            **form,
+        },
+    )
+    with file_db_session_factory() as db:
+        assert db.get_one(Page, ids[target]).title == "After"
+        old_index = db.get_one(Page, ids["writing"])
+        assert (old_index.kind, old_index.canonical_url) == (PageKind.STATIC, ELSEWHERE)
+        pings = set(db.execute(select(IndexNowPing.url)).scalars())
+    assert f"{BASE}/writing/" in pings

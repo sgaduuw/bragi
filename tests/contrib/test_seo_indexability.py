@@ -6,6 +6,7 @@ theme's rendered head is compared with `/sitemap.xml` so they cannot drift.
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Iterator
 from datetime import datetime
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy.orm import Session, sessionmaker
 
+from bragi.api import SearchHit, SearchResults
 from bragi.apps.delivery import create_delivery_app
 from bragi.contrib.search.backend import (
     index_page_in_session,
@@ -186,3 +188,105 @@ def test_indexable_url_accepts_third_party_models_without_seo_fields() -> None:
 def test_indexable_url_needs_an_absolute_public_address() -> None:
     assert indexable_url(item=object(), site=_site(""), public_path="/r/1/") is None
     assert indexable_url(item=object(), site=_site(), public_path=None) is None
+
+
+def _about_page(db: Session, *, site_url: str = BASE, override: str | None = None) -> Page:
+    site = make_test_site(
+        db, slug="blog", hostname="blog.example.com", title="Blog", canonical_url=site_url
+    )
+    row = Page(
+        site_id=site.id,
+        slug="about",
+        title="About",
+        body_markdown="",
+        body_html="",
+        body_excerpt="",
+        author_id=site.owner_user_id,
+        status=PageStatus.PUBLISHED,
+        canonical_url=override,
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+@pytest.mark.parametrize(
+    ("site_url", "override", "count"),
+    [
+        (BASE, "https://Blog.Example.com/about/", 1),
+        ("https://Blog.Example.com", f"{BASE}/about/", 1),
+        (BASE, "HTTPS://blog.example.com/about/", 1),
+        (BASE, f"{BASE}:443/about/", 1),
+        (BASE, f"{BASE}/about/#top", 1),
+        # Different resources, or not an address at all.
+        (BASE, "http://blog.example.com/about/", 0),
+        (BASE, f"{BASE}:8443/about/", 0),
+        (BASE, f"{BASE}/about/?page=2", 0),
+        (BASE, f"{BASE}/About/", 0),
+        (BASE, f"{BASE}:bad/about/", 0),
+    ],
+)
+def test_equivalent_self_canonical_stays_in_sitemap(
+    patched_session_locals: sessionmaker[Session],
+    db_session: Session,
+    site_url: str,
+    override: str,
+    count: int,
+) -> None:
+    _about_page(db_session, site_url=site_url, override=override)
+    resp = create_delivery_app().test_client().get("/sitemap.xml", headers=HOST)
+    assert resp.status_code == 200
+    assert resp.text.count("<loc>") == count
+    assert "#" not in resp.text
+
+
+def test_unresolvable_hits_do_not_break_search(
+    patched_session_locals: sessionmaker[Session],
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    row = _about_page(db_session)
+    row_id, site_id = row.id, row.site_id
+    app = create_delivery_app()
+    registry = app.extensions["registry"]
+
+    def broken(_item: Any) -> str:
+        raise RuntimeError("plugin bug")
+
+    recipe = dataclasses.replace(registry.content_type("page"), name="recipe", url_for=broken)
+    real = registry.content_type
+    monkeypatch.setattr(registry, "content_type", lambda n: recipe if n == "recipe" else real(n))
+    hits = [
+        SearchHit(
+            scope=scope,
+            entity_id=entity_id,
+            site_id=site_id,
+            title=title,
+            slug="about",
+            snippet="",
+            score=0.0,
+        )
+        for scope, entity_id, title in (
+            ("recipe", row_id, "raises"),
+            ("unregistered", row_id, "no type"),
+            ("page", row_id + 999, "row gone"),
+            ("page", row_id, "fine"),
+        )
+    ]
+    backend = dataclasses.replace(
+        registry.search_backend(),
+        search=lambda _sid, q, p, n: SearchResults(
+            hits=hits, total=len(hits), page=p, page_size=n, query=q
+        ),
+    )
+    monkeypatch.setattr(registry, "search_backend", lambda: backend)
+    app.config["PROPAGATE_EXCEPTIONS"] = False
+    resp = app.test_client().get("/search?q=x", headers=HOST)
+    assert resp.status_code == 200
+    links = BeautifulSoup(resp.data, "html.parser").select("#search-results li a")
+    assert [(a.text.strip(), a.get("href")) for a in links] == [
+        ("raises", None),
+        ("no type", None),
+        ("row gone", None),
+        ("fine", "/about/"),
+    ]

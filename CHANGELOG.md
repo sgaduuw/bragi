@@ -12,8 +12,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - Search results link to the real address of each post and page. They pointed at `/posts/<slug>/` and `/pages/<slug>/`, which returned 404 for pages, for blogs at another address, and for dated permalinks.
 - The search page shows the site's header, navigation, footer and language like every other page, and is marked noindex.
-- `sitemap.xml` leaves out posts and pages that are marked noindex or name another page as canonical, and lists the exact address the page itself declares.
-- IndexNow no longer submits posts and pages that are marked noindex or name another page as canonical. Changing either setting on a published item still sends one ping, so search engines notice.
+- `sitemap.xml` leaves out posts and pages that are marked noindex or name another page as canonical, and lists the address the page itself declares. Imported posts that still name an old address as canonical therefore drop out; clear the canonical URL field to list them again. A site without a canonical URL gets an empty sitemap instead of invalid relative addresses.
+- IndexNow no longer submits posts and pages that are marked noindex or name another page as canonical. Changing either setting on a published item, or unpublishing it, still sends a ping so search engines notice, unless that save skips the redirect.
 - IndexNow submits the home page as `/` instead of its slug address, which only redirects.
 
 ## [1.55.0] - 2026-12-08

@@ -13,6 +13,8 @@ a slug can tell you.
 
 from __future__ import annotations
 
+import logging
+
 from flask import Blueprint, abort, current_app, g, render_template, request
 from flask.typing import ResponseReturnValue
 
@@ -22,6 +24,8 @@ from bragi.core.db import SessionLocal
 from bragi.core.htmx import is_htmx
 from bragi.core.pagination import page_arg
 from bragi.core.registry import Registry
+
+LOG = logging.getLogger(__name__)
 
 bp = Blueprint("search", __name__, template_folder="templates")
 
@@ -33,8 +37,12 @@ def _resolve_urls(hits: list[SearchHit], registry: Registry) -> None:
             spec = registry.content_type(hit.scope)
             # ponytail: one lookup per hit, at most a page of 20.
             row = db.get(spec.model, hit.entity_id) if spec else None
-            if spec and row is not None:
+            if spec is None or row is None:
+                continue
+            try:
                 hit.url = spec.url_for(row)
+            except Exception as exc:  # noqa: BLE001 -- url_for is plugin-defined
+                LOG.warning("search: url_for failed for %r: %s", row, exc)
 
 
 @bp.route("/search", methods=["GET"])

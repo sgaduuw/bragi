@@ -135,8 +135,8 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
     # 2) The item *was* published and just got unpublished (so the
     #    search engine re-crawls and updates its index with the new
     #    404 / 410, instead of keeping a stale snapshot live).
-    # 3) The item *was* published and its noindex or canonical
-    #    override changed: the engine only learns that by fetching
+    # 3) The item *was* published and its noindex, canonical
+    #    override or page kind changed: the engine only learns that by fetching
     #    the page again. Later edits of a noindex item stay silent.
     # A draft→draft edit (typo fix on a never-published post) is
     # silent: pinging IndexNow with a URL that 404s in delivery
@@ -155,7 +155,10 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
         return
     # Snapshots from writers that cannot touch these fields omit them,
     # which compares equal and so reads as "unchanged".
-    head_changed = any(before.get(key) != after.get(key) for key in ("noindex", "canonical_url"))
+    # `kind` counts because a blog index ignores its stored override.
+    head_changed = any(
+        before.get(key) != after.get(key) for key in ("noindex", "canonical_url", "kind")
+    )
     recrawl = _is_published(before) and (head_changed or not _is_published(after))
     _push_url_for_item(item, session, recrawl=recrawl)
 

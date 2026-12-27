@@ -186,8 +186,9 @@ posts without a time need a time entered, or cancellation to Draft.
 - **Push-crawl via IndexNow.** Post / page publish, update, and
   delete enqueue a debounced ping so participating search engines
   (Bing, Yandex, Seznam, Naver, ...) hear about the change. Content that
-  is noindex or canonical elsewhere is skipped, apart from one ping when
-  that setting changes. The POST
+  is noindex or canonical elsewhere is skipped, apart from a ping when
+  that setting changes or the content is unpublished. Saves that skip
+  the redirect send no update ping. The POST
   is off the request path: the lifecycle hook records the URL and the
   `bragi-tasks` worker (`bragi indexnow send-pending`) sends it once
   the hold-off window (`BRAGI_INDEXNOW_DEBOUNCE_SECONDS`, default

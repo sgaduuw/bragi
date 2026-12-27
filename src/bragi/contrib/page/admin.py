@@ -1696,8 +1696,9 @@ def _page_edit_snapshot(page: Page) -> dict[str, object]:
 
     Shared so a staged change drives the same side effects as a hand
     edit: the redirects subscriber keys its 301s off slug, parent and
-    kind; IndexNow keys its re-crawls off noindex and canonical. Read into a plain dict so the
-    `before` snapshot survives the field copy that follows.
+    kind; IndexNow keys its re-crawls off noindex, canonical and kind.
+    Read into a plain dict so the `before` snapshot survives the field
+    copy that follows.
     """
     return {
         "slug": page.slug,
