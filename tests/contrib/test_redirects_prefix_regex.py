@@ -298,3 +298,135 @@ def test_inactive_prefix_rule_ignored(
         db.commit()
     resp = delivery_app.test_client().get("/dead/page", headers={"Host": "blog.example.com"})
     assert resp.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("source_path", "target", "match_type"),
+    [
+        # What making the post index the home page writes.
+        ("/blog/", "/", MatchType.PREFIX),
+        (r"/blog/(.*)", r"/\1", MatchType.REGEX),
+        (r"/blog(.*)", r"\1", MatchType.REGEX),
+        (r"/blog/(.*)", r"/\1?from=https://old.example/", MatchType.REGEX),
+    ],
+)
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "/evil.example/",
+        "%2Fevil.example/",
+        "%5Cevil.example/",
+        "%09/evil.example/",
+        "%2F[x",
+        "a%0d%0aSet-Cookie:x",
+    ],
+)
+def test_visitor_cannot_steer_a_redirect_off_site(
+    delivery_app: Flask,
+    db_session_factory: sessionmaker[Session],
+    source_path: str,
+    target: str,
+    match_type: str,
+    tail: str,
+) -> None:
+    row_id = _add(
+        db_session_factory,
+        _site_id(db_session_factory),
+        source_path=source_path,
+        target=target,
+        match_type=match_type,
+    )
+    client = delivery_app.test_client()
+    host = {"Host": "blog.example.com"}
+    resp = client.get(f"/blog/{tail}", headers=host)
+    assert (resp.status_code, resp.location) == (404, None)
+    with db_session_factory() as db:
+        row = db.get(Redirect, row_id)
+        assert row is not None and row.hit_count == 0
+    assert client.get("/blog/hello/", headers=host).location.startswith("/hello/")
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+@pytest.mark.parametrize("match_type", [MatchType.PREFIX, MatchType.REGEX])
+def test_rule_to_another_host_keeps_working(
+    delivery_app: Flask,
+    db_session_factory: sessionmaker[Session],
+    scheme: str,
+    match_type: str,
+) -> None:
+    regex = match_type == MatchType.REGEX
+    _add(
+        db_session_factory,
+        _site_id(db_session_factory),
+        source_path="/old/(.*)" if regex else "/old/",
+        target=f"{scheme}://new.example/" + (r"\1" if regex else ""),
+        match_type=match_type,
+    )
+    resp = delivery_app.test_client().get("/old/x/", headers={"Host": "blog.example.com"})
+    assert resp.location == f"{scheme}://new.example/x/"
+
+
+@pytest.mark.parametrize("tail", [".evil.example/", "@evil.example/", ":99/", "[x", "/a%0ab"])
+def test_visitor_cannot_change_the_host_of_a_rule(
+    delivery_app: Flask, db_session_factory: sessionmaker[Session], tail: str
+) -> None:
+    _add(
+        db_session_factory,
+        _site_id(db_session_factory),
+        source_path="/old",
+        target="https://new.example",
+        match_type=MatchType.PREFIX,
+    )
+    client = delivery_app.test_client()
+    host = {"Host": "blog.example.com"}
+    resp = client.get(f"/old{tail}", headers=host)
+    assert (resp.status_code, resp.location) == (404, None)
+    assert client.get("/old/x/", headers=host).location == "https://new.example/x/"
+
+
+def test_visitor_cannot_supply_the_whole_target(
+    delivery_app: Flask, db_session_factory: sessionmaker[Session]
+) -> None:
+    _add(
+        db_session_factory,
+        _site_id(db_session_factory),
+        source_path="/blog/(.*)",
+        target=r"\1",
+        match_type=MatchType.REGEX,
+    )
+    resp = delivery_app.test_client().get(
+        "/blog/https://evil.example/", headers={"Host": "blog.example.com"}
+    )
+    assert (resp.status_code, resp.location) == (404, None)
+
+
+def test_exact_rule_with_an_off_site_path_is_ignored(
+    delivery_app: Flask, db_session_factory: sessionmaker[Session]
+) -> None:
+    """A slug of `/evil.example` under a post index at `/` builds this target."""
+    _add(
+        db_session_factory,
+        _site_id(db_session_factory),
+        source_path="/old/",
+        target="//evil.example/",
+        match_type=MatchType.EXACT,
+    )
+    resp = delivery_app.test_client().get("/old/", headers={"Host": "blog.example.com"})
+    assert (resp.status_code, resp.location) == (404, None)
+
+
+@pytest.mark.parametrize("target", ["", "/"])
+def test_gone_rule_does_not_need_a_usable_target(
+    delivery_app: Flask, db_session_factory: sessionmaker[Session], target: str
+) -> None:
+    _add(
+        db_session_factory,
+        _site_id(db_session_factory),
+        source_path="/old/",
+        target=target,
+        match_type=MatchType.PREFIX,
+        status_code=410,
+    )
+    client = delivery_app.test_client()
+    for path in ("/old/post/", "/old//x/"):
+        assert client.get(path, headers={"Host": "blog.example.com"}).status_code == 410
