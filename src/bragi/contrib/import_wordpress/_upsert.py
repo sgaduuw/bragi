@@ -26,7 +26,7 @@ from sqlalchemy import select
 
 from bragi.core.models.page import Page, PageStatus
 from bragi.core.models.post import Post, PostStatus
-from bragi.core.models.redirect import Redirect, RedirectSource
+from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.models.tag import Tag
 from bragi.core.models.user import User
 from bragi.core.render.markdown import render_markdown
@@ -186,6 +186,7 @@ def _maybe_emit_redirect(
         select(Redirect).where(
             Redirect.site_id == site_id,
             Redirect.source_path == source_path,
+            Redirect.match_type == MatchType.EXACT,
         )
     ).scalar_one_or_none()
     if clash is None:
@@ -220,7 +221,7 @@ def _decoded_slug(db: Any, item: dict[str, Any], siblings: Any, warnings: list[s
     if slug != raw and slug in db.scalars(siblings).all():
         warnings.append(
             f"{item['post_type']} {raw!r}: {slug!r} is already in use; "
-            "give one of the two another slug to make this one reachable"
+            "change the slug of this one in the editor to make it reachable"
         )
         return raw
     return slug

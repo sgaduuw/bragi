@@ -471,3 +471,15 @@ def test_migration_leaves_regex_rules_alone(
     migrate()
     with file_db_session_factory() as db:
         assert db.scalars(select(Redirect.source_path)).all() == ["^/a%c3%a9/"]
+
+
+def test_import_accepts_an_exact_and_a_prefix_rule_at_the_old_link(
+    site: Site, add: Add, file_db_session_factory: sessionmaker[Session], tmp_path: Path
+) -> None:
+    for match_type in ("prefix", "exact"):
+        add(Redirect, source_path=f"/2020/{DECODED}/", target="/x/", match_type=match_type)
+    link = f"{HOST}/2020/{ENCODED}/"
+    apply(_make_export(tmp_path, [_item(post_id="1", slug="a", link=link)]), site, {})
+    with file_db_session_factory() as db:
+        rules = db.scalars(select(Redirect).order_by(Redirect.id)).all()
+        assert [r.target for r in rules] == ["/x/", "/posts/a/"]
