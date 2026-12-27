@@ -32,22 +32,27 @@ from bragi.api import SiteSetting, hookimpl
 from bragi.contrib.indexnow.cli import indexnow_group
 from bragi.contrib.indexnow.views import bp as indexnow_bp
 from bragi.core.models.indexnow_ping import IndexNowPing
+from bragi.core.models.post import Post
 from bragi.core.models.site import Site
 from bragi.core.seo import indexable_url
 from bragi.core.time import naive_utcnow
+from bragi.core.url import post_url_for
 from bragi.settings import settings
 
 LOG = logging.getLogger(__name__)
 
 
-def _push_url_for_item(item: Any, session: Any, *, recrawl: bool = False) -> None:
+def _push_url_for_item(
+    item: Any, session: Any, *, recrawl: bool = False, old_slug: str | None = None
+) -> None:
     """Resolve site + URL + key, then enqueue a debounced ping on
     the supplied session.
 
     Only indexable URLs are pushed, unless `recrawl` says the engine
     may hold a copy that just went stale (unpublished, or newly
     noindex / canonical elsewhere) and must fetch it again to
-    find out. Quiet on every miss path so a missing key,
+    find out. `old_slug` pushes a post's previous address instead of
+    its current one. Quiet on every miss path so a missing key,
     a missing site, or a missing content-type spec never raises into
     the calling lifecycle hook."""
     site_id = getattr(item, "site_id", None)
@@ -76,6 +81,8 @@ def _push_url_for_item(item: Any, session: Any, *, recrawl: bool = False) -> Non
     except Exception as exc:  # noqa: BLE001 -- url_for is plugin-defined
         LOG.warning("IndexNow: url_for failed for %r: %s", item, exc)
         return
+    if old_slug and isinstance(item, Post):
+        path = post_url_for(site, old_slug, published_at=item.published_at, db=session)
     if path is None:
         # No public URL on this site (e.g. a post when the site
         # has no POST_INDEX page). Nothing to enqueue.
@@ -153,32 +160,27 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
     # A draft→draft edit (typo fix on a never-published post) is
     # silent: pinging IndexNow with a URL that 404s in delivery
     # wastes quota and trains the engine to downweight the host.
-    #
-    # An UNLISTED target is never pinged: unlisted means "hidden from
-    # discovery", so asking a search engine to (re-)crawl it is exactly
-    # backwards. It stays reachable and not-noindex, so any prior
-    # published snapshot persists regardless; we just don't re-promote it.
-    after_status = (
-        after.get("status") if isinstance(after, dict) else getattr(after, "status", None)
-    )
-    if after_status == "unlisted":
-        return
+    # Unlisting is case 2: the page stays up but turns noindex, and only
+    # a re-crawl drops it from an index that already lists it.
     if not _is_published(after) and not _is_published(before):
         return
     recrawl = _is_published(before) and (
         _declared(before) != _declared(after) or not _is_published(after)
     )
-    _push_url_for_item(item, session, recrawl=recrawl)
+    # Engines know the address a post had while published, not one it got in
+    # the same save as it was taken down. Pages still ping their new address.
+    old_slug = None if _is_published(after) else before.get("slug")
+    _push_url_for_item(item, session, recrawl=recrawl, old_slug=old_slug)
 
 
 @hookimpl
 def on_post_deleted(item: Any, session: Any) -> None:
     # Fires BEFORE the row is deleted, so url_for still works.
-    # No status filter: a deletion of any status wants the search
-    # engine to recrawl-and-confirm-404. (Draft deletions are
-    # almost no-ops because the URL was never crawled in the first
-    # place, but pinging is harmless and avoids a stale-cache edge
-    # case if a draft was ever briefly published.)
+    # Only indexable items are pinged; there is no other status filter,
+    # because a deletion wants the search engine to recrawl and confirm
+    # the 404. (Draft deletions are almost no-ops because the URL was
+    # never crawled in the first place, but pinging is harmless and
+    # avoids a stale-cache edge case if a draft was ever published.)
     _push_url_for_item(item, session)
 
 

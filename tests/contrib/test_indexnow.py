@@ -324,17 +324,26 @@ def test_unpublish_enqueues(
         assert _pending_urls(db) == ["https://blog.example.com/posts/hello/"]
 
 
-def test_delist_to_unlisted_does_not_enqueue(
+@pytest.mark.parametrize(
+    ("before", "pinged"),
+    [
+        (PostStatus.PUBLISHED, ["https://blog.example.com/posts/hello/"]),
+        (PostStatus.UNLISTED, []),
+    ],
+)
+def test_unlisting_enqueues_recrawl_once(
     admin_app: Flask,
     db_session_factory: sessionmaker[Session],
     monkeypatch: pytest.MonkeyPatch,
+    before: str,
+    pinged: list[str],
 ) -> None:
-    """published→unlisted must NOT ping IndexNow: unlisted is hidden from
-    discovery, so asking an engine to re-crawl it is backwards (the URL
-    stays 200 and is not auto-noindex)."""
+    """published→unlisted turns the page noindex, which an engine that
+    already lists it only learns by fetching it again. Edits of a post that
+    is already unlisted stay silent."""
     with db_session_factory() as db:
         post = db.execute(select(Post).where(Post.slug == "hello")).scalar_one()
-        post.status = PostStatus.PUBLISHED
+        post.status = before
         db.commit()
         post_id = post.id
 
@@ -342,7 +351,7 @@ def test_delist_to_unlisted_does_not_enqueue(
     client = admin_app.test_client()
     _login(client)
     token = csrf_token(client, path=f"/admin/sites/blog/posts/{post_id}/edit")
-    client.post(
+    response = client.post(
         f"/admin/sites/blog/posts/{post_id}/edit",
         data={
             "title": "Hello",
@@ -352,8 +361,9 @@ def test_delist_to_unlisted_does_not_enqueue(
             "_csrf_token": token,
         },
     )
+    assert response.status_code == 302
     with db_session_factory() as db:
-        assert _pending_urls(db) == []
+        assert _pending_urls(db) == pinged
 
 
 def test_slug_change_enqueues_new_url(

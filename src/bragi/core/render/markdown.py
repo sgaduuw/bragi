@@ -28,9 +28,21 @@ from typing import Any, cast
 
 from flask import Flask, current_app, has_app_context
 from markdown_it import MarkdownIt
+from markdown_it.rules_core import StateCore
 from mdit_py_plugins.attrs import attrs_plugin
 
 from bragi.core.render.transforms import TransformRegistry
+
+
+def _demote_h1(state: StateCore) -> None:
+    """Render `# Heading` as an h2: the page title is the page's only h1.
+
+    Other levels stay as written. Stored `body_html` from before this rule
+    was converted by the `demote_h1_in_body_html` migration.
+    """
+    for token in state.tokens:
+        if token.tag == "h1":
+            token.tag = "h2"
 
 
 def _build_renderer() -> MarkdownIt:
@@ -43,9 +55,11 @@ def _build_renderer() -> MarkdownIt:
     parser doesn't validate, so unknown classes pass through
     unchanged and don't break the render.
     """
-    return (
+    md = (
         MarkdownIt("commonmark", {"html": False, "linkify": True}).enable("table").use(attrs_plugin)
     )
+    md.core.ruler.push("demote_h1", _demote_h1)
+    return md
 
 
 @lru_cache(maxsize=1)

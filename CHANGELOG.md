@@ -14,6 +14,9 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Themes that override `delivery/post.html` or `delivery/post_index.html` need to add these links themselves, from `tag_links` (label and address pairs) and `archive_url`.
 
 ### Changed
+- Unlisted posts are marked noindex, so a search engine that finds the link does not list them. Making a published post Unlisted now sends an IndexNow ping, so engines that already list it notice.
+- A `#` heading in a post, page or profile biography is shown as a second-level heading, because the title is already the page's first-level one. It now also appears in the table of contents. `##` and deeper stay as they are. A migration converts existing content; the Markdown itself is not changed. A live post or page that has a working copy is converted when it is next saved in the editor or the copy is promoted.
+- The minimal and serif themes show the site owner's profile links (`rel="me"`) in the footer, like the default theme.
 - Theme overrides of delivery templates should write dates as `{{ post.published_at | utc_iso }}` instead of calling `.isoformat()`, which leaves out the timezone.
 - Plugin API: `SearchHit` has an optional `url`, which the search view fills in from the content type. Search backends leave it unset; theme overrides of `delivery/_search_results.html` should link to `hit.url` instead of building an address from the slug.
 
@@ -24,7 +27,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Search results link to the real address of each post and page. They pointed at `/posts/<slug>/` and `/pages/<slug>/`, which returned 404 for pages, for blogs at another address, and for dated permalinks.
 - The search page shows the site's header, navigation, footer and language like every other page, and is marked noindex.
 - `sitemap.xml` leaves out posts and pages that are marked noindex or name another page as canonical, and lists the address the page itself declares. Imported posts that still name an old address as canonical therefore drop out; clear the canonical URL field to list them again. A site without a canonical URL gets an empty sitemap instead of invalid relative addresses.
-- IndexNow no longer submits posts and pages that are marked noindex or name another page as canonical. Marking a published item noindex, pointing it at another page, undoing either, or unpublishing it still sends a ping so search engines notice, unless that save skips the redirect or makes the item Unlisted.
+- IndexNow no longer submits posts and pages that are marked noindex or name another page as canonical. Marking a published item noindex, pointing it at another page, undoing either, or unpublishing it still sends a ping so search engines notice, unless that save skips the redirect.
 - A canonical URL override that is only another spelling of the page's own address (letter case, `:443`, a missing trailing slash, credentials) now shows as that address in the page head, instead of exactly as typed.
 - Saving a post keeps imported tags whose address differs from their name. The editor replaced them with a new tag, or dropped names without Latin letters.
 - Redirect chains and loops are recognised through addresses with encoded characters.
@@ -42,6 +45,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Profile pages are described to search engines as a `ProfilePage`, and the home page names the site with `WebSite` data. Theme overrides of `delivery/page.html`, `post_index.html`, `profile.html` or `resume.html` can add the latter by including `delivery/_website_jsonld.html` in their `jsonld` block. In `delivery/profile.html`, `profile_jsonld` is now the `ProfilePage`; the person is under `mainEntity`.
 - The profile links in the footer no longer carry `sameAs` markup, which had no effect there. `rel="me"` stays.
 - A slug that is already taken now gives a message instead of a server error when you create or save a post, promote a working copy, restore a revision, or move a page to another parent. Nothing is changed, and what you typed is kept. Before, promoting, restoring or moving could also leave two top-level pages with the same address, which then failed with a server error for visitors when both were published. If a site already has such a pair, change the slug of one of them.
+- Restoring a revision renders its Markdown again instead of reusing the HTML from when it was saved.
+- Unpublishing or unlisting a post and changing its slug in one save sends the IndexNow ping for the address search engines know, not the new one.
 - Restoring a revision whose featured image was deleted works again. The image is left out, and a message says so. Before, it failed with a server error.
 - Restoring a revision that moves a page back to an earlier parent redirects the address the page leaves, like any other move.
 - Old addresses lead to the current one again after a change is undone, for example a slug, parent or post index changed and changed back. Redirects now stop at the first address that serves content. Before, visitors got a server error or ended up on the wrong page. This also applies to redirects that already exist.

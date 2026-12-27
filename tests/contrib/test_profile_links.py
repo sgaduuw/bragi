@@ -74,6 +74,20 @@ def test_partial_renders_owner_links_in_order(delivery_app: Flask, db_session: S
     assert 0 <= gh < masto
 
 
+@pytest.mark.parametrize("theme", ["default", "minimal", "serif", "terminal"])
+def test_every_builtin_theme_shows_the_links_once(
+    delivery_app: Flask, db_session: Session, theme: str
+) -> None:
+    site = db_session.execute(select(Site).where(Site.hostname == "t.example")).scalar_one()
+    site.theme = theme
+    db_session.commit()
+    response = delivery_app.test_client().get("/search", headers={"Host": "t.example"})
+    assert response.status_code == 200
+    html = response.data.decode()
+    assert f"/theme/{theme}/static/theme.css" in html
+    assert html.count('rel="me"') == 2
+
+
 def test_partial_renders_nothing_when_owner_has_no_links(
     patched_session_locals: sessionmaker[Session],
     db_session: Session,

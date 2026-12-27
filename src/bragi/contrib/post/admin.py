@@ -315,6 +315,10 @@ def _render_post_form(
         body = form.get("body_markdown", "")
         candidate = Post(
             title=form.get("title", ""),
+            # A working copy has no status of its own: promoting keeps the live one.
+            status=live.status
+            if is_working_copy and isinstance(live, Post)
+            else form.get("status"),
             featured_image_id=featured_id,
             body_excerpt=post.body_excerpt
             if request.method != "POST" and post and body == post.body_markdown
@@ -1882,6 +1886,14 @@ def restore_revision(site_slug: str, post_id: int, rev_id: int) -> ResponseRetur
     after capturing the now-current state as a fresh revision so
     the restore is itself undoable."""
     with SessionLocal() as db:
+        resolve_site_or_abort(db, site_slug)
+        # Rendering can be slow, so it happens before the lock, reading only
+        # the revision: everything else is checked under the lock. The stored
+        # HTML may date from an older renderer.
+        revision = db.get(PostRevision, rev_id)
+        body_html = ""
+        if revision is not None and revision.post_id == post_id:
+            body_html = render_markdown(revision.body_markdown)
         # Read hook state under the same writer lock as scheduled publication.
         lock_editor_write(db)
         site = resolve_site_or_abort(db, site_slug)
@@ -1929,7 +1941,7 @@ def restore_revision(site_slug: str, post_id: int, rev_id: int) -> ResponseRetur
         post.status = PostStatus.DRAFT if restored_schedule else revision.status
         post.scheduled_for = None
         post.body_markdown = revision.body_markdown
-        post.body_html = revision.body_html
+        post.body_html = body_html
         post.body_excerpt = revision.body_excerpt
         post.meta_description = revision.meta_description
         post.featured_image_id = featured_image_id
