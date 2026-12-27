@@ -76,9 +76,8 @@ The saved schedule shows its UTC offset. Bragi stores the instant in UTC, so a l
 site-timezone change only changes its display. Reload an editor opened before such
 a change before saving a schedule.
 
-Reopen the post to inspect or change its time. To cancel, choose **Draft** and save;
-the inline status control can also cancel by selecting Draft. Scheduling does not
-publish immediately. A post already public must be unpublished before scheduling;
+Reopen the post to inspect or change its time. To cancel, choose **Draft** and save.
+Scheduling does not publish immediately. A post already public must be unpublished before scheduling;
 working-copy promotion remains immediate.
 
 New schedules cannot use a local time skipped by a daylight-saving change, or one

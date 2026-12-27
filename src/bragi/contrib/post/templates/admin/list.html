@@ -1,26 +1,131 @@
 {% extends "admin/base.html" %}
 {% block title %}Posts &middot; bragi admin{% endblock %}
-{% block head_extra %}
-<link rel="stylesheet" href="{{ url_for('admin_static.static', filename='bulk_select.css') }}">
-{% endblock %}
 {% block content %}
-<div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem;">
-  <h1 style="margin: 0;">Posts</h1>
-  <a href="{{ url_for('post_admin.new_post') }}" class="btn">New post</a>
-  <button type="button"
-          class="btn secondary"
-          hx-get="{{ url_for('post_admin.list_posts') }}"
-          hx-target="#post-list-table"
-          hx-swap="outerHTML">Refresh</button>
-  {% with bulk_action_url=url_for('post_admin.bulk_delete_posts', site_slug=request.view_args['site_slug']),
+<div class="page-head">
+  <h1>Posts</h1>
+  {% if is_editor and posts %}
+  {% with bulk_action_url=url_for('post_admin.bulk_delete_posts', **list_args),
           singular="post",
           plural="posts",
-          wrapper_id="post-list-table" %}
+          wrapper_id="post-list" %}
     {% include "admin/_bulk_actions_bar.html" %}
   {% endwith %}
+  {% endif %}
+  <a href="{{ url_for('post_admin.new_post') }}" class="btn">New post</a>
 </div>
 
-{% include "admin/_post_list_table.html" %}
+{% if posts or query or status %}
+<div class="list-bar">
+  <nav class="list-tabs" aria-label="Filter posts">
+    {% for key, label, count in tabs %}
+    <a href="{{ url_for('post_admin.list_posts', status=key or none, q=query or none) }}"
+       {%- if key == status %} aria-current="page"{% endif %}>{{ label }} <span>{{ count }}</span></a>
+    {% endfor %}
+  </nav>
+  <form class="list-search" role="search" action="{{ url_for('post_admin.list_posts') }}">
+    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+    <input type="search" name="q" value="{{ query }}" maxlength="200"
+           aria-label="Search posts" placeholder="Search title or slug">
+    <button type="submit" class="secondary">Search</button>
+  </form>
+</div>
+{% endif %}
 
+{% if posts %}
+<table id="post-list">
+  <thead>
+    <tr>
+      {% if is_editor %}
+      <th class="bulk-col">
+        <input type="checkbox" class="bulk-select-all-header" aria-label="Select all visible posts">
+      </th>
+      {% endif %}
+      <th>Title</th>
+      <th>Status</th>
+      <th class="col-date">Date</th>
+      <th class="col-actions"><span class="visually-hidden">Actions</span></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for post in posts %}
+    {% set can_edit = is_editor or post.author_id == session['user_id'] %}
+    <tr id="post-{{ post.id }}">
+      {% if is_editor %}
+      <td class="bulk-col">
+        <input type="checkbox" class="bulk-select" value="{{ post.id }}" aria-label="Select {{ post.title }}">
+      </td>
+      {% endif %}
+      <td>
+        {% if can_edit %}
+        <a class="bulk-row-title" href="{{ url_for('post_admin.edit_post', post_id=post.id) }}">{{ post.title }}</a>
+        {% else %}
+        <span class="bulk-row-title">{{ post.title }}</span>
+        {% endif %}
+        <small class="row-sub">{{ post.slug }}{% if post.is_pinned %} &middot; Pinned{% endif %}</small>
+      </td>
+      <td>
+        <span class="badge badge--{{ post.status }}">{{ post.status | capitalize }}</span>
+        {% if post.id in staged_ids %}
+        <a class="badge badge--staged" href="{{ url_for('post_admin.post_working_copy_editor', post_id=post.id) }}">Staged edits</a>
+        {% endif %}
+        {% set schedule = post_schedule(post, site) %}
+        {% include "admin/_post_schedule.html" %}
+      </td>
+      <td class="col-date">
+        {%- if post.published_at %}{{ post.published_at.strftime('%-d %b %Y') }}
+        {%- else %}Edited {{ post.updated_at.strftime('%-d %b %Y') }}{% endif -%}
+      </td>
+      <td class="col-actions">
+        {% set public_url = public_urls.get(post.id) %}
+        {% if can_edit or public_url %}
+        <details class="row-actions" name="row-actions">
+          <summary aria-label="Actions for {{ post.title }}">&#8943;</summary>
+          <div class="dropdown-panel">
+            {% if public_url %}
+            <a href="{{ public_url }}" target="_blank" rel="noopener">View on site</a>
+            {% endif %}
+            {% if can_edit %}
+            <form method="post" action="{{ url_for('post_admin.pin_toggle', post_id=post.id, **list_args) }}">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <button type="submit">{{ 'Unpin' if post.is_pinned else 'Pin' }}</button>
+            </form>
+            <a href="{{ url_for('post_admin.list_revisions', post_id=post.id) }}">Revisions</a>
+            {% endif %}
+            {% if is_editor %}
+            <form method="post" action="{{ url_for('post_admin.delete_post', post_id=post.id, **list_args) }}"
+                  onsubmit="return confirm('Delete this post? This cannot be undone.');">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="danger">Delete</button>
+            </form>
+            {% endif %}
+          </div>
+        </details>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% if pages > 1 %}
+<nav class="pager" aria-label="Pages">
+  {% if page > 1 %}
+  <a class="btn secondary" href="{{ url_for('post_admin.list_posts', status=status or none, q=query or none, page=page - 1) }}">Newer</a>
+  {% endif %}
+  <span>Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}
+  <a class="btn secondary" href="{{ url_for('post_admin.list_posts', status=status or none, q=query or none, page=page + 1) }}">Older</a>
+  {% endif %}
+</nav>
+{% endif %}
+
+{% elif query or status %}
+<p>No posts match. <a href="{{ url_for('post_admin.list_posts') }}">Show all posts</a></p>
+{% else %}
+<p>No posts yet. <a href="{{ url_for('post_admin.new_post') }}">Create your first one.</a></p>
+{% endif %}
+
+{% if is_editor %}
 <script src="{{ url_for('admin_static.static', filename='bulk_select.js') }}"></script>
+{% endif %}
 {% endblock %}

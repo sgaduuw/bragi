@@ -87,9 +87,10 @@ def test_bulk_select_assets_served(admin_app: Flask) -> None:
     # An accidental 'admin/' prefix double-resolves and 404s, which
     # leaves checkboxes visible on cold load and breaks Select.
     client = admin_app.test_client()
-    css = client.get("/admin/static/bulk_select.css")
-    assert css.status_code == 200
-    assert css.headers["Content-Type"].startswith("text/css")
+    # The checkbox column is hidden by the stylesheet every page loads:
+    # boosted navigation never picks up a page's own <head> styles.
+    css = client.get("/admin/static/admin-chrome.css")
+    assert ".bulk-col { display: none; }" in " ".join(css.text.split())
     js = client.get("/admin/static/bulk_select.js")
     assert js.status_code == 200
     assert js.headers["Content-Type"].startswith(("application/javascript", "text/javascript"))
@@ -211,7 +212,7 @@ def test_bulk_select_list_templates_use_bare_filenames() -> None:
     # Direct structural guard against the double-prefix bug. The
     # asset-serving test above only catches blueprint/file regressions;
     # this one catches the more common failure mode: a template author
-    # re-introducing `filename='admin/bulk_select.css'`.
+    # re-introducing `filename='admin/bulk_select.js'`.
     from pathlib import Path
 
     src = Path(__file__).resolve().parents[2] / "src" / "bragi"
@@ -222,7 +223,6 @@ def test_bulk_select_list_templates_use_bare_filenames() -> None:
     ]
     for tmpl in templates:
         text = tmpl.read_text()
-        assert "filename='bulk_select.css'" in text, f"{tmpl}: missing CSS ref"
         script = "media_select.js" if tmpl.name == "attachments_list.html" else "bulk_select.js"
         assert f"filename='{script}'" in text, f"{tmpl}: missing JS ref"
         assert f"filename='admin/{script}'" not in text, f"{tmpl}: double-prefix bug"
