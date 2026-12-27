@@ -66,7 +66,8 @@ def test_partial_renders_owner_links_in_order(delivery_app: Flask, db_session: S
     assert 'class="profile-links__heading"' in html
     assert ">Links</h2>" in html
     assert 'rel="me"' in html
-    assert 'itemprop="sameAs"' in html
+    # Microdata needs an enclosing item, which this list does not have.
+    assert "itemprop" not in html
     assert "https://github.com/you" in html
     gh = html.find(">GitHub<")
     masto = html.find(">Mastodon<")

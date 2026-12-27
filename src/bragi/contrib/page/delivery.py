@@ -78,7 +78,7 @@ from bragi.core.url import (
 
 DEFAULT_POSTS_PER_PAGE = 10
 
-# Bump when the page or resume markup changes shape, like ARCHIVE_ETAG_VERSION.
+# Bump when the page, profile or resume markup changes shape, like ARCHIVE_ETAG_VERSION.
 PAGE_ETAG_VERSION = "v2"
 
 DEFAULT_PINNED_AUTOADVANCE_SECONDS = 7
@@ -163,7 +163,7 @@ def _render_profile_page(page: Page) -> Response:
             if author is not None and author.updated_at is not None:
                 last_modified = max(page.updated_at, author.updated_at)
     last_modified = fold_site_mtime(last_modified)
-    etag = etag_for("profile", page.id, last_modified)
+    etag = etag_for("profile", f"{PAGE_ETAG_VERSION}|{page.id}", last_modified)
     not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
     if not_modified is not None:
         return not_modified
@@ -280,7 +280,7 @@ def render_post_index_page(site: Site, page: Page, page_n: int = 1) -> Response:
         index_base = "/" if site.home_page_id == page.id else page_url_for(page, db=db)
         index_path = _paginated_index_url(index_base, page_n)
         metadata = effective_metadata(
-            item=page, site=site, public_path=index_path, db=db, page_kind=page.kind
+            item=page, site=site, public_path=index_path, db=db, page_kind=page.kind, page_n=page_n
         )
         body = render_template(
             "delivery/post_index.html",

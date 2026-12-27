@@ -25,6 +25,7 @@
         "description": page.meta_description or page.body_excerpt or None,
   } -%}
   <script type="application/ld+json">{{ jsonld | tojson }}</script>
+  {% include "delivery/_website_jsonld.html" %}
 {% endblock %}
 {% block content %}
 <article>

@@ -1,0 +1,10 @@
+{# Names the site for search engines. Only the page at the site root may
+   carry it, so it asks the canonical rather than which page is home. #}
+{% if site and canonical_url == site.base_url ~ "/" %}
+  <script type="application/ld+json">{{ {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": site.title,
+        "url": canonical_url,
+  } | tojson }}</script>
+{% endif %}

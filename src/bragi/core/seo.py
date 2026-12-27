@@ -167,9 +167,12 @@ def effective_metadata(
     db: Session,
     page_kind: str | None = None,
     profile: ProfileView | None = None,
+    page_n: int = 1,
 ) -> EffectiveMetadata:
     """Resolve the same values for public heads and illustrative admin cards."""
     title = item.meta_title or item.title
+    if page_n > 1:  # Later pages of a blog index need a title of their own.
+        title = f"{title}, page {page_n}"
     description = item.meta_description or None
     description_source = "Meta description" if description else "Body excerpt"
     if not description and page_kind == "profile" and profile and profile.bio_text:

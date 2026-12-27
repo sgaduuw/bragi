@@ -2,7 +2,7 @@
 
    Renders the page author's profile (passed as `profile`, a
    `bragi.core.profiles.ProfileView`) as an IndieWeb h-card (mf2) plus a
-   JSON-LD Person block. The h-card lets webmention senders / IndieWeb tools
+   JSON-LD ProfilePage about that Person. The h-card lets webmention senders / IndieWeb tools
    resolve the author identity; the JSON-LD feeds search engines. The stored
    avatar URL and rel="me" link URLs were validated at save time.
 
@@ -31,6 +31,7 @@
 
 {% block jsonld %}
   {% if profile_jsonld %}<script type="application/ld+json">{{ profile_jsonld | tojson }}</script>{% endif %}
+  {% include "delivery/_website_jsonld.html" %}
 {% endblock %}
 
 {% block content %}

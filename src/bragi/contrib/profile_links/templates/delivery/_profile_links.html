@@ -7,12 +7,11 @@
    markup. Stable `.profile-links__*` hooks let each theme style
    without touching this markup.
 
-   ponytail: `rel="me"` + `itemprop="sameAs"` are hardcoded for the
-   identity-only v1 (every link is one of the owner's own profiles).
+   ponytail: `rel="me"` is hardcoded for the identity-only v1 (every
+   link is one of the owner's own profiles).
    When a `rel`/`kind` field lands (see
    `_claude/specs/2026-06-27-profile-links-site-section-design.md`),
-   switch to `rel="{{ link.rel }}"` and gate `sameAs` on
-   `rel == "me"`. #}
+   switch to `rel="{{ link.rel }}"`. #}
 {% set links = profile_links() %}
 {% if links %}
 <nav class="profile-links" aria-labelledby="profile-links-heading">
@@ -21,7 +20,7 @@
     {% for link in links %}
       <li class="profile-links__item">
         <a class="profile-links__link" href="{{ link.url }}"
-           rel="me" itemprop="sameAs">{{ link.label }}</a>
+           rel="me">{{ link.label }}</a>
       </li>
     {% endfor %}
   </ul>

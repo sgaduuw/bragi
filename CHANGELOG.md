@@ -38,6 +38,9 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Posts no longer link the author to a profile page that is offline because a parent page is a draft. Cached posts are refreshed when the author's name, bio or profile page changes.
 - Two published top-level pages that already share a slug no longer make that address fail with a server error; the older page is shown.
 - The author link on posts goes straight to `/` when the author's profile page is the home page, instead of through a redirect.
+- Later pages of the blog index have their own title ("Writing, page 2") instead of repeating the first page's.
+- Profile pages are described to search engines as a `ProfilePage`, and the home page names the site with `WebSite` data. Theme overrides of `delivery/page.html`, `post_index.html`, `profile.html` or `resume.html` can add the latter by including `delivery/_website_jsonld.html` in their `jsonld` block.
+- The profile links in the footer no longer carry `sameAs` markup, which had no effect there. `rel="me"` stays.
 - A slug that is already taken now gives a message instead of a server error when you create or save a post, promote a working copy, restore a revision, or move a page to another parent. Nothing is changed, and what you typed is kept. Before, promoting, restoring or moving could also leave two top-level pages with the same address, which then failed with a server error for visitors when both were published. If a site already has such a pair, change the slug of one of them.
 - Changing a page's slug in the Pages list only refuses slugs used under the same parent, like the page editor. Before, it refused slugs used anywhere on the site, and failed with a server error when several pages had the slug.
 

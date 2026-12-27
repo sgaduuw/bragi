@@ -153,7 +153,13 @@ def _render_page(page: Any, _request: Any) -> str:
         return render_template(
             "delivery/profile.html",
             profile=profile,
-            profile_jsonld=profile_jsonld(profile, metadata.canonical_url) if profile else None,
+            profile_jsonld={
+                "@context": "https://schema.org",
+                "@type": "ProfilePage",
+                "mainEntity": profile_jsonld(profile, metadata.canonical_url),
+            }
+            if profile
+            else None,
             **context,
         )
     return render_template("delivery/page.html", **context)

@@ -77,7 +77,7 @@ template extends:
 | `meta` | description / canonical / robots meta tags |
 | `feed_links` | Atom `<link rel="alternate">` |
 | `social_meta` | Open Graph + Twitter Card meta (content templates override) |
-| `jsonld` | JSON-LD `<script>` (content templates override) |
+| `jsonld` | JSON-LD `<script>` (content templates override; include `delivery/_website_jsonld.html` in templates that can be the home page) |
 | `content` | the page body |
 
 Plus the Jinja globals plugins register: `pygments_css_url`,
