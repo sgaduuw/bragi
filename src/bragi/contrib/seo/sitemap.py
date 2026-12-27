@@ -40,11 +40,18 @@ from sqlalchemy.orm import Session
 
 from bragi.core.cache import apply_cache_policy
 from bragi.core.db import SessionLocal
+from bragi.core.models.page import Page
 from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag
 from bragi.core.seo import indexable_url
-from bragi.core.url import archive_url_for, prewarm_page_url_cache, tag_url_for
+from bragi.core.url import (
+    archive_url_for,
+    page_url_for,
+    prewarm_page_url_cache,
+    published_page_at,
+    tag_url_for,
+)
 
 bp = Blueprint("seo_sitemap", __name__)
 
@@ -92,8 +99,8 @@ def sitemap_xml() -> ResponseReturnValue:
         else []
     )
 
-    entries: list[tuple[Any, str]] = []
-    claimed: set[str | None] = set()
+    # Keyed by URL: a post can share its address with the archive.
+    entries: dict[str, Any] = {}
     with SessionLocal() as db:
         # Bulk-load the site's pages so every per-row `url_for`'s
         # parent-chain walk hits the session identity map rather
@@ -118,28 +125,30 @@ def sitemap_xml() -> ResponseReturnValue:
                     # A misbehaving content-type plugin shouldn't
                     # take the whole sitemap out; skip and move on.
                     continue
-                claimed.add(path)
                 url = indexable_url(item=row, site=site, public_path=path)
                 if url is not None:
-                    entries.append((row.updated_at, url))
+                    entries[url] = row.updated_at
+        pages = db.execute(select(Page).where(Page.site_id == site.id)).scalars()
+        page_paths = {page_url_for(page, db=db) for page in pages}
         for updated_at, path in _listing_entries(db, site):
             # Delivery serves a real page in place of a listing at the same
-            # address, and that page may be noindex.
-            if path in claimed:
+            # address, and that page may be noindex or redirect. Few paths
+            # collide, so the chain walk is not run for every listing.
+            if path in page_paths and published_page_at(db, site.id, path.strip("/").split("/")):
                 continue
             url = indexable_url(item=None, site=site, public_path=path)
             if url is not None:
-                entries.append((updated_at, url))
+                entries.setdefault(url, updated_at)
 
     # Sort newest-first across all content types so the
     # most-recently-changed URLs appear at the top of the file.
-    entries.sort(key=lambda e: e[0], reverse=True)
+    newest_first = sorted(entries.items(), key=lambda e: e[1], reverse=True)
 
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
     ]
-    for updated_at, url in entries:
+    for url, updated_at in newest_first:
         loc = escape(url)
         lastmod = updated_at.strftime("%Y-%m-%d")
         lines.append("  <url>")

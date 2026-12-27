@@ -115,6 +115,37 @@ def page_url_for(page: Page, *, db: Session | None = None) -> str:
     return "/" + "/".join(_resolve_segments(db, page)) + "/"
 
 
+def published_page_at(db: Session, site_id: int, slugs: list[str]) -> Page | None:
+    """The page delivery serves at the path `slugs`, or None.
+
+    Walks slugs left-to-right, each step rooted at the previous
+    page's id. An unpublished ancestor breaks the chain.
+
+    Tree depth is small in practice (CMS pages rarely nest beyond
+    2-3 levels), so a per-step query is fine; CONTEXT.md's mention
+    of a future LRU cache applies here too if profiles ever flag
+    it.
+    """
+    parent_id: int | None = None
+    page: Page | None = None
+    for slug in slugs:
+        stmt = select(Page).where(
+            Page.site_id == site_id,
+            Page.slug == slug,
+            Page.status == PageStatus.PUBLISHED,
+        )
+        stmt = (
+            stmt.where(Page.parent_id.is_(None))
+            if parent_id is None
+            else stmt.where(Page.parent_id == parent_id)
+        )
+        page = db.execute(stmt).scalar_one_or_none()
+        if page is None:
+            return None
+        parent_id = page.id
+    return page
+
+
 def author_profile_url_for(db: Session, site: Site, author_id: int) -> str | None:
     """Public URL of the author's profile page on `site`, or None.
 
@@ -367,12 +398,13 @@ def tag_url_for(site: Site, tag_slug: str, *, db: Session | None = None) -> str 
 
     The slug is percent-encoded because WordPress imports store slugs
     that already contain `%`; delivery decodes the path once, so an
-    unencoded one would never match.
+    unencoded one would never match. `:` is legal as is and common there
+    (`category:news`).
     """
     prefix = post_index_url_for(site, db=db)
     if prefix is None:
         return None
-    return f"{prefix}{tag_segment_for(site)}/{quote(tag_slug, safe='')}/"
+    return f"{prefix}{tag_segment_for(site)}/{quote(tag_slug, safe=':')}/"
 
 
 def archive_url_for(

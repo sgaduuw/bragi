@@ -45,7 +45,6 @@ from flask import (
 )
 from flask.typing import ResponseReturnValue
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
 from werkzeug.wrappers import Response
 
 from bragi.contrib.page.archive import (
@@ -57,7 +56,7 @@ from bragi.contrib.page.listing import listing_head
 from bragi.core.cache import attach_validators, etag_for, fold_site_mtime, maybe_304
 from bragi.core.db import SessionLocal
 from bragi.core.feed import build_atom_feed
-from bragi.core.models.page import Page, PageKind, PageStatus
+from bragi.core.models.page import Page, PageKind
 from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag
@@ -70,6 +69,7 @@ from bragi.core.url import (
     permalink_depth,
     permalink_style_for,
     post_index_page_for,
+    published_page_at,
     tag_segment_for,
     tag_url_for,
     valid_permalink_date_segments,
@@ -117,35 +117,6 @@ bp = Blueprint(
 # ============================================================
 # Chain resolution
 # ============================================================
-
-
-def _resolve_page_chain(db: Session, site_id: int, slugs: list[str]) -> Page | None:
-    """Walk slugs left-to-right, each step rooted at the previous
-    page's id. Returns the leaf Page or None if the chain breaks.
-
-    Tree depth is small in practice (CMS pages rarely nest beyond
-    2-3 levels), so a per-step query is fine; CONTEXT.md's mention
-    of a future LRU cache applies here too if profiles ever flag
-    it.
-    """
-    parent_id: int | None = None
-    page: Page | None = None
-    for slug in slugs:
-        stmt = select(Page).where(
-            Page.site_id == site_id,
-            Page.slug == slug,
-            Page.status == PageStatus.PUBLISHED,
-        )
-        stmt = (
-            stmt.where(Page.parent_id.is_(None))
-            if parent_id is None
-            else stmt.where(Page.parent_id == parent_id)
-        )
-        page = db.execute(stmt).scalar_one_or_none()
-        if page is None:
-            return None
-        parent_id = page.id
-    return page
 
 
 # ============================================================
@@ -707,7 +678,7 @@ def show_page(slug_path: str) -> ResponseReturnValue:
 
     with SessionLocal() as db:
         # 1. Exact page-chain match wins.
-        page = _resolve_page_chain(db, site.id, slugs)
+        page = published_page_at(db, site.id, slugs)
         if page is not None:
             # 2. Promoted-home shadowing: a page reachable at `/`
             #    via home_page_id should not also serve at its

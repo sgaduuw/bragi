@@ -17,12 +17,14 @@ from sqlalchemy.orm import Session, sessionmaker
 from bragi.apps.delivery import create_delivery_app
 from bragi.contrib.import_ghost.importer import _build_tag_lookup as ghost_tags
 from bragi.contrib.import_wordpress._upsert import _build_tag_lookup as wp_tags
+from bragi.contrib.post.admin import _resolve_tags_from_csv
 from bragi.contrib.tags_admin.admin import _redirect_tag_url
 from bragi.core.models.page import Page, PageKind, PageStatus
 from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag
-from bragi.core.url import tag_url_for
+from bragi.core.redirects import upsert_redirect
+from bragi.core.url import post_index_page_for, tag_url_for
 from tests.conftest import make_test_site, seed_blog_index
 
 BASE = "https://blog.example.com"
@@ -290,3 +292,160 @@ def test_hash_label_typed_in_bragi_is_not_internal(
     db_session.commit()
     soup = BeautifulSoup(client.get("/writing/a/", headers=HOST).data, "html.parser")
     assert [a.text for a in soup.select('a[rel="tag"]')] == ["#python"]
+
+
+def _locs(client: FlaskClient) -> str:
+    return client.get("/sitemap.xml", headers=HOST).text
+
+
+@pytest.mark.parametrize("claim", ["post", "draft_parent"])
+def test_unserved_noindex_claim_does_not_hide_live_listing(
+    client: FlaskClient, db_session: Session, site: Site, claim: str
+) -> None:
+    index = db_session.query(Page).filter_by(slug="writing").one()
+    if claim == "post":
+        src = db_session.query(Post).one()
+        db_session.add(
+            Post(
+                site_id=site.id,
+                slug="archive",
+                title="z",
+                body_markdown="",
+                body_html="",
+                body_excerpt="",
+                author_id=site.owner_user_id,
+                status="published",
+                published_at=src.published_at,
+                noindex=True,
+            )
+        )
+        path = "/writing/archive/"
+    else:
+        parent = _page(db_session, site, "tag", index.id)
+        parent.status = "draft"
+        _page(db_session, site, "py", parent.id, noindex=True)
+        path = "/writing/tag/py/"
+    db_session.commit()
+    soup = BeautifulSoup(client.get(path, headers=HOST).data, "html.parser")
+    assert soup.select_one('meta[property="og:type"]')["content"] == "website"
+    assert soup.select_one('meta[name="robots"]') is None
+    assert f"<loc>{BASE}{path}</loc>" in _locs(client)
+
+
+def test_home_page_at_the_archive_address(
+    client: FlaskClient, db_session: Session, site: Site
+) -> None:
+    index = db_session.query(Page).filter_by(slug="writing").one()
+    site.home_page_id = _page(db_session, site, "archive", index.id).id
+    db_session.commit()
+    _assert_sitemap_agrees(client)
+
+
+@pytest.mark.parametrize("slug", ["%e6%97%a5", "category:tech", "日本"])
+def test_redirect_chain_through_encoded_tag_is_one_hop(
+    client: FlaskClient, db_session: Session, site: Site, slug: str
+) -> None:
+    tag = db_session.query(Tag).one()
+    _redirect_tag_url(db_session, site, "old", slug)
+    tag.slug = slug
+    db_session.commit()
+    resp = client.get("/writing/tag/old/", headers=HOST)
+    assert resp.status_code == 301
+    assert client.get(resp.headers["Location"], headers=HOST).status_code == 200
+    _redirect_tag_url(db_session, site, slug, "final")
+    tag.slug = "final"
+    db_session.commit()
+    resp = client.get("/writing/tag/old/", headers=HOST)
+    assert resp.headers["Location"] == "/writing/tag/final/"
+
+
+@pytest.mark.parametrize("slug", ["category:tech", "日本", "%e6%97%a5", "py"])
+def test_tag_feed_addresses(
+    client: FlaskClient, db_session: Session, site: Site, slug: str
+) -> None:
+    db_session.query(Tag).one().slug = slug
+    db_session.commit()
+    path = tag_url_for(site, slug)
+    page = BeautifulSoup(client.get(path, headers=HOST).data, "html.parser")
+    feeds = [a["href"] for a in page.select('link[type="application/atom+xml"]')]
+    assert feeds[1] == path + "feed.xml"
+    r = client.get(feeds[1], headers=HOST)
+    assert r.status_code == 200
+    x = BeautifulSoup(r.data, "html.parser")
+    assert x.find("id").text == BASE + path
+    assert {link["href"] for link in x.find("feed").find_all("link", recursive=False)} == {
+        BASE + path,
+        BASE + path + "feed.xml",
+    }
+
+
+def test_category_tag_feed_id_is_unchanged(
+    client: FlaskClient, db_session: Session, site: Site
+) -> None:
+    db_session.query(Tag).one().slug = "category:tech"
+    db_session.commit()
+    x = BeautifulSoup(
+        client.get("/writing/tag/category:tech/feed.xml", headers=HOST).data, "html.parser"
+    )
+    assert x.find("id").text == f"{BASE}/writing/tag/category:tech/"
+
+
+def test_cached_index_survives_closed_session(
+    client: FlaskClient, site: Site, db_session_factory: Any
+) -> None:
+    with client.application.test_request_context():
+        with db_session_factory() as db:
+            tag_url_for(site, "x", db=db)
+        assert post_index_page_for(site).extra_settings is not None
+        assert tag_url_for(site, "x") == "/writing/tag/x/"
+
+
+def test_loop_through_encoded_target_is_caught(
+    client: FlaskClient, db_session: Session, site: Site
+) -> None:
+    for source, target in (
+        ("/writing/tag/x/", "/writing/tag/%E6%97%A5/"),
+        ("/writing/tag/日/", "/writing/tag/x/"),
+    ):
+        upsert_redirect(
+            db_session, site_id=site.id, source_path=source, target=target, match_type="exact"
+        )
+    db_session.commit()
+    assert client.get("/writing/tag/x/", headers=HOST).status_code == 500
+
+
+def test_post_at_the_archive_address_is_listed_once(
+    client: FlaskClient, db_session: Session, site: Site
+) -> None:
+    db_session.query(Post).one().slug = "archive"
+    db_session.commit()
+    assert _locs(client).count(f"<loc>{BASE}/writing/archive/</loc>") == 1
+
+
+def test_label_shared_by_two_tags_keeps_the_one_on_the_post(
+    db_session: Session, site: Site
+) -> None:
+    current = Tag(site_id=site.id, slug="category:py", label="Py")
+    db_session.add(current)
+    db_session.flush()
+
+    def slugs(raw: str, now: list[Tag]) -> list[str]:
+        return [tag.slug for tag in _resolve_tags_from_csv(db_session, raw, site.id, now)]
+
+    assert slugs("Py", [current]) == ["category:py"]
+    # Otherwise the tag bragi itself would have made for that label.
+    assert slugs("Py", []) == ["py"]
+    # Its own slug beats an older namesake, and an exact label beats a slug match
+    # even for a tag already on the post.
+    older = Tag(site_id=site.id, slug="category:go", label="Go")
+    db_session.add(older)
+    db_session.flush()
+    golang = Tag(site_id=site.id, slug="go", label="Golang")
+    db_session.add(golang)
+    db_session.flush()
+    assert slugs("Go", [golang]) == ["category:go"]
+    golang.label = "Go"
+    db_session.flush()
+    assert slugs("Go", []) == ["go"]
+    # Another spelling still finds the tag by slug, once.
+    assert slugs("PY, py, , !!!, New", []) == ["py", "new"]

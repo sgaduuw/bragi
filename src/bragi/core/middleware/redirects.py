@@ -32,6 +32,8 @@ calling the hook (there's nothing to look up against).
 
 from __future__ import annotations
 
+from urllib.parse import unquote
+
 from flask import Flask, current_app, g, redirect, request
 from werkzeug.wrappers import Response
 
@@ -70,23 +72,24 @@ def register_redirect_handler(app: Flask) -> None:
             if result.status_code == 410:
                 return render_error(410)
             final_target = result.target
+            # Targets are URLs; sources are matched as decoded paths.
+            current_path = unquote(final_target)
             # Direct or indirect loop: a target already in the chain
             # means another step would revisit it. Serve 500 with a
             # log line so the operator can fix the data.
-            if final_target in seen:
+            if current_path in seen:
                 current_app.logger.warning(
                     "Redirect loop detected on %r (chain: %s)",
                     initial_path,
                     list(seen) + [final_target],
                 )
                 return render_error(500)
-            seen.add(final_target)
+            seen.add(current_path)
             # External absolute URLs end the chain: we can't (and
             # shouldn't try to) resolve them through our own
             # redirect table.
             if not final_target.startswith("/"):
                 break
-            current_path = final_target
 
         if final_target is None:
             return render_error(404)

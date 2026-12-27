@@ -35,7 +35,7 @@ class Tag(IdMixin, TimestampsMixin, Base):
 
         The import keeps them as ordinary tags, recognisable by Ghost's
         naming: label `#news`, slug `hash-news`. bragi's own slugs drop
-        the `#`, so a tag typed here never matches both.
+        the `#`, so a tag first typed in bragi never matches both.
         """
         return self.slug.startswith("hash-") and self.label.startswith("#")
 

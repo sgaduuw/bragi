@@ -25,8 +25,10 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `sitemap.xml` leaves out posts and pages that are marked noindex or name another page as canonical, and lists the address the page itself declares. Imported posts that still name an old address as canonical therefore drop out; clear the canonical URL field to list them again. A site without a canonical URL gets an empty sitemap instead of invalid relative addresses.
 - IndexNow no longer submits posts and pages that are marked noindex or name another page as canonical. Marking a published item noindex, pointing it at another page, undoing either, or unpublishing it still sends a ping so search engines notice, unless that save skips the redirect or makes the item Unlisted.
 - A canonical URL override that is only another spelling of the page's own address (letter case, `:443`, a missing trailing slash, credentials) now shows as that address in the page head, instead of exactly as typed.
+- Saving a post keeps imported tags whose address differs from their name. The editor replaced them with a new tag, or dropped names without Latin letters.
+- Redirect chains and loops are recognised through addresses with encoded characters.
 - Tag addresses are percent-encoded, so tags imported from WordPress with non-Latin names no longer return 404.
-- The "Tag URL segment" setting ignores `archive` and `page`, which clash with the archive and pagination, and uses `tag` instead. A site using either will see its tag pages move to `tag`.
+- The "Tag URL segment" setting ignores `archive` and `page`, which clash with the archive and pagination, and uses `tag` instead. A site using either will see its tag pages move to `tag`, without redirects.
 - Archive links work when the page is opened without a trailing slash.
 - IndexNow submits the home page as `/` instead of its slug address, which only redirects.
 
