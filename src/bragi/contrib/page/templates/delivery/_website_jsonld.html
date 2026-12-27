@@ -1,6 +1,6 @@
-{# Names the site for search engines. Only the page at the site root may
-   carry it, so it asks the canonical rather than which page is home. #}
-{% if site and canonical_url == site.base_url ~ "/" %}
+{# Names the site for search engines, on the site root only: the home page,
+   unless its canonical is elsewhere or this is `/page/2/` of a blog index. #}
+{% if site and page.id == site.home_page_id and canonical_url == site.base_url ~ "/" %}
   <script type="application/ld+json">{{ {
         "@context": "https://schema.org",
         "@type": "WebSite",

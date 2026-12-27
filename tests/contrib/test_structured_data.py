@@ -383,3 +383,34 @@ def test_later_index_pages_have_their_own_title(
     assert second.title is not None and second.title.text == "Writing, page 2 · Blog"
     assert _meta(second, "og:title") == "Writing, page 2"
     assert _websites(first) and not _websites(second)
+
+
+@pytest.mark.parametrize("kind", [PageKind.STATIC, PageKind.PROFILE, PageKind.RESUME])
+def test_inner_page_with_root_override_is_not_the_website(
+    client: FlaskClient, db_session: Session, site: Site, kind: str
+) -> None:
+    """A page elsewhere that names the home page canonical is not the site root."""
+    _page(db_session, site, "about", kind, canonical_url=f"{BASE}/")
+    soup = _soup(client, "/about/")
+    link = soup.find("link", rel="canonical")
+    assert isinstance(link, Tag) and link["href"] == f"{BASE}/"
+    assert _websites(soup) == []
+
+
+@pytest.mark.parametrize("path", ["/ada/", "/"])
+def test_profile_etag_changed_with_its_structured_data(
+    client: FlaskClient, db_session: Session, site: Site, path: str
+) -> None:
+    from bragi.core.cache import etag_for, fold_site_mtime
+
+    page = _page(db_session, site, "ada", PageKind.PROFILE)
+    if path == "/":
+        site.home_page_id = page.id
+        db_session.commit()
+    author = db_session.get(User, page.author_id)
+    assert author is not None
+    with client.application.test_request_context(path, headers=HOST):
+        client.application.preprocess_request()
+        old = etag_for("profile", page.id, fold_site_mtime(max(page.updated_at, author.updated_at)))
+    resp = client.get(path, headers={**HOST, "If-None-Match": old})
+    assert resp.status_code == 200
