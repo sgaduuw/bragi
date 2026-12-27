@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
+from bs4 import BeautifulSoup
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy.orm import Session, sessionmaker
@@ -66,6 +67,52 @@ def test_admin_chrome_css_served(admin_app: Flask) -> None:
     assert "#1b1d22" in body
 
 
+def test_admin_base_loads_self_hosted_scripts(admin_app: Flask) -> None:
+    """htmx comes from the admin itself, so the CSP can keep `script-src` to
+    'self'; inline-edit.js moves focus into a swapped-in cell."""
+    client = admin_app.test_client()
+    _login(client)
+    page = client.get("/admin/sites/blog/pages/").text
+    for name in ("htmx.min.js", "inline-edit.js"):
+        assert f"/admin/static/{name}" in page
+    assert "unpkg.com" not in page
+    script = client.get("/admin/static/inline-edit.js")
+    assert script.status_code == 200
+    assert "htmx:afterSwap" in script.text and "[autofocus]" in script.text
+
+
+def test_rail_links_are_boosted_but_logout_is_not(admin_app: Flask) -> None:
+    """Section links swap only `.admin-content`, so the rail stays. A boosted
+    logout would look for that column in the login page, which has none, and
+    leave the page blank."""
+    client = admin_app.test_client()
+    _login(client)
+    soup = BeautifulSoup(client.get("/admin/sites/blog/posts/").data, "html.parser")
+    navs = soup.select('nav[hx-boost="true"]')
+    assert len(navs) == 2
+    for nav in navs:
+        assert nav["hx-target"] == nav["hx-select"] == ".admin-content"
+        assert nav.select("a.rail-link")
+    logout = soup.select_one('form[action*="logout"]')
+    assert logout is not None
+    assert logout.find_parent(attrs={"hx-boost": "true"}) is None
+
+
+@pytest.mark.parametrize("boosted", [False, True])
+def test_pages_list_returns_a_partial_only_for_in_page_swaps(
+    admin_app: Flask, boosted: bool
+) -> None:
+    """A boosted link needs the whole page to pick `.admin-content` from."""
+    client = admin_app.test_client()
+    _login(client)
+    headers = {"HX-Request": "true"} | ({"HX-Boosted": "true"} if boosted else {})
+    soup = BeautifulSoup(
+        client.get("/admin/sites/blog/pages/", headers=headers).data, "html.parser"
+    )
+    assert soup.select_one("#page-list-table") is not None
+    assert (soup.select_one(".admin-content") is not None) is boosted
+
+
 def test_admin_chrome_css_resets_hidden_attribute(admin_app: Flask) -> None:
     """`admin-chrome.css` must force `[hidden]` to `display: none !important`.
 
@@ -87,9 +134,10 @@ def test_bulk_select_assets_served(admin_app: Flask) -> None:
     # An accidental 'admin/' prefix double-resolves and 404s, which
     # leaves checkboxes visible on cold load and breaks Select.
     client = admin_app.test_client()
-    css = client.get("/admin/static/bulk_select.css")
-    assert css.status_code == 200
-    assert css.headers["Content-Type"].startswith("text/css")
+    # The checkbox column is hidden by the stylesheet every page loads:
+    # boosted navigation never picks up a page's own <head> styles.
+    css = client.get("/admin/static/admin-chrome.css")
+    assert ".bulk-col { display: none; }" in " ".join(css.text.split())
     js = client.get("/admin/static/bulk_select.js")
     assert js.status_code == 200
     assert js.headers["Content-Type"].startswith(("application/javascript", "text/javascript"))
@@ -211,7 +259,7 @@ def test_bulk_select_list_templates_use_bare_filenames() -> None:
     # Direct structural guard against the double-prefix bug. The
     # asset-serving test above only catches blueprint/file regressions;
     # this one catches the more common failure mode: a template author
-    # re-introducing `filename='admin/bulk_select.css'`.
+    # re-introducing `filename='admin/bulk_select.js'`.
     from pathlib import Path
 
     src = Path(__file__).resolve().parents[2] / "src" / "bragi"
@@ -222,7 +270,6 @@ def test_bulk_select_list_templates_use_bare_filenames() -> None:
     ]
     for tmpl in templates:
         text = tmpl.read_text()
-        assert "filename='bulk_select.css'" in text, f"{tmpl}: missing CSS ref"
         script = "media_select.js" if tmpl.name == "attachments_list.html" else "bulk_select.js"
         assert f"filename='{script}'" in text, f"{tmpl}: missing JS ref"
         assert f"filename='admin/{script}'" not in text, f"{tmpl}: double-prefix bug"

@@ -48,8 +48,13 @@ class Blog:
             db.commit()
 
     def slug(self, name: str, slug: str) -> None:
-        kind = "posts" if name == "post" else "pages"
-        self._patch(f"{kind}/{self.ids[name]}/patch/slug", slug=slug)
+        if name != "post":
+            self._patch(f"pages/{self.ids[name]}/patch/slug", slug=slug)
+            return
+        path = f"/admin/sites/blog/posts/{self.ids[name]}/edit"
+        data = {"title": "Post", "slug": slug, "body_markdown": "", "status": "published"}
+        resp = self.client.post(path, data={**guards._tokens(self.client, path), **data})
+        assert resp.status_code == 302
 
     def move(self, name: str, parent: str | None) -> None:
         parent_id = str(self.ids[parent]) if parent else ""

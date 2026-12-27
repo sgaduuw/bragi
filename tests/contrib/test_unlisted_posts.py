@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from bs4 import BeautifulSoup
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import select
@@ -183,12 +184,19 @@ def _wip_id(factory: sessionmaker[Session]) -> int:
         return db.execute(select(Post).where(Post.slug == "wip")).scalar_one().id
 
 
-def _patch_status(client: FlaskClient, post_id: int, status: str) -> None:
-    token = csrf_token(client, path=f"/admin/sites/blog/posts/{post_id}/edit")
-    client.patch(
-        f"/admin/sites/blog/posts/{post_id}/patch/status",
-        data={"_csrf_token": token, "status": status},
-    )
+def _set_status(client: FlaskClient, post_id: int, status: str) -> None:
+    path = f"/admin/sites/blog/posts/{post_id}/edit"
+    token = BeautifulSoup(client.get(path).data, "html.parser").select_one('[name="_edit_token"]')
+    assert token is not None
+    data = {
+        "_csrf_token": csrf_token(client),
+        "_edit_token": token["value"],
+        "title": "WIP",
+        "slug": "wip",
+        "body_markdown": "x",
+        "status": status,
+    }
+    assert client.post(path, data=data).status_code == 302
 
 
 def test_unlisted_transition_stamps_published_at(
@@ -199,7 +207,7 @@ def test_unlisted_transition_stamps_published_at(
     client = admin_app.test_client()
     _login(client)
     pid = _wip_id(db_session_factory)
-    _patch_status(client, pid, "unlisted")
+    _set_status(client, pid, "unlisted")
     with db_session_factory() as db:
         post = db.get(Post, pid)
         assert post is not None
@@ -232,9 +240,9 @@ def test_unlisted_does_not_fire_on_post_published(
     try:
         client = admin_app.test_client()
         _login(client)
-        _patch_status(client, pid, "unlisted")
+        _set_status(client, pid, "unlisted")
         assert calls == []
-        _patch_status(client, pid, "published")
+        _set_status(client, pid, "published")
         assert calls == ["published"]
     finally:
         pm.unregister(rec)
@@ -252,9 +260,9 @@ def test_delist_published_to_unlisted_does_not_refire_published(
     try:
         client = admin_app.test_client()
         _login(client)
-        _patch_status(client, pid, "published")
+        _set_status(client, pid, "published")
         assert calls == ["published"]
-        _patch_status(client, pid, "unlisted")
+        _set_status(client, pid, "unlisted")
         assert calls == ["published"]  # delist did not re-fire
     finally:
         pm.unregister(rec)

@@ -992,23 +992,19 @@ def test_bearer_credentials_cannot_mutate_html_admin(client, db_session, cookie,
     if cookie:
         with client.session_transaction() as session:
             session["user_id"] = user.id
-    url = f"/admin/sites/blog/posts/{post_id}/patch/status"
-    response = client.patch(
-        url, data={"status": "published"}, headers={"Authorization": f"bEaReR {plaintext}"}
-    )
+    url = f"/admin/sites/blog/posts/{post_id}/pin-toggle"
+    response = client.post(url, headers={"Authorization": f"bEaReR {plaintext}"})
     assert response.status_code == 401
     db_session.expire_all()
-    assert db_session.get(Post, post_id).status == "draft"
+    assert db_session.get(Post, post_id).is_pinned is False
     assert db_session.scalars(select(PersonalAccessToken)).one().last_used_at is None
     assert list(db_session.scalars(select(AuditLog).where(AuditLog.action == "token.used"))) == []
     if cookie:
-        assert client.patch(url, data={"status": "published"}).status_code == 400
-        response = client.patch(
-            url, data={"status": "published", "_csrf_token": csrf_token(client)}
-        )
-        assert response.status_code == 200
+        assert client.post(url).status_code == 400
+        response = client.post(url, data={"_csrf_token": csrf_token(client)})
+        assert response.status_code == 302
         db_session.expire_all()
-        assert db_session.get(Post, post_id).status == "published"
+        assert db_session.get(Post, post_id).is_pinned is True
 
 
 def test_bearer_credentials_cannot_read_html_admin(client, db_session):

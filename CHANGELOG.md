@@ -7,6 +7,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- The Posts list has filters by status and for staged edits, a search on title and slug, and pages of 50 posts. Each filter shows how many posts it holds.
 - Site admins and owners can open **Site settings** for their own site and change the title, locale, timezone, theme, home page, default featured image, feed limit, posts per page, related posts, author bio and carousel timing. Slug, hostname, canonical URL, aliases, the tag URL segment, the IndexNow key, activating a site and rebuilding excerpts stay with superusers.
 - Plugin API: `SiteSetting.site_admin_can_edit` opens a plugin's setting to site admins. It is off by default, so existing plugin settings stay superuser-only.
 - The post and page editors link to **Revisions**, which previously could only be reached by typing the address.
@@ -16,6 +17,9 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Themes that override `delivery/post.html` or `delivery/post_index.html` need to add these links themselves, from `tag_links` (label and address pairs) and `archive_url`.
 
 ### Changed
+- Titles, slugs and statuses are no longer edited inside the Posts list; open the post instead. Pinning, revisions, deleting and a new "View on site" link moved to a menu on each row, and afterwards you return to the same filter, search and page. Selecting posts for deletion covers the page you are on.
+- Authors can open and pin only their own posts from the Posts list, and no longer see buttons that refuse them.
+- The admin's standard buttons are blue instead of dark, and its secondary buttons white with a border instead of grey.
 - Unlisted posts are marked noindex, so a search engine that finds the link does not list them. Making a published post Unlisted now sends an IndexNow ping, so engines that already list it notice.
 - A `#` heading in a post, page or profile biography is shown as a second-level heading, because the title is already the page's first-level one. It now also appears in the table of contents. `##` and deeper stay as they are. A migration converts existing content; the Markdown itself is not changed. A live post or page that has a working copy is converted when it is next saved in the editor or the copy is promoted.
 - The minimal and serif themes show the site owner's profile links (`rel="me"`) in the footer, like the default theme.
@@ -25,6 +29,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Plugin API: `SearchHit` has an optional `url`, which the search view fills in from the content type. Search backends leave it unset; theme overrides of `delivery/_search_results.html` should link to `hit.url` instead of building an address from the slug.
 
 ### Fixed
+- The Pages list no longer shows its selection checkboxes before you press **Select** when opened from the menu.
 - A post or page with a working copy now says so: its editor and its row in the list link to the copy, and the staging button reads "Replace working copy with these edits" and asks first. Before, staging again silently discarded the edits already staged.
 - The admin menu and notices no longer link people to pages that refuse them. Site settings shows only for site admins and up; Tags, 404s and Import only for editors and up; notices keep their text but drop the link.
 - Superusers see deactivated sites in the Sites list again, so a site can be reactivated.

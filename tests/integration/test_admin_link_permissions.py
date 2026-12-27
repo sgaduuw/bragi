@@ -212,7 +212,7 @@ def test_chrome_looks_a_role_up_once_however_many_items_declare_it(
     """Three rail items declare "editor" and one "admin". The view's own
     check and one per declared role make three lookups, not five."""
     client = _client(admin_app, db_session, "editor")
-    url = f"/admin/sites/blog/posts/{ids['post']}/cell/title"
+    url = f"/admin/sites/blog/pages/{ids['page']}/cell/title"
     assert client.get(url).status_code == 200
     seen: list[str] = []
 

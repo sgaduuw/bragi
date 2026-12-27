@@ -22,7 +22,7 @@
      rule in admin-chrome.css stacks every form vertically by default;
      we override `flex-direction: row` here so the search input + submit
      button sit side-by-side. Button styling comes from the global
-     `form button` rule (dark pill, padding 0.5rem 1rem) which is fine
+     `form button` rule which is fine
      as-is; we only need a `flex: 0 0 auto` so it stays compact next to
      the input rather than stretching. `input[type="search"]` isn't
      covered by the global text/email/select rule, so we add the same
