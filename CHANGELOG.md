@@ -31,6 +31,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The "Tag URL segment" setting ignores `archive` and `page`, which clash with the archive and pagination, and uses `tag` instead. A site using either will see its tag pages move to `tag`, without redirects.
 - Archive links work when the page is opened without a trailing slash.
 - IndexNow submits the home page as `/` instead of its slug address, which only redirects.
+- A slug that is already taken now gives a message instead of a server error when you create or save a post, promote a working copy, restore a revision, or move a page to another parent. Nothing is changed, and what you typed is kept. Before, promoting, restoring or moving could also leave two top-level pages with the same address, which then failed with a server error for visitors when both were published. If a site already has such a pair, change the slug of one of them.
+- Changing a page's slug in the Pages list only refuses slugs used under the same parent, like the page editor. Before, it refused slugs used anywhere on the site, and failed with a server error when several pages had the slug.
 
 ## [1.55.0] - 2026-12-08
 

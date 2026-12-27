@@ -167,6 +167,14 @@ def _parse_pinned_until(raw: str) -> tuple[datetime | None, str | None]:
         return None, f"Invalid auto-unpin date: {raw!r}"
 
 
+def _slug_in_use(db: Session, site_id: int, slug: str, exclude_post_id: int | None = None) -> bool:
+    """Pre-flight for `uq_posts_site_slug`, so a clash is a message, not a 500."""
+    stmt = select(Post.id).where(Post.site_id == site_id, Post.slug == slug)
+    if exclude_post_id is not None:
+        stmt = stmt.where(Post.id != exclude_post_id)
+    return db.scalar(stmt) is not None
+
+
 def _snapshot_post(
     db: Session,
     post: Post,
@@ -591,6 +599,9 @@ def new_post(site_slug: str) -> ResponseReturnValue:
         if not form["title"] or not form["slug"]:
             flash("Title and slug are required.", "error")
             return _render_post_form(db, site_id, None, form)
+        if _slug_in_use(db, site_id, form["slug"]):
+            flash(f"A post with slug {form['slug']!r} already exists on this site.", "error")
+            return _render_post_form(db, site_id, None, form)
         featured_image_id, featured_image_err = _resolve_featured_image_id(
             db, form["featured_image_id"], site_id
         )
@@ -735,6 +746,9 @@ def edit_post(site_slug: str, post_id: int) -> ResponseReturnValue:
             return _render_post_form(db, post.site_id, post, form)
         if not form["title"] or not form["slug"]:
             flash("Title and slug are required.", "error")
+            return _render_post_form(db, post.site_id, post, form)
+        if _slug_in_use(db, post.site_id, form["slug"], exclude_post_id=post.id):
+            flash(f"A post with slug {form['slug']!r} already exists on this site.", "error")
             return _render_post_form(db, post.site_id, post, form)
         featured_image_id, featured_image_err = _resolve_featured_image_id(
             db, form["featured_image_id"], post.site_id
@@ -1307,6 +1321,14 @@ def promote_post_working_copy(site_slug: str, post_id: int) -> ResponseReturnVal
                 db, site.id, wc, form, is_working_copy=True, working_copy_post_id=post.id
             ), 409
 
+        if _slug_in_use(db, site.id, wc.slug, exclude_post_id=post.id):
+            flash(
+                f"Cannot promote: another post now uses the slug {wc.slug!r}. "
+                "Change the slug here and save, then promote again.",
+                "error",
+            )
+            return redirect(url_for("post_admin.post_working_copy_editor", post_id=post.id))
+
         before = _post_snapshot(post)
         was_published = post.status == PostStatus.PUBLISHED
 
@@ -1537,30 +1559,12 @@ def patch_slug(site_slug: str, post_id: int) -> ResponseReturnValue:
         if post is None or post.site_id != site.id:
             abort(404)
 
-        if error is None and raw != post.slug:
-            # Sibling collision check.
-            existing = db.execute(
-                select(Post.id).where(
-                    Post.site_id == site.id,
-                    Post.slug == raw,
-                    Post.id != post.id,
-                )
-            ).scalar_one_or_none()
-            if existing is not None:
-                # Suggest a "-2" alternative; nudge upward if 2 is also taken.
-                suffix = 2
-                while True:
-                    candidate = f"{raw}-{suffix}"
-                    taken = db.execute(
-                        select(Post.id).where(
-                            Post.site_id == site.id,
-                            Post.slug == candidate,
-                        )
-                    ).scalar_one_or_none()
-                    if taken is None:
-                        break
-                    suffix += 1
-                error = f"Slug already taken: try {candidate}"
+        if error is None and _slug_in_use(db, site.id, raw, exclude_post_id=post.id):
+            # Suggest a "-2" alternative; nudge upward if 2 is also taken.
+            suffix = 2
+            while _slug_in_use(db, site.id, f"{raw}-{suffix}"):
+                suffix += 1
+            error = f"Slug already taken: try {raw}-{suffix}"
 
         if error is not None:
             return render_template(
@@ -1889,6 +1893,15 @@ def restore_revision(site_slug: str, post_id: int, rev_id: int) -> ResponseRetur
         revision = db.get(PostRevision, rev_id)
         if revision is None or revision.post_id != post.id:
             flash("Revision not found.", "error")
+            return redirect(url_for("post_admin.list_revisions", post_id=post.id))
+        # Another post may have taken the slug since this revision was
+        # captured. Refuse before the snapshot, so nothing is written.
+        if _slug_in_use(db, site.id, revision.slug, exclude_post_id=post.id):
+            flash(
+                f"Cannot restore this revision: another post now uses the slug "
+                f"{revision.slug!r}. Change that post's slug first.",
+                "error",
+            )
             return redirect(url_for("post_admin.list_revisions", post_id=post.id))
 
         editor_user_id = int(session["user_id"])

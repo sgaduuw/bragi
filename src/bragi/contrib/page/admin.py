@@ -30,7 +30,7 @@ from flask import (
     url_for,
 )
 from flask.typing import ResponseReturnValue
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from bragi.api import Crumb, set_breadcrumbs
@@ -415,7 +415,8 @@ def _slug_in_use(
     )
     if exclude_page_id is not None:
         stmt = stmt.where(Page.id != exclude_page_id)
-    return db.execute(stmt).scalar_one_or_none() is not None  # type: ignore[attr-defined]
+    # Not scalar_one_or_none: existing root pages can already share a slug.
+    return db.execute(stmt).first() is not None  # type: ignore[attr-defined]
 
 
 def _snapshot_page(
@@ -1790,6 +1791,14 @@ def promote_page_working_copy(site_slug: str, page_id: int) -> ResponseReturnVal
                 working_copy_page_id=page.id,
             ), 409
 
+        if _slug_in_use(db, site.id, wc.parent_id, wc.slug, exclude_page_id=page.id):
+            flash(
+                f"Cannot promote: another page under the same parent now uses the slug "
+                f"{wc.slug!r}. Change the slug or parent here and save, then promote again.",
+                "error",
+            )
+            return redirect(url_for("page_admin.working_copy_editor", page_id=page.id))
+
         # Snapshot the LIVE row BEFORE mutating so promote is undoable
         # (mirrors edit_page / the revision-restore path).
         _snapshot_page(db, page, editor_user_id=int(session["user_id"]))
@@ -2127,6 +2136,9 @@ def show_page_revision(site_slug: str, page_id: int, rev_id: int) -> ResponseRet
 @bp.route("/<int:page_id>/revisions/<int:rev_id>/restore", methods=["POST"])
 def restore_page_revision(site_slug: str, page_id: int, rev_id: int) -> ResponseReturnValue:
     with SessionLocal() as db:
+        # The slug check below is the only guard for root pages, so it
+        # must hold the writer lock until the commit.
+        lock_editor_write(db)
         site = resolve_site_or_abort(db, site_slug)
         require_role("editor", site.id)
         page = db.get(Page, page_id)
@@ -2152,6 +2164,15 @@ def restore_page_revision(site_slug: str, page_id: int, rev_id: int) -> Response
                 f"Cannot restore this revision: {parent_err} "
                 f"(captured `parent_id={revision.parent_id}` no longer points "
                 "at a page on this site).",
+                "error",
+            )
+            return redirect(url_for("page_admin.list_page_revisions", page_id=page.id))
+        if _slug_in_use(
+            db, page.site_id, restored_parent_id, revision.slug, exclude_page_id=page.id
+        ):
+            flash(
+                f"Cannot restore this revision: another page under the same parent now "
+                f"uses the slug {revision.slug!r}. Change that page's slug first.",
                 "error",
             )
             return redirect(url_for("page_admin.list_page_revisions", page_id=page.id))
@@ -2341,34 +2362,22 @@ def patch_slug(site_slug: str, page_id: int) -> ResponseReturnValue:
         error = "Slug must be 255 characters or fewer."
 
     with SessionLocal() as db:
+        # Lock before the slug check: nothing else guards root pages.
+        if error is None:
+            db.execute(text("BEGIN IMMEDIATE"))
         site = resolve_site_or_abort(db, site_slug)
         require_role("editor", site.id)
         page = db.get(Page, page_id)
         if page is None or page.site_id != site.id:
             abort(404)
 
-        if error is None and raw != page.slug:
-            existing = db.execute(
-                select(Page.id).where(
-                    Page.site_id == site.id,
-                    Page.slug == raw,
-                    Page.id != page.id,
-                )
-            ).scalar_one_or_none()
-            if existing is not None:
-                suffix = 2
-                while True:
-                    candidate = f"{raw}-{suffix}"
-                    taken = db.execute(
-                        select(Page.id).where(
-                            Page.site_id == site.id,
-                            Page.slug == candidate,
-                        )
-                    ).scalar_one_or_none()
-                    if taken is None:
-                        break
-                    suffix += 1
-                error = f"Slug already taken: try {candidate}"
+        if error is None and _slug_in_use(
+            db, site.id, page.parent_id, raw, exclude_page_id=page.id
+        ):
+            suffix = 2
+            while _slug_in_use(db, site.id, page.parent_id, f"{raw}-{suffix}"):
+                suffix += 1
+            error = f"Slug already taken: try {raw}-{suffix}"
 
         if error is not None:
             return render_template(
@@ -2793,6 +2802,8 @@ def patch_parent(site_slug: str, page_id: int) -> ResponseReturnValue:
     new_parent_id = _normalized_parent_id((request.form.get("parent_id") or "").strip())
 
     with SessionLocal() as db:
+        # Lock before the slug check: nothing else guards root pages.
+        db.execute(text("BEGIN IMMEDIATE"))
         site = resolve_site_or_abort(db, site_slug)
         require_role("editor", site.id)
         page = db.get(Page, page_id)
@@ -2819,6 +2830,8 @@ def patch_parent(site_slug: str, page_id: int) -> ResponseReturnValue:
         # No-op: selecting the current parent changes nothing.
         if validated == page.parent_id:
             return _render()
+        if _slug_in_use(db, site.id, validated, page.slug, exclude_page_id=page.id):
+            return _render(error=f"A page with slug {page.slug!r} already exists there.")
 
         _snapshot_page(db, page, editor_user_id=int(session["user_id"]))
         before = {

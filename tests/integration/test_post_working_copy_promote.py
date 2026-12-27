@@ -480,3 +480,30 @@ def test_promote_is_site_scoped(
             ).scalar_one_or_none()
             is not None
         )
+
+
+def test_promote_refuses_a_slug_now_used_elsewhere(
+    site_with_posts: tuple[Flask, sessionmaker[Session], int, int],
+) -> None:
+    """Refused with nothing changed, and the staged edits are kept."""
+    admin_app, session_factory, post_a_id, post_b_id = site_with_posts
+    client = admin_app.test_client()
+    _login(client)
+    with session_factory() as db:
+        live = db.get(Post, post_a_id)
+        taken = db.get(Post, post_b_id)
+        assert live is not None and taken is not None
+        live_slug, taken_slug = live.slug, taken.slug
+
+    _stage(client, post_a_id)
+    _save_wc(client, post_a_id, title="Staged title", slug=taken_slug)
+    resp = _promote(client, post_a_id)
+
+    editor = f"/admin/sites/blog/posts/{post_a_id}/working-copy"
+    assert resp.status_code == 302 and resp.location.endswith(editor)
+    body = client.get(editor, headers={"Host": HOST}).get_data(as_text=True)
+    assert "Cannot promote" in body and "Staged title" in body
+    with session_factory() as db:
+        live = db.get(Post, post_a_id)
+        assert live is not None and live.slug == live_slug
+        assert db.scalars(select(PostRevision)).all() == []
