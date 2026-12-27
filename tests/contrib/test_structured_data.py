@@ -414,3 +414,16 @@ def test_profile_etag_changed_with_its_structured_data(
         old = etag_for("profile", page.id, fold_site_mtime(max(page.updated_at, author.updated_at)))
     resp = client.get(path, headers={**HOST, "If-None-Match": old})
     assert resp.status_code == 200
+
+
+@pytest.mark.parametrize("canonical", [None, f"{BASE}/", f"{BASE}/x/"])
+def test_website_partial_renders_without_a_page(
+    client: FlaskClient, site: Site, canonical: str | None
+) -> None:
+    """A theme's own home or base template can include it with no `page` in context."""
+    app = client.application
+    template = app.jinja_env.from_string('{% include "delivery/_website_jsonld.html" %}')
+    with app.test_request_context("/", headers=HOST):
+        app.preprocess_request()
+        html = template.render(site=site, **({"canonical_url": canonical} if canonical else {}))
+    assert html.strip() == ""
