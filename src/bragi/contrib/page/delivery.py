@@ -398,8 +398,8 @@ def render_post(site: Site, post_slug: str, *, require_dateless: bool = False) -
         author = db.get(User, post.author_id) if post.author_id else None
         profile = author_profile_page_for(db, site, author.id) if author else None
         byline = (
-            author and author.updated_at.isoformat(),
-            profile and (profile[0].updated_at.isoformat(), profile[1]),
+            author and author.updated_at,
+            profile and (profile[0].updated_at, profile[1]),
         )
         etag = etag_for("post", (post.id, tags, byline), last_modified)
         not_modified = maybe_304(request, etag=etag, last_modified=None)

@@ -298,3 +298,26 @@ def test_post_etag_sees_profile_page_address_change(
     db_session.commit()
     resp = client.get("/posts/one/", headers={**HOST, "If-None-Match": first.headers["ETag"]})
     assert resp.status_code == 200
+
+
+def test_second_profile_page_served(client: FlaskClient, db_session: Session, site: Site) -> None:
+    """Lowest id offline (draft parent), a later profile page is served."""
+    parent = _page(db_session, site, "team", PageKind.STATIC)
+    _page(db_session, site, "ada", PageKind.PROFILE, parent_id=parent.id)
+    _page(db_session, site, "ada-two", PageKind.PROFILE)
+    parent.status = PageStatus.DRAFT
+    db_session.commit()
+    assert client.get("/ada-two/", headers=HOST).status_code == 200
+    assert client.get("/team/ada/", headers=HOST).status_code == 404
+    a = _soup(client, "/posts/one/").find("a", rel="author")
+    assert isinstance(a, Tag) and a["href"] == "/ada-two/"
+
+
+def test_profile_page_shadowed_by_an_older_page_is_not_linked(
+    client: FlaskClient, db_session: Session, site: Site
+) -> None:
+    """Root pages can share a slug; the oldest one is served."""
+    _page(db_session, site, "ada", PageKind.STATIC)
+    _page(db_session, site, "ada", PageKind.PROFILE)
+    assert _jsonld(_soup(client, "/ada/"))["@type"] == "WebPage"
+    assert _soup(client, "/posts/one/").find("a", rel="author") is None
