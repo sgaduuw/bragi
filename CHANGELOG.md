@@ -46,7 +46,9 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The profile links in the footer no longer carry `sameAs` markup, which had no effect there. `rel="me"` stays.
 - A slug that is already taken now gives a message instead of a server error when you create or save a post, promote a working copy, restore a revision, or move a page to another parent. Nothing is changed, and what you typed is kept. Before, promoting, restoring or moving could also leave two top-level pages with the same address, which then failed with a server error for visitors when both were published. If a site already has such a pair, change the slug of one of them.
 - Restoring a revision renders its Markdown again instead of reusing the HTML from when it was saved.
-- Unpublishing or unlisting a post and changing its slug in one save sends the IndexNow ping for the address search engines know, not the new one.
+- Unpublishing a post or page, or unlisting a post, and changing its address in the same save sends the IndexNow ping for the address search engines know, not the new one.
+- New profile links, and other changes to the site owner's profile, reach pages that browsers and caches already hold. Before, those pages kept the old footer until the page or the site settings were saved.
+- Pages, the blog index and archives are no longer reported as unchanged to clients that only send the date of their copy, which could be outdated without the date showing it. Clients that send the ETag still get a 304. Posts already worked this way.
 - Restoring a revision whose featured image was deleted works again. The image is left out, and a message says so. Before, it failed with a server error.
 - Restoring a revision that moves a page back to an earlier parent redirects the address the page leaves, like any other move.
 - Old addresses lead to the current one again after a change is undone, for example a slug, parent or post index changed and changed back. Redirects now stop at the first address that serves content. Before, visitors got a server error or ended up on the wrong page. This also applies to redirects that already exist.

@@ -137,7 +137,7 @@ def _render_static_page(page: Page) -> Response:
     """Render a STATIC page using the page content-type Spec."""
     last_modified = fold_site_mtime(page.updated_at)
     etag = etag_for("page", f"{PAGE_ETAG_VERSION}|{page.id}", last_modified)
-    not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
+    not_modified = maybe_304(request, etag=etag)
     if not_modified is not None:
         return not_modified
     registry = current_app.extensions["registry"]
@@ -164,7 +164,7 @@ def _render_profile_page(page: Page) -> Response:
                 last_modified = max(page.updated_at, author.updated_at)
     last_modified = fold_site_mtime(last_modified)
     etag = etag_for("profile", f"{PAGE_ETAG_VERSION}|{page.id}", last_modified)
-    not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
+    not_modified = maybe_304(request, etag=etag)
     if not_modified is not None:
         return not_modified
     registry = current_app.extensions["registry"]
@@ -267,7 +267,7 @@ def render_post_index_page(site: Site, page: Page, page_n: int = 1) -> Response:
             f"v2|{site.id}|{page.id}|{page_n}|{per_page}|{expiry_key}|aa{_pinned_autoadvance_seconds(site)}",
             last_modified,
         )
-        not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
+        not_modified = maybe_304(request, etag=etag)
         if not_modified is not None:
             return not_modified
 
@@ -392,8 +392,7 @@ def render_post(site: Site, post_slug: str, *, require_dateless: bool = False) -
         last_modified = fold_site_mtime(post.updated_at)
         # The page shows the post's tags and its author, and links the
         # author's profile page. Changing those does not move
-        # `post.updated_at`. Only the ETag can tell, so a date-only
-        # precondition is never answered with a 304.
+        # `post.updated_at`, so they are part of the ETag.
         tags = [(tag.slug, tag.label) for tag in post.tags]
         author = db.get(User, post.author_id) if post.author_id else None
         profile = author_profile_page_for(db, site, author.id) if author else None
@@ -402,7 +401,7 @@ def render_post(site: Site, post_slug: str, *, require_dateless: bool = False) -
             profile and (profile[0].updated_at, profile[1]),
         )
         etag = etag_for("post", (post.id, tags, byline), last_modified)
-        not_modified = maybe_304(request, etag=etag, last_modified=None)
+        not_modified = maybe_304(request, etag=etag)
         if not_modified is not None:
             return not_modified
         registry = current_app.extensions["registry"]

@@ -186,9 +186,9 @@ posts without a time need a time entered, or cancellation to Draft.
   revision so it stays reversible).
 - **HTTP caching baked in.** Delivery 2xx HTML carries
   `Cache-Control` (short browser cache, longer shared cache),
-  weak `ETag`, and `Last-Modified`; `If-None-Match` /
-  `If-Modified-Since` short-circuit to 304 (posts honour only the ETag,
-  because retagging does not change their date). Admin forces
+  weak `ETag`, and `Last-Modified`; `If-None-Match` short-circuits
+  to 304. `If-Modified-Since` on its own does not, because not every
+  change moves the date. Admin forces
   `private, no-store`. The `on_cache_purge` plugin hookspec
   fires on every content commit so a CDN invalidator has
   something to subscribe to.

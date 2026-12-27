@@ -77,7 +77,7 @@ def render_archive_index(site: Site) -> Response:
         )
     )
     etag = etag_for("archive-years", f"{ARCHIVE_ETAG_VERSION}|{site.id}", last_modified)
-    not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
+    not_modified = maybe_304(request, etag=etag)
     if not_modified is not None:
         return not_modified
     body = render_template(
@@ -134,7 +134,7 @@ def render_archive_year(site: Site, year: int) -> Response:
         f"{ARCHIVE_ETAG_VERSION}|{site.id}|{year}",
         last_modified,
     )
-    not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
+    not_modified = maybe_304(request, etag=etag)
     if not_modified is not None:
         return not_modified
     body = render_template(
@@ -183,7 +183,7 @@ def render_archive_month(site: Site, year: int, month: int) -> Response:
         f"{ARCHIVE_ETAG_VERSION}|{site.id}|{year}|{month}",
         last_modified,
     )
-    not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
+    not_modified = maybe_304(request, etag=etag)
     if not_modified is not None:
         return not_modified
     body = render_template(

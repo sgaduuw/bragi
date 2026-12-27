@@ -201,6 +201,70 @@ def test_site_change_busts_static_home_conditional_get(
     assert revalidate.headers["ETag"] != old_etag
 
 
+HTML_PATHS = ["/", "/about/", "/bio/", "/posts/", "/posts/hello/"] + [
+    f"/posts/archive/{rest}" for rest in ("", "2026/", "2026/05/")
+]
+
+
+@pytest.fixture
+def every_kind(delivery_app: Flask, db_session: Session) -> Flask:
+    """A static home page, a profile page and an owner who wrote nothing."""
+    from sqlalchemy import select
+
+    author = db_session.scalars(select(User)).one()
+    owner = User(email="owner@example.com", display_name="Owner", is_active=True)
+    db_session.add(owner)
+    db_session.flush()
+    site = db_session.scalars(select(Site)).one()
+    pages = [
+        Page(
+            site_id=site.id,
+            author_id=author.id,
+            slug=slug,
+            title=slug,
+            kind=kind,
+            status="published",
+        )
+        for slug, kind in (("home", "static"), ("bio", "profile"))
+    ]
+    db_session.add_all(pages)
+    db_session.flush()
+    site.home_page_id, site.owner_user_id = pages[0].id, owner.id
+    db_session.commit()
+    return delivery_app
+
+
+@pytest.mark.parametrize("path", HTML_PATHS)
+def test_new_profile_links_reach_cached_pages(
+    every_kind: Flask, db_session_factory: sessionmaker[Session], path: str
+) -> None:
+    """The footer links come from the site owner, not from the page or its author."""
+    from sqlalchemy import select
+
+    client = every_kind.test_client()
+    host = {"Host": "blog.example.com"}
+    first = client.get(path, headers=host)
+    assert first.status_code == 200
+    cached = {**host, "If-None-Match": first.headers["ETag"]}
+    assert client.get(path, headers=cached).status_code == 304
+    with db_session_factory() as db:
+        owner = db.scalars(select(User).where(User.email == "owner@example.com")).one()
+        owner.profile_links = [{"label": "GitHub", "url": "https://github.com/new-link"}]
+        db.commit()
+    again = client.get(path, headers=cached)
+    assert again.status_code == 200
+    assert "https://github.com/new-link" in again.text
+
+
+@pytest.mark.parametrize("path", HTML_PATHS)
+def test_a_date_alone_never_gets_a_304(every_kind: Flask, path: str) -> None:
+    client = every_kind.test_client()
+    host = {"Host": "blog.example.com"}
+    first = client.get(path, headers=host)
+    dated = {**host, "If-Modified-Since": first.headers["Last-Modified"]}
+    assert client.get(path, headers=dated).status_code == 200
+
+
 def test_site_change_busts_archive_conditional_get(
     delivery_app: Flask, db_session_factory: sessionmaker[Session]
 ) -> None:

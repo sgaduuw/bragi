@@ -349,7 +349,7 @@ def resolve_home(site: Any) -> Response | None:
         # home page is the most-visited URL). See core.cache.fold_site_mtime.
         last_modified = fold_site_mtime(page.updated_at)
         etag = etag_for("page", f"{PAGE_ETAG_VERSION}|{page.id}", last_modified)
-        not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
+        not_modified = maybe_304(request, etag=etag)
         if not_modified is not None:
             return not_modified
         registry = current_app.extensions["registry"]

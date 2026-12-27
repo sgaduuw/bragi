@@ -10,8 +10,7 @@ Three small surfaces live here:
   needs a one-off policy can override without being clobbered by
   a later `after_request` hook).
 - `etag_for(...)` + `maybe_304(request, ...)`: compute a weak
-  ETag and serve a 304 when the client's `If-None-Match` /
-  `If-Modified-Since` matches.
+  ETag and serve a 304 when the client's `If-None-Match` matches.
 
 `on_cache_purge(scope, key)` is the corresponding plugin
 hookspec (defined in `bragi.hookspecs`). The admin views fire it
@@ -24,11 +23,14 @@ from __future__ import annotations
 
 import hashlib
 from datetime import datetime
-from email.utils import format_datetime, parsedate_to_datetime
+from email.utils import format_datetime
 from typing import TYPE_CHECKING
 
 from flask import g
+from sqlalchemy import select
 
+from bragi.core.db import SessionLocal
+from bragi.core.models.user import User
 from bragi.core.time import as_utc
 
 if TYPE_CHECKING:
@@ -37,24 +39,25 @@ if TYPE_CHECKING:
 
 
 def fold_site_mtime(last_modified: datetime | None) -> datetime | None:
-    """Fold the active site's ``updated_at`` into a content page's last-modified.
+    """Fold the active site's and its owner's ``updated_at`` into a last-modified.
 
     A delivery content page renders site-level state (site settings like
     ``show_author_bio``, plus the title, theme, and nav), so a site edit must
     bust the page's conditional-GET validator even when the content row itself
     is untouched. Without this, a browser/proxy ``If-None-Match`` gets a 304 and
     keeps the stale render until the content is next saved (the 1.53.0
-    show_author_bio toggle hit exactly this). Reads ``g.site`` (set by the
-    site-resolver middleware on every delivery request). Returns the later of
-    the content and site timestamps, or whichever is non-None.
+    show_author_bio toggle hit exactly this). The footer also shows the owner's
+    profile links, which live on the ``User`` row. Reads ``g.site`` (set by the
+    site-resolver middleware on every delivery request). Returns the latest of
+    the timestamps that are not None.
     """
     site = g.get("site")
-    site_mtime: datetime | None = getattr(site, "updated_at", None) if site is not None else None
-    if site_mtime is None:
+    if site is None:
         return last_modified
-    if last_modified is None:
-        return site_mtime
-    return max(last_modified, site_mtime)
+    with SessionLocal() as db:
+        owner_mtime = db.scalar(select(User.updated_at).where(User.id == site.owner_user_id))
+    mtimes = (last_modified, site.updated_at, owner_mtime)
+    return max((mtime for mtime in mtimes if mtime is not None), default=None)
 
 
 # Named policies. Short browser cache + longer shared cache by
@@ -105,48 +108,22 @@ def _http_date(dt: datetime) -> str:
     return format_datetime(as_utc(dt), usegmt=True)
 
 
-def maybe_304(
-    request: Request,
-    *,
-    etag: str,
-    last_modified: datetime | None,
-) -> Response | None:
-    """Return a 304 response when the client's preconditions match.
+def maybe_304(request: Request, *, etag: str) -> Response | None:
+    """Return a 304 response when the client's `If-None-Match` matches.
 
-    Honours both `If-None-Match` (preferred when present) and
-    `If-Modified-Since` (consulted only when no ETag was sent).
-    HTTP-date precision is per-second; we floor `last_modified`
-    accordingly before comparing.
+    `If-Modified-Since` alone never gets a 304. A date cannot tell that
+    tags, the page markup or stored HTML changed, because none of those
+    move `updated_at`; only the ETag covers them.
     """
     from flask import make_response
 
-    inm = request.headers.get("If-None-Match")
-    if inm:
-        # Browsers may send multiple ETags as a comma-separated
-        # list. Strip surrounding quotes/whitespace before compare.
-        candidates = {tag.strip() for tag in inm.split(",")}
-        if etag in candidates or "*" in candidates:
-            resp = make_response("", 304)
-            resp.headers["ETag"] = etag
-            if last_modified is not None:
-                resp.headers["Last-Modified"] = _http_date(last_modified)
-            return resp
+    # Clients may send multiple ETags as a comma-separated list.
+    candidates = {tag.strip() for tag in request.headers.get("If-None-Match", "").split(",")}
+    if etag not in candidates and "*" not in candidates:
         return None
-
-    ims = request.headers.get("If-Modified-Since")
-    if ims and last_modified is not None:
-        try:
-            since = parsedate_to_datetime(ims)
-        except TypeError, ValueError:
-            return None
-        # Both sides at second precision for a meaningful compare.
-        lm = as_utc(last_modified).replace(microsecond=0)
-        if lm <= since.replace(microsecond=0):
-            resp = make_response("", 304)
-            resp.headers["ETag"] = etag
-            resp.headers["Last-Modified"] = _http_date(last_modified)
-            return resp
-    return None
+    resp = make_response("", 304)
+    resp.headers["ETag"] = etag
+    return resp
 
 
 def attach_validators(
