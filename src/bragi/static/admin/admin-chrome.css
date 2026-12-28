@@ -349,6 +349,7 @@ form { display: flex; flex-direction: column; gap: 0.75rem; }
 form fieldset { border: 0; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; }
 form label { font-weight: 600; font-size: 0.9em; }
 form input[type="text"], form input[type="email"], form input[type="url"],
+form input[type="number"], form input[type="datetime-local"],
 form select, form textarea {
   padding: 0.5rem; font-size: 1em; border: 1px solid #bbb; border-radius: 4px;
 }
@@ -439,6 +440,66 @@ td.col-date { white-space: nowrap; color: var(--dim); }
 .badge--scheduled { background: #e3edfb; color: #1c4f9c; }
 .badge--staged { background: #fdf0d5; color: #7a5000; }
 a.badge:hover { text-decoration: underline; }
+
+/* ---------- Notices inside a page ---------- */
+.banner { padding: 0.75rem 1rem; border-left: 4px solid var(--action); border-radius: 4px; background: #eef4fc; }
+.banner--warning { border-left-color: #bf8700; background: #fdf6e3; }
+.banner p { margin: 0 0 0.5rem; }
+.banner p:last-child, p.banner { margin-bottom: 0; }
+.banner__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+
+/* ---------- Post and page editors ----------
+   A bar with the actions that stays in view, the writing in the wide
+   column and its settings beside it. Narrow screens stack them. */
+main:has(> .editor) { max-width: 1280px; }
+.editor { --admin-nav-height: 3.5rem; } /* The body toolbar sticks below the bar. */
+.editor-head {
+  position: sticky; top: 0; z-index: 15;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;
+  box-sizing: border-box; min-height: 3.5rem; padding: 0.5rem 0;
+  background: var(--bg); border-bottom: 1px solid var(--rule);
+}
+.editor-head h1 { margin: 0; font-size: 1.4rem; }
+.editor-head__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-left: auto; }
+.editor-head summary { padding: 0.2rem 0.6rem; border-radius: 4px; font-size: 1.1rem; }
+.editor-head summary:hover { background: #f0f0f0; }
+[data-recovery-panel] { font-size: 0.85em; color: var(--dim); }
+[data-recovery-panel] p { margin: 0; }
+
+.editor-grid { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; gap: 1.5rem; align-items: start; }
+.editor-main, .editor-side { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+.editor-side { grid-row: span 2; }
+.editor-section { padding: 1rem; border: 1px solid var(--rule); border-radius: 6px; min-width: 0; }
+.editor-side .editor-section { display: flex; flex-direction: column; gap: 0.75rem; }
+.editor-section > h2 { margin: 0; font-size: 1rem; }
+.editor-section > summary { cursor: pointer; font-weight: 600; }
+.editor-section[open] > summary { margin-bottom: 0.75rem; }
+.editor-section > .banner { margin: 0; padding: 0.5rem 0.75rem; font-size: 0.9em; }
+.editor small { color: var(--dim); }
+.editor .check { font-weight: 400; }
+.editor fieldset { margin: 0; }
+.editor fieldset, .editor select, .editor input:not([type="checkbox"]) { min-width: 0; }
+.editor #meta_description { min-height: 0; }
+#metadata-preview h2 { font-size: 1rem; }
+#metadata-preview h3 { font-size: 0.9rem; }
+#metadata-preview p { overflow-wrap: anywhere; }
+
+@media (max-width: 1024px) {
+  .editor-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 768px) {
+  /* The bar shares its first line with the floating menu button. */
+  .admin-content > main:has(> .editor) { padding-top: 0; }
+  .editor-head { padding-left: 2rem; }
+  .editor-head h1 { font-size: 1.1rem; }
+  /* Menu beside the heading, the buttons on a line of their own. */
+  .editor-head__actions { display: contents; }
+  .editor-head .row-actions { order: 1; margin-left: auto; }
+  .editor-head__actions > .btn, .editor-head__actions > button { order: 2; padding: 0.4rem 0.6rem; font-size: 0.85em; }
+  .editor .editor-toolbar { position: static; }
+}
+
+[data-recovery-library] { margin-top: 2rem; font-size: 0.9em; color: var(--dim); }
 
 .pager { display: flex; align-items: center; gap: 1rem; margin-top: 1rem; }
 

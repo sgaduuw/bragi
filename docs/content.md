@@ -12,7 +12,7 @@ including resume sections. When you reopen the same editor, choose **Restore** t
 recover a copy or **Discard** to remove it. Copies belong to your account, site and
 editor; each tab keeps its own copy. Live editors and working copies are separate.
 If the original post, page or working copy no longer exists, open **Browser recovery**
-on the site's dashboard or another site admin page. The read-only copies let you
+at the bottom of the site's dashboard or another site admin page. The read-only copies let you
 select and copy your writing, including resume fields, without publishing anything.
 A stale Discard action refuses to remove a copy changed in another tab.
 
@@ -43,8 +43,9 @@ To recover a legacy or conflicting working copy:
 
 ## Search and social previews
 
-Post and page editors show illustrative search and social cards using the same
-metadata rules as the public site. After changing fields, choose **Update previews**
+The **Search and sharing** section of the post and page editors shows illustrative
+search and social cards using the same metadata rules as the public site. It is
+folded until one of its fields is set. After changing fields, choose **Update previews**
 to refresh the cards. This reads the submitted form without saving or publishing;
 choose the normal save action when ready. Further typing requires another preview
 update. Search engines and sharing services may choose a different presentation.
@@ -70,8 +71,8 @@ absolute addresses and local social-image URLs are unavailable.
 
 ## Scheduling posts
 
-In the post editor, choose **Scheduled**, enter a future **Publication time**,
-and save. The time uses the site's displayed timezone, not the browser's timezone.
+In the post editor, choose the status **Scheduled**, enter a future
+**Publication time**, which appears with that status, and save. The time uses the site's displayed timezone, not the browser's timezone.
 The saved schedule shows its UTC offset. Bragi stores the instant in UTC, so a later
 site-timezone change only changes its display. Reload an editor opened before such
 a change before saving a schedule.

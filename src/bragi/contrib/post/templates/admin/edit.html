@@ -2,224 +2,142 @@
 {% from "admin/_image_picker_field.html" import image_picker_field %}
 {% set is_edit = post is not none %}
 {# In working-copy mode `post` is a PostWorkingCopy, so `post.id` is the
-   WC's id, NOT a live post id. `working_copy_post_id` is the live post
-   id; use it for every live-post route (form action, backlinks, etc.). #}
+   WC's id, NOT a live post id. `live_id` is the live post's id; use it for
+   every live-post route (form action, backlinks, etc.). #}
 {% set is_wc = is_working_copy | default(false) %}
+{% set live_id = working_copy_post_id if is_wc else (post.id if is_edit else none) %}
+{% set urls = {"list": url_for('post_admin.list_posts')} %}
+{% if is_edit %}
+{% set urls = {
+  "list": url_for('post_admin.list_posts'),
+  "live": url_for('post_admin.edit_post', post_id=live_id),
+  "working_copy": url_for('post_admin.post_working_copy_editor', post_id=live_id),
+  "stage": url_for('post_admin.stage_post', post_id=live_id),
+  "revisions": url_for('post_admin.list_revisions', post_id=live_id),
+  "backlinks": url_for('internal_links_admin.backlinks', target_type='post', target_id=live_id),
+} %}
+{% endif %}
 {% block title %}{{ 'Edit' if is_edit else 'New' }} post &middot; bragi admin{% endblock %}
 {% block content %}
-<h1>{{ 'Edit post' if is_edit else 'New post' }}</h1>
-{% if is_edit and not is_wc %}
-<p style="margin-top: -0.5em; color: #666;">
-  <a href="{{ url_for('internal_links_admin.backlinks', target_type='post', target_id=post.id) }}">Backlinks &raquo;</a>
-  &middot; <a href="{{ url_for('post_admin.list_revisions', post_id=post.id) }}">Revisions &raquo;</a>
-</p>
-{% if can_stage and has_working_copy %}
-<div class="banner banner--info">
-  <p>
-    <strong>This post has a working copy with staged edits.</strong>
-    This editor does not show those edits.
-    <a href="{{ url_for('post_admin.post_working_copy_editor', post_id=post.id) }}">Open the working copy &raquo;</a>
-  </p>
-</div>
-{% endif %}
-{% endif %}
-
-{% if is_wc %}
-<div class="banner banner--info">
-  <p><strong>You're editing a working copy &mdash; the live post is unchanged.</strong></p>
-  <p>
-    Saves here go to the working copy only; they do not publish.
-    Use <strong>Promote</strong> to copy the staged content (and tags)
-    onto the live post and publish it.
-  </p>
-  {% if post.base_fingerprint is none %}
-  <p id="working-copy-upgrade-help">
-    This working copy predates version checks. Copy your changed fields somewhere
-    safe <strong>before restaging</strong>: restaging replaces this copy.
-    Open the latest live editor, stage a fresh copy, restore your copied fields,
-    then save and promote it.
-  </p>
-  {% endif %}
-  {# Preview (Task 5b): opens the staged content rendered through the real
-     theme at the live post URL, on the delivery host, in a new tab.
-     Suppressed when the site has no canonical (delivery) URL configured
-     (preview_url is None). #}
-  {% if preview_url %}
-  <a href="{{ preview_url }}" target="_blank" rel="noopener" class="button">Preview &raquo;</a>
-  {% endif %}
-  {# Promote (Task 5c): copy the staged fields + tags onto the live post and
-     publish, atomically (the #430 commit-once-after-hooks pattern). A
-     staged slug change leaves the old->new 301 unless skip_redirect is
-     checked. #}
-  <form method="post"
-        action="{{ url_for('post_admin.promote_post_working_copy', post_id=working_copy_post_id) }}"
-        onsubmit="return confirm('Promote this working copy? The staged content becomes the live post.');"
-        style="display: inline; margin: 0;">
-    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="_edit_token" value="{{ edit_token }}">
-    <label style="margin-right: 0.5em;">
-      <input type="checkbox" name="skip_redirect" value="1">
-      Skip 301 redirect on a slug change
-    </label>
-    <button type="submit" class="primary">Promote (publish working copy)</button>
-  </form>
-  {# Discard (Task 5a): delete the working copy; the live post is
-     unaffected, no hooks fire. #}
-  <form method="post"
-        action="{{ url_for('post_admin.discard_post_working_copy', post_id=working_copy_post_id) }}"
-        onsubmit="return confirm('Discard this working copy? The live post is unaffected.');"
-        style="display: inline; margin: 0;">
-    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="_edit_token" value="{{ edit_token }}">
-    <button type="submit" class="danger">Discard working copy</button>
-  </form>
-</div>
-{% endif %}
-
-<form method="post" data-editor-recovery hx-history="false"
+<form method="post" class="editor" data-editor-recovery hx-history="false"
       data-recovery-source="{{ request.form.get('_recovery_id', '') }}"
       data-recovery-source-version="{{ request.form.get('_recovery_version', '') }}"
       data-recovery-user="{{ session['user_id'] }}"
       data-recovery-site="{{ recovery_site_id }}"
-      data-recovery-entity="post:{{ working_copy_post_id if is_wc else (post.id if is_edit else 'new') }}"
+      data-recovery-entity="post:{{ live_id or 'new' }}"
       data-recovery-context="{{ 'working-copy' if is_wc else 'live' }}"
       data-recovery-conflict="{{ 'true' if g.editor_conflict else 'false' }}"
-      action="{% if is_wc %}{{ url_for('post_admin.save_post_working_copy', post_id=working_copy_post_id) }}{% elif is_edit %}{{ url_for('post_admin.edit_post', post_id=post.id) }}{% else %}{{ url_for('post_admin.new_post') }}{% endif %}">
+      action="{% if is_wc %}{{ url_for('post_admin.save_post_working_copy', post_id=live_id) }}{% elif is_edit %}{{ urls.live }}{% else %}{{ url_for('post_admin.new_post') }}{% endif %}">
   <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="_edit_token" value="{{ edit_token }}">
-  <fieldset>
-    <label for="title">Title</label>
-    <input type="text" name="title" id="title" required
-           value="{{ form.get('title', '') }}">
-  </fieldset>
+  {% with noun="post", item=post %}{% include "admin/_editor_head.html" %}{% endwith %}
 
-  <fieldset>
-    <label for="slug">Slug</label>
-    <input type="text" name="slug" id="slug" required pattern="[a-z0-9-]+"
-           value="{{ form.get('slug', '') }}">
-  </fieldset>
+  <div class="editor-grid">
+    <div class="editor-main">
+      <fieldset>
+        <label for="title">Title</label>
+        <input type="text" name="title" id="title" required
+               value="{{ form.get('title', '') }}">
+      </fieldset>
 
-  <fieldset>
-    <label for="body_markdown">Body (markdown)</label>
-    {% include "admin/_tiptap_editor.html" %}
-    <textarea name="body_markdown" id="body_markdown">{{ form.get('body_markdown', '') }}</textarea>
-  </fieldset>
+      <fieldset>
+        <label for="slug">Slug</label>
+        <input type="text" name="slug" id="slug" required pattern="[a-z0-9-]+"
+               value="{{ form.get('slug', '') }}">
+        {# A working copy inserts its redirect when promoted, see the head. #}
+        {% if is_edit and not is_wc %}
+        <label class="check"><input type="checkbox" name="skip_redirect" id="skip_redirect" value="1">
+          Don't redirect the old address if the slug changes</label>
+        {% endif %}
+      </fieldset>
 
-  {# A working copy carries no status: the live row keeps its PUBLISHED
-     status through promote. Hide the control entirely in WC mode so the
-     save can't accidentally carry a status field. #}
-  {% if not is_wc %}
-  <fieldset>
-    <label for="status">Status</label>
-    <select name="status" id="status">
-      {% set current_status = form.get('status', 'draft') %}
-      <option value="draft" {% if current_status == 'draft' %}selected{% endif %}>Draft</option>
-      <option value="scheduled" {% if current_status == 'scheduled' %}selected{% endif %}>Scheduled</option>
-      <option value="published" {% if current_status == 'published' %}selected{% endif %}>Published</option>
-      <option value="unlisted" {% if current_status == 'unlisted' %}selected{% endif %}>Unlisted (reachable by link, hidden from listings and search engines)</option>
-      <option value="archived" {% if current_status == 'archived' %}selected{% endif %}>Archived</option>
-    </select>
-  </fieldset>
-  {% endif %}
+      <fieldset>
+        <label for="body_markdown">Body</label>
+        {% include "admin/_tiptap_editor.html" %}
+        <textarea name="body_markdown" id="body_markdown">{{ form.get('body_markdown', '') }}</textarea>
+      </fieldset>
+    </div>
 
-  {% if not is_wc %}
-  <fieldset>
-    <label for="scheduled_for">Publication time</label>
-    <input type="datetime-local" name="scheduled_for" id="scheduled_for" step="1"
-           value="{{ form.get('scheduled_for', '') }}" aria-describedby="schedule-help">
-    <label for="schedule_timezone">Site timezone</label>
-    <input type="text" name="schedule_timezone" id="schedule_timezone" readonly
-           value="{{ form.get('schedule_timezone', schedule_site.timezone) }}">
-    <small id="schedule-help">Required when status is Scheduled. Choose a future time in this timezone.
-      To cancel, select Draft and save. Publication runs on the task runner's next check.</small>
-    {% if schedule_error %}<p role="alert">{{ schedule_error }}</p>{% endif %}
-    {% if is_edit %}
-      {% set schedule = post_schedule(post, schedule_site) %}
-      {% include "admin/_post_schedule.html" %}
-    {% endif %}
-  </fieldset>
-  {% endif %}
+    <div class="editor-side">
+      {# A working copy carries no status or schedule: the live row keeps its
+         own through promote. The pin does travel with the copy, so it must
+         stay editable there: a save without it would blank the forked pin. #}
+      <section class="editor-section">
+        <h2>Publishing</h2>
+        {% if not is_wc %}
+        {% set current_status = form.get('status', 'draft') %}
+        <fieldset>
+          <label for="status">Status</label>
+          <select name="status" id="status" aria-describedby="status-help">
+            {% for value in ("draft", "scheduled", "published", "unlisted", "archived") %}
+            <option value="{{ value }}" {% if current_status == value %}selected{% endif %}>{{ value | capitalize }}</option>
+            {% endfor %}
+          </select>
+          <small id="status-help">Unlisted posts open by link, but stay out of lists and search engines.</small>
+        </fieldset>
+        {% if schedule_error %}<p role="alert">{{ schedule_error }}</p>{% endif %}
+        {% if is_edit %}
+          {% set schedule = post_schedule(post, schedule_site) %}
+          {% include "admin/_post_schedule.html" %}
+        {% endif %}
+        <fieldset id="post-schedule-fieldset">
+          <label for="scheduled_for">Publication time</label>
+          <input type="datetime-local" name="scheduled_for" id="scheduled_for" step="1"
+                 value="{{ form.get('scheduled_for', '') }}" aria-describedby="schedule-help">
+          <input type="hidden" name="schedule_timezone"
+                 value="{{ form.get('schedule_timezone', schedule_site.timezone) }}">
+          <small id="schedule-help">A future time in {{ form.get('schedule_timezone', schedule_site.timezone) }}.
+            The post goes live at the task runner's next check. To cancel, choose Draft and save.</small>
+        </fieldset>
+        <script src="{{ url_for('admin_static.static', filename='post-status-toggle.js') }}"></script>
+        {% endif %}
+        {% if is_wc or form.get('status') == 'published' %}
+        <fieldset>
+          <label class="check"><input type="checkbox" name="is_pinned" value="1"
+                 {% if form.get('is_pinned') == '1' %}checked{% endif %}>
+            Pin on landing page</label>
+          <label for="pinned_until">Unpin at</label>
+          <input type="datetime-local" name="pinned_until" id="pinned_until"
+                 value="{{ form.get('pinned_until', '') }}" aria-describedby="pin-help">
+          <small id="pin-help">Optional, in UTC.</small>
+        </fieldset>
+        {% endif %}
+      </section>
 
-  {# Show the pin controls on a published live post, AND always in WC
-     mode: a working copy is forked from a published post, so its pin
-     state is meaningful and must stay editable (otherwise a WC save with
-     the controls hidden would silently submit no pin field and blank the
-     forked pin). #}
-  {% if is_wc or form.get('status') == 'published' %}
-  <fieldset>
-    <label style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem;">
-      <input type="checkbox" name="is_pinned" value="1"
-             {% if form.get('is_pinned') == '1' %}checked{% endif %}>
-      Pin on landing page
-    </label>
-    <label for="pinned_until" style="margin-left: 1.5rem;">
-      Optional auto-unpin date:
-      <input type="datetime-local" name="pinned_until" id="pinned_until"
-             value="{{ form.get('pinned_until', '') }}">
-    </label>
-    <small style="margin-left: 1.5rem;">Naive UTC. Leave blank for an open-ended pin.</small>
-  </fieldset>
-  {% endif %}
+      <section class="editor-section">
+        <h2>Tags</h2>
+        <fieldset>
+          <input type="text" name="tags" id="tags" aria-label="Tags" aria-describedby="tags-help"
+                 value="{{ form.get('tags', '') }}">
+          <small id="tags-help">Separate with commas. New tags are created when you save.</small>
+        </fieldset>
+      </section>
 
-  <fieldset>
-    <label for="tags">Tags</label>
-    <input type="text" name="tags" id="tags"
-           value="{{ form.get('tags', '') }}">
-    <small>Comma-separated. New tags are created on save; existing
-       tags are re-used by slug.</small>
-  </fieldset>
+      <section class="editor-section">
+        {{ image_picker_field(
+             name="featured_image_id",
+             value=form.get("featured_image_id"),
+             attachment=featured_image,
+             thumb_storage_key=featured_image_thumb_key,
+             label="Featured image",
+             picker_url=url_for("attachment_admin.picker"),
+             site_slug=request.view_args["site_slug"],
+             helper="Shown on the post, in lists and when shared. Without one, the site's default image is used."
+           ) }}
+      </section>
+    </div>
 
-  {{ image_picker_field(
-       name="featured_image_id",
-       value=form.get("featured_image_id"),
-       attachment=featured_image,
-       thumb_storage_key=featured_image_thumb_key,
-       label="Featured image",
-       picker_url=url_for("attachment_admin.picker"),
-       site_slug=request.view_args["site_slug"],
-       helper="Optional. Used as og:image / twitter:image, the landing-page card thumbnail, and the post-detail hero. Falls back to the site's default featured image when unset."
-     ) }}
-
-  {# skip_redirect is meaningless for a working copy: a WC save fires no
-     hooks and inserts no 301 (nothing is live). Restricted to live edit. #}
-  {% if is_edit and not is_wc %}
-  <fieldset style="flex-direction: row; align-items: center; gap: 0.5rem;">
-    <input type="checkbox" name="skip_redirect" id="skip_redirect" value="1">
-    <label for="skip_redirect" style="margin: 0;">
-      Skip redirect when slug changes (use for typo fixes in drafts)
-    </label>
-  </fieldset>
-  {% endif %}
-
-  {# On a PUBLISHED post, the live Save is relabelled so the operator sees
-     that it publishes immediately; the staging affordance is a second
-     submit button on the SAME form (HTML forbids nested forms). Drafts
-     edit live as today, so the label stays the plain "Save". #}
-  {% set is_published_live = is_edit and not is_wc and post.status == 'published' %}
-  {% include "admin/_metadata_fields.html" %}
-  <div class="actions">
-    <button type="submit">
-      {%- if is_wc %}Save working copy
-      {%- elif is_published_live %}Edit live (publishes immediately)
-      {%- elif is_edit %}Save
-      {%- else %}Create{% endif -%}
-    </button>
-    {# On a published post, stage the CURRENT form content (the operator's
-       unsaved edits) into a working copy. A second submit button on the
-       SAME form with its own `formaction` carries the typed body/title/
-       tags/etc. to stage_post; a separate form (illegal to nest) would
-       submit none of it. #}
-    {% if is_published_live and can_stage %}
-    <button type="submit" class="btn"
-            {% if has_working_copy %}onclick="return confirm('Replace the existing working copy? The edits staged in it will be lost.');"{% endif %}
-            formaction="{{ url_for('post_admin.stage_post', post_id=post.id) }}">
-      {% if has_working_copy %}Replace working copy with these edits{% else %}Stage edits (working copy){% endif %}
-    </button>
-    {% endif %}
-    <a href="{{ url_for('post_admin.list_posts') }}" class="btn secondary">Cancel</a>
+    {% include "admin/_search_sharing.html" %}
   </div>
-  {% include "admin/_metadata_preview.html" %}
 </form>
+
+{% if is_wc %}
+{% with noun="post",
+        promote_url=url_for('post_admin.promote_post_working_copy', post_id=live_id),
+        discard_url=url_for('post_admin.discard_post_working_copy', post_id=live_id) %}
+  {% include "admin/_working_copy_forms.html" %}
+{% endwith %}
+{% endif %}
 
 {% if not is_edit %}
 <script src="{{ url_for('admin_static.static', filename='slug-suggest.js') }}"></script>

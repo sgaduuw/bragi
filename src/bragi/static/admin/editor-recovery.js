@@ -13,7 +13,7 @@
   const controls = form => [...form.elements].filter(el => el.name &&
     !el.name.startsWith('_') && !el.name.startsWith('acknowledge_') &&
     !['submit', 'button', 'file', 'password'].includes(el.type) &&
-    (el.type !== 'hidden' || el.name === 'featured_image_id'));
+    (el.type !== 'hidden' || ['featured_image_id', 'schedule_timezone'].includes(el.name)));
   function snapshot(form) {
     const fields = controls(form).map(el => [el.name, value(el)]);
     const resume = form.querySelector('#resume-fieldset');
@@ -65,6 +65,7 @@
       resume.dispatchEvent(new Event('editor:restore'));
     }
     form.querySelector('[name="body_markdown"]')?.dispatchEvent(new Event('editor:restore'));
+    form.querySelector('[name="status"]')?.dispatchEvent(new Event('change', {bubbles: true}));
     form.querySelector('[name="kind"]')?.dispatchEvent(new Event('change', {bubbles: true}));
     form.querySelector('[name="featured_image_id"]')?.dispatchEvent(new Event('editor:restore'));
   }
@@ -155,7 +156,7 @@
     const panel = document.createElement('aside');
     panel.setAttribute('aria-label', 'Writing recovery');
     panel.append(status);
-    form.prepend(panel);
+    (form.querySelector('[data-recovery-panel]') || form).prepend(panel);
     const receipt = document.createElement('input');
     receipt.type = 'hidden'; receipt.name = '_recovery_id'; receipt.value = id;
     form.append(receipt);
