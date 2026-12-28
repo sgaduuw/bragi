@@ -1,0 +1,13 @@
+{# The forms behind the Promote and Discard buttons of `_editor_head.html`.
+   Include outside the main form. Variables: noun, edit_token, promote_url,
+   discard_url. #}
+<form method="post" id="promote-working-copy" action="{{ promote_url }}"
+      onsubmit="return confirm('Promote this working copy? The staged content becomes the live {{ noun }}.');">
+  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="_edit_token" value="{{ edit_token }}">
+</form>
+<form method="post" id="discard-working-copy" action="{{ discard_url }}"
+      onsubmit="return confirm('Discard this working copy? The live {{ noun }} is unaffected.');">
+  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="_edit_token" value="{{ edit_token }}">
+</form>

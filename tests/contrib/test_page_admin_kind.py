@@ -106,8 +106,8 @@ def test_edit_form_shows_kind_select(
     resp = client.get(f"/admin/sites/blog/pages/{news_id}/edit")
     body = resp.data.decode()
     assert 'name="kind"' in body
-    assert "Static page" in body
-    assert "Post index" in body
+    assert "Normal page" in body
+    assert "Blog index" in body
     # The "news" page is static, so static is the selected option.
     assert '<option value="static" selected' in body
 
@@ -135,7 +135,7 @@ def test_promoting_to_post_index_requires_confirmation(
     # Confirmation re-renders the edit form (200, not 302 redirect).
     assert resp.status_code == 200
     body = resp.data.decode()
-    assert "Confirm post_index swap" in body
+    assert "Make this page the blog index?" in body
     # The existing post_index is referenced in the banner.
     assert "posts" in body
 
@@ -227,9 +227,9 @@ def test_demoting_only_post_index_without_ack_shows_banner(
     # Banner re-renders (200, not 302); the page is not yet demoted.
     assert resp.status_code == 200
     body = resp.data.decode()
-    assert "Confirm post_index demotion" in body
+    assert "Leave this site without a blog index?" in body
     # No published posts in the fixture, so the "no posts yet" copy wins.
-    assert "no posts are published yet" in body
+    assert "No posts are published yet" in body
 
     with db_session_factory() as db:
         posts = db.execute(select(Page).where(Page.slug == "posts")).scalar_one()
@@ -307,7 +307,7 @@ def test_demotion_banner_includes_published_post_count(
     )
     assert resp.status_code == 200
     body = resp.data.decode()
-    assert "Confirm post_index demotion" in body
+    assert "Leave this site without a blog index?" in body
     assert "3 published posts" in body
 
 

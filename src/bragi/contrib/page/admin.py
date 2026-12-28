@@ -574,6 +574,11 @@ def _render_page_form(
             item=candidate, site=site, public_path=path, db=db, page_kind=kind, profile=profile
         )
     existing_copy = None if is_working_copy or page is None else _wc_for_page(db, site.id, page.id)
+    # Archived pages are not offered as a parent, except the one this page has:
+    # without its option, saving would silently move the page to the top level.
+    parent = db.get(Page, parent_id) if parent_id else None
+    if parent is not None and parent not in parents:
+        parents = [*parents, parent]
     return render_template(
         "admin/page_edit.html",
         page=page,
@@ -587,7 +592,7 @@ def _render_page_form(
         metadata_image_src=metadata_image_src(metadata.image_url) if metadata else None,
         edit_token=editor_token(page, existing_copy),
         has_working_copy=existing_copy is not None,
-        parents=parents,
+        parents=_in_tree_order(parents),
         site=site,
         slug_full_path=slug_full_path,
         featured_image=_load_featured_image(db, fid, site.id),

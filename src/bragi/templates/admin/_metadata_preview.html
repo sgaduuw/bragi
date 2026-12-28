@@ -1,7 +1,7 @@
 <section aria-labelledby="metadata-preview-heading" id="metadata-preview">
-  <h2 id="metadata-preview-heading">Illustrative preview</h2>
+  <h2 id="metadata-preview-heading">Preview</h2>
   <p>Search engines and sharing services may choose another presentation. Changes appear here after you select Update previews.</p>
-  <button type="submit" name="_metadata_preview" value="1" formnovalidate>Update previews</button>
+  <button type="submit" name="_metadata_preview" value="1" class="secondary" formnovalidate{% if previewing %} autofocus{% endif %}>Update previews</button>
   {% if metadata_error %}<p id="metadata-error" role="alert">{{ metadata_error }}</p>{% endif %}
   {% if metadata %}
   <p id="metadata-state">{{ 'Unsaved preview. Nothing has been saved or published.' if metadata_unsaved else 'Preview of saved values.' }}</p>
