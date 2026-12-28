@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import mimetypes
 import os
+import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -56,6 +57,8 @@ def write_atomic(path: Path, data: bytes) -> None:
     sees a partial file."""
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(data)
+    if path.exists():
+        shutil.copymode(path, tmp)
     os.replace(tmp, path)
 
 

@@ -5,9 +5,11 @@ from __future__ import annotations
 import io
 import struct
 import zlib
+from pathlib import Path
 
 import pytest
 from PIL import Image, ImageChops, ImageCms, ImageOps
+from PIL.TiffImagePlugin import AppendingTiffWriter
 
 from bragi.core.image_metadata import strip_metadata
 
@@ -60,7 +62,7 @@ def _assert_no_metadata(data: bytes) -> None:
         assert not exif.get_ifd(0x8825)
         assert not exif.get_ifd(0x8769)
         assert 0x010F not in exif
-        assert not img.info.get("xmp")
+        assert not img.info.get("xmp", b"").strip()
 
 
 @pytest.mark.parametrize("fmt", ["JPEG", "PNG", "WEBP", "AVIF", "TIFF"])
@@ -78,9 +80,7 @@ def test_metadata_is_removed_and_the_picture_kept(fmt: str) -> None:
         assert img.info.get("icc_profile") == ICC
     before, after = _shown(data), _shown(clean)
     assert after.size == before.size == (40, 60)
-    worst = max(high for _, high in ImageChops.difference(before, after).getextrema())
-    # AVIF is the one format that is encoded again.
-    assert worst <= (40 if fmt == "AVIF" else 0)
+    assert ImageChops.difference(before, after).getbbox() is None
     assert strip_metadata(clean) == clean
 
 
@@ -156,5 +156,121 @@ def test_other_files_are_untouched(data: bytes) -> None:
 )
 def test_an_unreadable_image_is_refused(data: bytes) -> None:
     """Storing it unchanged could publish metadata we failed to find."""
+    with pytest.raises(ValueError):
+        strip_metadata(data)
+
+
+def _plain(fmt: str, img: Image.Image | None = None, **kwargs: object) -> bytes:
+    out = io.BytesIO()
+    (img or _picture()).save(out, fmt, **kwargs)
+    return out.getvalue()
+
+
+def _broken_avif() -> bytes:
+    """Opens, but its picture can't be decoded."""
+    return _encode("AVIF")[:-10] + b"\0" * 10
+
+
+def test_avif_keeps_its_picture_data_and_hdr_colours() -> None:
+    data = _encode("AVIF")
+    at = data.index(b"nclx") + 4
+    data = data[:at] + struct.pack(">HHH", 9, 16, 9) + data[at + 6 :]
+    clean = strip_metadata(data)
+    _assert_no_metadata(clean)
+    assert len(clean) == len(data)
+    assert clean[at : at + 6] == data[at : at + 6]
+
+
+def test_a_broken_avif_is_cleaned_too() -> None:
+    assert SECRET not in strip_metadata(_broken_avif())
+
+
+def test_tiff_with_metadata_on_a_later_page(tmp_path: Path) -> None:
+    file = tmp_path / "a.tif"
+    with AppendingTiffWriter(str(file), True) as writer:
+        _picture().save(writer, "TIFF")
+        writer.newFrame()
+        _picture().save(writer, "TIFF", exif=_exif().tobytes())
+        writer.newFrame()
+    data = file.read_bytes()
+    assert SECRET in data
+    clean = strip_metadata(data)
+    assert SECRET not in clean
+    with Image.open(io.BytesIO(clean)) as img:
+        assert img.n_frames == 2
+
+
+def test_tiff_with_the_other_byte_order_mark() -> None:
+    data = b"II\x00*" + _encode("TIFF")[4:]
+    with Image.open(io.BytesIO(data)) as img:
+        assert img.format == "TIFF"
+    assert SECRET not in strip_metadata(data)
+
+
+def test_jfif_thumbnail_is_dropped() -> None:
+    data = _plain("JPEG")
+    assert data[2:4] == b"\xff\xe0"
+    payload = b"JFIF\0\1\1\0\0\1\0\1\2\2" + SECRET
+    with_thumbnail = b"\xff\xd8\xff\xe0" + struct.pack(">H", len(payload) + 2) + payload + data[20:]
+    assert SECRET not in strip_metadata(with_thumbnail)
+
+
+def test_a_second_jpeg_after_an_unfinished_one_is_dropped() -> None:
+    assert SECRET not in strip_metadata(_plain("JPEG")[:-2] + _encode("JPEG"))
+
+
+@pytest.mark.parametrize("fmt", ["JPEG", "WEBP", "AVIF"])
+def test_orientation_only_in_xmp_does_not_start_rotating_the_picture(fmt: str) -> None:
+    """Browsers ignore it there, but obey it as EXIF."""
+    data = _plain(fmt, xmp=b'<x:xmpmeta tiff:Orientation="6"/>')
+    with Image.open(io.BytesIO(data)) as img:
+        assert img.getexif().get(0x0112) == 6 and "exif" not in img.info
+    with Image.open(io.BytesIO(strip_metadata(data))) as img:
+        assert "exif" not in img.info
+        assert img.size == (60, 40)
+
+
+def test_stray_bytes_between_jpeg_segments_are_skipped() -> None:
+    data = _plain("JPEG")
+    assert strip_metadata(data[:20] + b"\0\0" + data[20:]) == data
+
+
+def test_a_png_cut_off_after_its_picture_is_accepted() -> None:
+    clean = strip_metadata(_plain("PNG")[:-9])
+    with Image.open(io.BytesIO(clean)) as img:
+        img.load()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        _plain("JPEG", Image.new("CMYK", (60, 40), (200, 10, 30, 0))),
+        _plain("JPEG", restart_marker_blocks=1),
+        _plain("PNG", _picture().quantize(8), transparency=0),
+        _plain("WEBP", Image.new("RGBA", (60, 40), (200, 10, 30, 90)), quality=50),
+        _plain("AVIF", Image.new("RGBA", (60, 40), (200, 10, 30, 90))),
+    ],
+    ids=["cmyk", "restart-markers", "png-transparency", "webp-alpha", "avif-alpha"],
+)
+def test_parts_the_picture_needs_are_kept(data: bytes) -> None:
+    assert strip_metadata(data) == data
+
+
+def test_webp_header_no_longer_announces_metadata() -> None:
+    data = _encode("WEBP")
+    assert data[12:16] == b"VP8X" and data[20] & 0x0C == 0x0C
+    assert strip_metadata(data)[20] & 0x0C == 0x08  # the orientation
+    upright = _plain("WEBP", exif=_exif(1).tobytes(), xmp=b"<x/>")
+    assert strip_metadata(upright)[20] & 0x0C == 0
+
+
+def test_any_decoder_failure_is_a_value_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pillow raises RuntimeError and TypeError for some broken files."""
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("Failed to decode")
+
+    data = _encode("TIFF")
+    monkeypatch.setattr("bragi.core.image_metadata.Image.open", fail)
     with pytest.raises(ValueError):
         strip_metadata(data)

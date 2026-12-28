@@ -454,7 +454,6 @@ def strip_stored_metadata(site_slug: str | None, dry_run: bool) -> None:
         raise click.ClickException("Only the local storage backend is supported.")
     cleaned = 0
     unreadable = 0
-    urls = []
     with SessionLocal() as db:
         query = select(Site).order_by(Site.slug)
         if site_slug is not None:
@@ -464,9 +463,11 @@ def strip_stored_metadata(site_slug: str | None, dry_run: bool) -> None:
             raise click.ClickException(f"No site with slug {site_slug!r}.")
         for site in sites:
             for key, path in site_files(site.slug):
-                data = path.read_bytes()
                 try:
+                    data = path.read_bytes()
                     clean = strip_metadata(data)
+                except FileNotFoundError:
+                    continue  # deleted in the admin since the listing
                 except ValueError as exc:
                     unreadable += 1
                     click.echo(f"not cleaned: {path}: {exc}", err=True)
@@ -486,7 +487,7 @@ def strip_stored_metadata(site_slug: str | None, dry_run: bool) -> None:
                     .where(Attachment.site_id == site.id, AttachmentRendition.storage_key == key)
                 ).all()
                 if attachment is not None or renditions:
-                    urls.append(f"{site.base_url}/attachments/{key}")
+                    click.echo(f"  purge from your CDN: {site.base_url}/attachments/{key}")
                 if dry_run:
                     continue
                 write_atomic(path, clean)
@@ -498,10 +499,6 @@ def strip_stored_metadata(site_slug: str | None, dry_run: bool) -> None:
     click.echo(
         f"{cleaned} file(s) {'to clean' if dry_run else 'cleaned'}; {unreadable} unreadable."
     )
-    if urls:
-        click.echo("Browsers and CDNs keep attachments for a year. Purge these from your CDN:")
-        for url in urls:
-            click.echo(f"  {url}")
     if unreadable:
         raise click.exceptions.Exit(1)
 

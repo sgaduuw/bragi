@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import stat
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from bragi.apps.delivery import create_delivery_app
+from bragi.contrib.attachments import cli as attachments_cli
 from bragi.contrib.attachments.cli import media_group
 from bragi.contrib.attachments.service import create_attachment_from_bytes
 from bragi.contrib.import_ghost import importer as ghost_importer
@@ -156,7 +158,11 @@ def test_stored_images_are_cleaned_in_place(db_session: Session, site: Site, upl
     assert result.exit_code == 0, result.output
     assert "4 file(s) cleaned; 0 unreadable." in result.output.splitlines()
     # Only addresses that a visitor could have loaded need purging.
-    urls = [line.strip() for line in result.output.splitlines() if line.startswith("  ")]
+    urls = [
+        line.rsplit(" ", 1)[1]
+        for line in result.output.splitlines()
+        if line.startswith("  purge from your CDN: ")
+    ]
     assert sorted(urls) == sorted(
         f"{site.base_url}/attachments/{key}" for key in (new, f"{new}/320/avif", old)
     )
@@ -186,6 +192,34 @@ def test_one_unreadable_image_does_not_stop_the_rest(
     assert result.exit_code == 1
     assert "1 file(s) cleaned; 1 unreadable." in result.output.splitlines()
     assert SECRET not in good.read_bytes()
+
+
+def test_a_file_deleted_meanwhile_does_not_stop_the_rest(
+    db_session: Session, site: Site, uploads: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _store(uploads, "blog", f"aa/{'1' * 64}", _photo())
+    gone = _store(uploads, "blog", f"bb/{'2' * 64}", _photo())
+    last = _store(uploads, "blog", f"cc/{'3' * 64}", _photo())
+    real = attachments_cli.write_atomic
+
+    def write_and_delete(path: Path, data: bytes) -> None:
+        real(path, data)
+        gone.unlink(missing_ok=True)
+
+    monkeypatch.setattr(attachments_cli, "write_atomic", write_and_delete)
+    result = _run()
+    assert result.exit_code == 0, result.output
+    assert "2 file(s) cleaned; 0 unreadable." in result.output.splitlines()
+    assert SECRET not in last.read_bytes()
+
+
+def test_cleaning_keeps_the_file_permissions(
+    db_session: Session, site: Site, uploads: Path
+) -> None:
+    path = _store(uploads, "blog", f"aa/{'1' * 64}", _photo())
+    path.chmod(0o640)
+    assert _run().exit_code == 0
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
 
 
 def test_site_option_leaves_other_sites_alone(

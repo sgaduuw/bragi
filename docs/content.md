@@ -341,9 +341,7 @@ Bragi serves the original of an uploaded image to anyone, so it removes
 the metadata first: location, camera details, XMP, IPTC, comments, and the
 thumbnails and extra pictures that phones add. This also drops the HDR
 layer of some phone photos. The colour profile and the orientation stay.
-JPEG, PNG and WebP keep their exact picture data; AVIF and TIFF are encoded
-again, only if they contain metadata. GIF, BMP and PDF files are stored as
-they are.
+No picture quality is lost. GIF, BMP and PDF files are stored as they are.
 
 Images stored before version 1.56.1 are cleaned with a command:
 
@@ -355,7 +353,8 @@ bragi media strip-metadata
 It covers every site unless you pass `--site <slug>`. Addresses stay the
 same, so content needs no changes, but browsers and CDNs keep attachments
 for a year: purge the addresses it prints from your CDN. Backups made
-earlier still contain the metadata.
+earlier still contain the metadata. Uploading the same photo again gives it a
+second entry in the Media library.
 
 ## Export (portability)
 
