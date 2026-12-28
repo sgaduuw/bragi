@@ -1,94 +1,90 @@
 {% extends "admin/base.html" %}
 {% block title %}Tags &middot; bragi admin{% endblock %}
 {% block content %}
-<h1>Tags</h1>
-<p class="muted">
-  Tags are created by adding them to a post. Here you can rename, merge, or
-  delete them. Renaming a slug (or merging) keeps the old URL working with a
-  301.
-</p>
+<div class="page-head">
+  <h1>Tags</h1>
+</div>
+<p class="muted">Add tags in the post editor. A renamed or merged tag keeps its old address working with a redirect.</p>
+
+{% if entries or query or status %}
+{% with endpoint="tags_admin.list_tags", plural="tags", search_in="tag or slug" %}{% include "admin/_list_bar.html" %}{% endwith %}
+{% endif %}
 
 {% if entries %}
-<table>
+<table id="tag-list">
   <thead>
     <tr>
       <th>Tag</th>
-      <th>Slug</th>
-      <th>Posts</th>
-      <th>Actions</th>
+      <th class="col-num">Posts</th>
+      <th class="col-actions"><span class="visually-hidden">Actions</span></th>
     </tr>
   </thead>
   <tbody>
     {% for e in entries %}
     {% set tag = e.tag %}
     <tr>
-      <td>{{ tag.label }}</td>
       <td>
-        {% if e.public_url %}<a href="{{ e.public_url }}" target="_blank" rel="noopener"><code>{{ tag.slug }}</code></a>
-        {% else %}<code>{{ tag.slug }}</code>{% endif %}
+        <span class="bulk-row-title">{{ tag.label }}</span>
+        <small class="row-sub">{{ tag.slug }}</small>
       </td>
-      <td>{{ e.count }}</td>
-      <td>
-        <details class="row-actions">
-          <summary class="btn secondary">Rename</summary>
+      <td class="col-num">{{ e.count }}</td>
+      <td class="col-actions">
+        <details class="row-actions" name="row-actions">
+          <summary aria-label="Actions for {{ tag.label }}">&#8943;</summary>
           <div class="dropdown-panel">
-            <form method="post"
-                  action="{{ url_for('tags_admin.rename_tag', tag_id=tag.id) }}">
+            {% if e.public_url %}
+            <a href="{{ e.public_url }}" target="_blank" rel="noopener">View on site</a>
+            {% endif %}
+            <details name="tag-{{ tag.id }}">
+              <summary>Rename</summary>
+              <form method="post" action="{{ url_for('tags_admin.rename_tag', tag_id=tag.id, **list_args) }}">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <label>Name
+                  <input type="text" name="label" value="{{ tag.label }}" required maxlength="128"></label>
+                <label>Slug
+                  <input type="text" name="slug" value="{{ tag.slug }}" required maxlength="64" pattern="[a-z0-9\-]+"
+                         title="Lowercase letters, digits and hyphens"></label>
+                <button type="submit" class="btn">Save</button>
+              </form>
+            </details>
+            {% if all_tags | length > 1 %}
+            {# `tojson`, not plain quotes: any author can name a tag, and the
+               label would otherwise end the string and run as script. #}
+            <details name="tag-{{ tag.id }}">
+              <summary>Merge into another tag</summary>
+              <form method="post" action="{{ url_for('tags_admin.merge_tag', tag_id=tag.id, **list_args) }}"
+                    onsubmit='return confirm({{ ("Merge “" ~ tag.label ~ "” into the chosen tag? This cannot be undone.") | tojson }});'>
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <label>Merge into
+                  <select name="target_tag_id" required>
+                    <option value="" disabled selected>Choose a tag</option>
+                    {% for t in all_tags if t.id != tag.id %}
+                    <option value="{{ t.id }}">{{ t.label }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+                <button type="submit" class="btn">Merge</button>
+              </form>
+            </details>
+            {% endif %}
+            {% set loses = " It is on " ~ e.count ~ (" post, which loses it." if e.count == 1 else " posts, which lose it.") if e.count else "" %}
+            <form method="post" action="{{ url_for('tags_admin.delete_tag', tag_id=tag.id, **list_args) }}"
+                  onsubmit='return confirm({{ ("Delete “" ~ tag.label ~ "”?" ~ loses) | tojson }});'>
               <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-              <label>Label
-                <input type="text" name="label" value="{{ tag.label }}"
-                       required maxlength="128"></label>
-              <label>Slug
-                <input type="text" name="slug" value="{{ tag.slug }}"
-                       required maxlength="64" pattern="[a-z0-9-]+"></label>
-              <button type="submit" class="btn">Save</button>
+              <button type="submit" class="danger">Delete</button>
             </form>
           </div>
         </details>
-
-        {% if all_tags | length > 1 %}
-        <details class="row-actions">
-          <summary class="btn secondary">Merge</summary>
-          <div class="dropdown-panel">
-            <form method="post"
-                  action="{{ url_for('tags_admin.merge_tag', tag_id=tag.id) }}"
-                  onsubmit="return confirm('Merge “{{ tag.label }}” into the chosen tag? This can’t be undone.');">
-              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-              <label>Merge into
-                <select name="target_tag_id" required>
-                  <option value="" disabled selected>Choose a tag…</option>
-                  {% for t in all_tags if t.id != tag.id %}
-                  <option value="{{ t.id }}">{{ t.label }}</option>
-                  {% endfor %}
-                </select>
-              </label>
-              <button type="submit" class="btn">Merge</button>
-            </form>
-          </div>
-        </details>
-        {% endif %}
-
-        <form method="post" style="display: inline;"
-              action="{{ url_for('tags_admin.delete_tag', tag_id=tag.id) }}"
-              onsubmit="return confirm({% if e.count %}'Delete “{{ tag.label }}”? It is on {{ e.count }} post(s); they will lose this tag.'{% else %}'Delete “{{ tag.label }}”?'{% endif %});">
-          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-          <button type="submit" class="btn danger">Delete</button>
-        </form>
       </td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
+{% with endpoint="tags_admin.list_tags" %}{% include "admin/_pager.html" %}{% endwith %}
 
-<nav class="pagination" aria-label="Pagination">
-  {% if page > 1 %}
-    <a class="btn secondary" href="{{ url_for('tags_admin.list_tags', page=page-1) }}">&laquo; Prev</a>
-  {% endif %}
-  {% if has_more %}
-    <a class="btn secondary" href="{{ url_for('tags_admin.list_tags', page=page+1) }}">Next &raquo;</a>
-  {% endif %}
-</nav>
+{% elif query or status %}
+<p>No tags match. <a href="{{ url_for('tags_admin.list_tags') }}">Show all tags</a></p>
 {% else %}
-<p class="muted">No tags yet. Add tags to a post and they'll appear here.</p>
+<p>No tags yet. Add tags to a post and they appear here.</p>
 {% endif %}
 {% endblock %}

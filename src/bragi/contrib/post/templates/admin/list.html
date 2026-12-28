@@ -94,17 +94,7 @@
   </tbody>
 </table>
 
-{% if pages > 1 %}
-<nav class="pager" aria-label="Pages">
-  {% if page > 1 %}
-  <a class="btn secondary" href="{{ url_for('post_admin.list_posts', status=status or none, q=query or none, page=page - 1) }}">Newer</a>
-  {% endif %}
-  <span>Page {{ page }} of {{ pages }}</span>
-  {% if page < pages %}
-  <a class="btn secondary" href="{{ url_for('post_admin.list_posts', status=status or none, q=query or none, page=page + 1) }}">Older</a>
-  {% endif %}
-</nav>
-{% endif %}
+{% with endpoint="post_admin.list_posts", previous="Newer", next="Older" %}{% include "admin/_pager.html" %}{% endwith %}
 
 {% elif query or status %}
 <p>No posts match. <a href="{{ url_for('post_admin.list_posts') }}">Show all posts</a></p>

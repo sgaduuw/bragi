@@ -16,7 +16,6 @@ URL, so these views assume an authenticated user.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
 
 from flask import (
     Blueprint,
@@ -58,7 +57,7 @@ from bragi.core.models.post_revision import PostRevision
 from bragi.core.models.post_working_copy import PostWorkingCopy
 from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag
-from bragi.core.pagination import page_arg
+from bragi.core.pagination import last_page, list_args, page_arg, search_arg
 from bragi.core.permissions import (
     has_role,
     require_role,
@@ -524,20 +523,10 @@ _STATUS_TABS = {
 }
 
 
-def _list_args() -> dict[str, Any]:
-    """The list's filter, search and page, for links that must keep them.
-
-    The row and bulk actions carry these in their own query string, so
-    they return to the view they were used from.
-    """
-    return {k: v for k in ("status", "q", "page") if (v := request.args.get(k))}
-
-
 @bp.route("/", methods=["GET"])
 def list_posts(site_slug: str) -> ResponseReturnValue:
     set_breadcrumbs(Crumb("Posts", None))
-    # SQLite refuses very long LIKE patterns.
-    query = request.args.get("q", "").strip()[:200]
+    query = search_arg()
     with SessionLocal() as db:
         site = resolve_site_or_abort(db, site_slug)
         # Authors see every post but open only their own, like `edit_post`.
@@ -573,7 +562,7 @@ def list_posts(site_slug: str) -> ResponseReturnValue:
             found.append(Post.id.in_(staged_ids))
         elif status:
             found.append(Post.status == status)
-        pages = max(1, -(-counts[status] // POSTS_PER_PAGE))
+        pages = last_page(counts[status], POSTS_PER_PAGE)
         # Deleting the last post on the last page must not show an empty one.
         page = min(page_arg(), pages)
 
@@ -617,7 +606,7 @@ def list_posts(site_slug: str) -> ResponseReturnValue:
             query=query,
             page=page,
             pages=pages,
-            list_args=_list_args(),
+            list_args=list_args(),
         )
 
 
@@ -1499,7 +1488,7 @@ def pin_toggle(site_slug: str, post_id: int) -> ResponseReturnValue:
         site_id=site_id,
         extra={"before": not pinned, "after": pinned},
     )
-    return redirect(url_for("post_admin.list_posts", **_list_args()))
+    return redirect(url_for("post_admin.list_posts", **list_args()))
 
 
 def _delete_one_post(db: Session, site: Site, post: Post) -> BulkOutcome:
@@ -1548,7 +1537,7 @@ def delete_post(site_slug: str, post_id: int) -> ResponseReturnValue:
             "via": "single",
         },
     )
-    return redirect(url_for("post_admin.list_posts", **_list_args()))
+    return redirect(url_for("post_admin.list_posts", **list_args()))
 
 
 @bp.route("/bulk-delete", methods=["POST"])
@@ -1570,7 +1559,7 @@ def bulk_delete_posts(site_slug: str) -> ResponseReturnValue:
 
         if not ids:
             flash("Select at least one post to delete.", "warning")
-            return redirect(url_for("post_admin.list_posts", **_list_args()))
+            return redirect(url_for("post_admin.list_posts", **list_args()))
 
         try:
             result = bulk_delete(
@@ -1582,7 +1571,7 @@ def bulk_delete_posts(site_slug: str) -> ResponseReturnValue:
             )
         except BulkLimitExceeded as exc:
             flash(str(exc), "warning")
-            return redirect(url_for("post_admin.list_posts", **_list_args()))
+            return redirect(url_for("post_admin.list_posts", **list_args()))
 
         db.commit()
         pm = current_app.extensions["plugin_manager"]
@@ -1602,7 +1591,7 @@ def bulk_delete_posts(site_slug: str) -> ResponseReturnValue:
                 "via": "bulk",
             },
         )
-    return redirect(url_for("post_admin.list_posts", **_list_args()))
+    return redirect(url_for("post_admin.list_posts", **list_args()))
 
 
 # ============================================================

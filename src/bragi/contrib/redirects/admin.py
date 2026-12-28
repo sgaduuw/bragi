@@ -27,13 +27,13 @@ from flask import (
     url_for,
 )
 from flask.typing import ResponseReturnValue
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 
 from bragi.api import Crumb, set_breadcrumbs
 from bragi.core.db import SessionLocal
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
-from bragi.core.pagination import page_arg
-from bragi.core.permissions import require_role, resolve_site_or_abort
+from bragi.core.pagination import last_page, list_args, page_arg, search_arg
+from bragi.core.permissions import has_role, require_role, resolve_site_or_abort
 from bragi.core.safe_urls import safe_relative_path
 
 bp = Blueprint(
@@ -125,30 +125,83 @@ def _validate(form: dict[str, object]) -> list[str]:
     return errors
 
 
+_IMPORTED = Redirect.source.startswith("import:", autoescape=True)
+
+# Filters of the list: key -> (label, condition).
+_TABS: dict[str, tuple[str, ColumnElement[bool]]] = {
+    "manual": ("Added by hand", Redirect.source == RedirectSource.MANUAL),
+    # Slug changes and the like; plugins may add sources of their own.
+    "automatic": ("Automatic", and_(Redirect.source != RedirectSource.MANUAL, ~_IMPORTED)),
+    "imported": ("Imported", _IMPORTED),
+    "off": ("Off", Redirect.active.is_(False)),
+}
+
+
 @bp.route("/", methods=["GET"])
 def list_redirects(site_slug: str) -> ResponseReturnValue:
-    page = page_arg()
     set_breadcrumbs(Crumb("Redirects", None))
+    query = search_arg()
 
     with SessionLocal() as db:
         site = resolve_site_or_abort(db, site_slug)
-        query = (
-            select(Redirect)
-            .where(Redirect.site_id == site.id)
-            .order_by(Redirect.hit_count.desc(), Redirect.id.desc())
+        found: list[ColumnElement[bool]] = [Redirect.site_id == site.id]
+        if query:
+            found.append(
+                or_(
+                    Redirect.source_path.contains(query, autoescape=True),
+                    Redirect.target.contains(query, autoescape=True),
+                    Redirect.note.contains(query, autoescape=True),
+                )
+            )
+        counts = dict(
+            zip(
+                ["", *_TABS],
+                db.execute(
+                    select(
+                        func.count(),
+                        *(func.count().filter(condition) for _, condition in _TABS.values()),
+                    )
+                    .select_from(Redirect)
+                    .where(*found)
+                ).one(),
+                strict=True,
+            )
         )
-        offset = (page - 1) * PAGE_SIZE
-        rows = db.execute(query.limit(PAGE_SIZE).offset(offset)).scalars().all()
-        # has_more is one cheap COUNT-shaped check: try to read one
-        # past the limit. Avoid full count() on large tables.
-        peek = db.execute(query.limit(1).offset(offset + PAGE_SIZE)).scalar_one_or_none()
-        has_more = peek is not None
+        status = request.args.get("status", "")
+        if status in _TABS:
+            found.append(_TABS[status][1])
+        else:
+            status = ""
+        pages = last_page(counts[status], PAGE_SIZE)
+        # Deleting the last redirect on the last page must not show an empty one.
+        page = min(page_arg(), pages)
+        rows = db.scalars(
+            select(Redirect)
+            .where(*found)
+            .order_by(Redirect.hit_count.desc(), Redirect.id.desc())
+            .limit(PAGE_SIZE)
+            .offset((page - 1) * PAGE_SIZE)
+        ).all()
+        # Everyone on the site may look; the other views refuse authors.
+        is_editor = has_role("editor", site.id)
 
+    tabs = [("", "All", counts[""])]
+    # Hide empty filters, but never the one in use.
+    tabs += [
+        (key, label, counts[key])
+        for key, (label, _) in _TABS.items()
+        if counts[key] or key == status
+    ]
     return render_template(
         "admin/redirects_list.html",
         rows=rows,
+        is_editor=is_editor,
+        tabs=tabs,
+        status=status,
+        query=query,
         page=page,
-        has_more=has_more,
+        pages=pages,
+        list_args=list_args(),
     )
 
 
@@ -303,4 +356,4 @@ def delete_redirect(site_slug: str, redirect_id: int) -> ResponseReturnValue:
         db.delete(row)
         db.commit()
         flash(f"Redirect {source_path} deleted.", "success")
-    return redirect(url_for("redirect_admin.list_redirects"))
+    return redirect(url_for("redirect_admin.list_redirects", **list_args()))

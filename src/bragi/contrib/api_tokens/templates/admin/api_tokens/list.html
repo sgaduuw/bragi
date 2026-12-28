@@ -60,7 +60,7 @@
         <td>
           <form method="post" action="{{ url_for('api_tokens_admin.revoke_token', token_id=tok.id) }}" style="display: inline;">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-            <button type="submit" class="btn danger" onclick="return confirm('Revoke {{ tok.name }}?');">Revoke</button>
+            <button type="submit" class="btn danger" onclick='return confirm({{ ("Revoke " ~ tok.name ~ "?") | tojson }});'>Revoke</button>
           </form>
         </td>
       </tr>

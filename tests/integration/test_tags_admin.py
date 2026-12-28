@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
+from bs4 import BeautifulSoup
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import func, select
@@ -137,8 +138,11 @@ def test_list_shows_tags_with_counts_and_is_site_scoped(
     _login(client)
     body = client.get("/admin/sites/blog/tags/", headers={"Host": HOST_A}).data.decode()
     assert "Python" in body and "ML" in body
-    # python is on 2 posts, ml on 2 posts.
-    assert body.count("<td>2</td>") >= 2
+    rows = BeautifulSoup(body, "html.parser").select("#tag-list tbody tr")
+    counts = {
+        row.select_one(".bulk-row-title").text: row.select_one(".col-num").text for row in rows
+    }
+    assert counts == {"ML": "2", "Python": "2"}
     # Site B's tag ("Python (B)") must not leak into site A's list.
     assert "Python (B)" not in body
 

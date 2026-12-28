@@ -1,24 +1,104 @@
 {% extends "admin/base.html" %}
 {% block title %}404s &middot; bragi admin{% endblock %}
 {% block content %}
-<div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 0.5rem;">
-  <h1 style="margin: 0;">404s</h1>
-  <button type="button"
-          class="btn secondary"
-          hx-get="{{ url_for('notfound_admin.list_notfound', page=page) }}"
-          hx-target="#notfound-list-table"
-          hx-swap="outerHTML">Refresh</button>
+<div class="page-head">
+  <h1>404s</h1>
 </div>
-<p><small>Dead URLs the public site returned. Redirect them, create the
-   missing content, or dismiss the noise. Scanner probes are filtered
-   out before recording.</small></p>
+<p class="muted">Addresses visitors asked for that do not exist. Redirect them, create the missing
+  content, or clear them. Known scanner probes are left out, and recording is rate-limited, so
+  counts are a minimum.
+  <span id="notfound-capacity">Retained records: {{ retained }} / {{ capacity }}</span></p>
+{% if not recording_enabled %}
+<p class="banner banner--warning">404 recording is disabled in the server configuration. Existing records are kept.</p>
+{% endif %}
+{% if retained >= capacity %}
+<p id="notfound-capacity-warning" class="banner banner--warning" role="status">Capacity reached. New paths are no longer recorded.
+   Run 404 record cleanup to remove dismissed or redirected records, or raise the configured limit.
+   Ignored records also count toward capacity. To deliberately remove their suppression and hit history,
+   preview with <code>bragi notfound prune --site {{ site.slug }} --include-ignored --dry-run</code>,
+   then confirm with <code>bragi notfound prune --site {{ site.slug }} --include-ignored --yes</code>.
+   Removed ignored paths can be recorded again.</p>
+{% endif %}
 
-{% include "admin/_notfound_list_table.html" %}
+{% if entries or query %}
+{% with endpoint="notfound_admin.list_notfound", plural="404s", search_in="address or referrer" %}{% include "admin/_list_bar.html" %}{% endwith %}
+{% endif %}
 
-{# Bulk-select wiring. Delegated + in the full page (not the swapped
-   partial), so it survives the htmx Refresh / pagination swaps. The
-   checkboxes live outside any form; a bulk button gathers the checked
-   ids into the hidden .nf-bulk-form and posts it to the button's
-   endpoint (confirming first for the permanent Ignore / Gone). #}
+{% if entries %}
+{# The row checkboxes join this form through `form=`, because the table holds
+   forms of its own and forms cannot be nested. #}
+<form method="post" id="notfound-bulk" class="bulk-form" action="{{ url_for('notfound_admin.bulk_dismiss', **list_args) }}">
+  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+  <label><input type="checkbox" id="notfound-select-all"> Select all on this page</label>
+  <span role="status"><span id="notfound-selected">0</span> selected</span>
+  <button type="submit" class="secondary">Dismiss</button>
+  <button type="submit" class="secondary" formaction="{{ url_for('notfound_admin.bulk_gone', **list_args) }}"
+          onclick="return confirm('Mark the selected addresses as gone (410)? This creates a redirect rule for each.');">Mark as gone</button>
+  <button type="submit" class="danger" formaction="{{ url_for('notfound_admin.bulk_ignore', **list_args) }}"
+          onclick="return confirm('Ignore the selected addresses for good? They are never recorded again.');">Ignore for good</button>
+</form>
+<table id="notfound-list">
+  <thead>
+    <tr>
+      <th class="col-check"><span class="visually-hidden">Select</span></th>
+      <th>Address</th>
+      <th class="col-num">Recorded hits</th>
+      <th class="col-date">Last recorded</th>
+      <th class="col-actions"><span class="visually-hidden">Actions</span></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for e in entries %}
+    {% set nf = e.nf %}
+    {% set target = e.suggestion.candidate.url if e.suggestion and e.suggestion.kind == 'redirect' else '' %}
+    <tr>
+      <td class="col-check"><input type="checkbox" name="ids" value="{{ nf.id }}" form="notfound-bulk" aria-label="Select {{ nf.path }}"></td>
+      <td>
+        <span class="bulk-row-title">{{ nf.path }}</span>
+        {% if target %}
+        <small class="row-sub">Similar: <a href="{{ url_for('redirect_admin.new_redirect', source_path=nf.path, target=target, status_code=301) }}">redirect to {{ target }}</a></small>
+        {% elif e.suggestion and e.suggestion.kind == 'archived' %}
+        <small class="row-sub">Similar, but archived: <a href="{{ e.suggestion.candidate.edit_url }}">{{ e.suggestion.candidate.title }}</a></small>
+        {% endif %}
+        {% if nf.last_referrer %}
+        <small class="row-sub">Last came from {% if e.referrer_edit_url %}<a href="{{ e.referrer_edit_url }}" title="Edit the page with the dead link">{{ nf.last_referrer }}</a>{% else %}{{ nf.last_referrer }}{% endif %}</small>
+        {% endif %}
+      </td>
+      <td class="col-num">{{ nf.count }}</td>
+      <td class="col-date">{{ nf.last_seen.strftime('%-d %b %Y') }}</td>
+      <td class="col-actions">
+        <details class="row-actions" name="row-actions">
+          <summary aria-label="Actions for {{ nf.path }}">&#8943;</summary>
+          <div class="dropdown-panel">
+            <a href="{{ url_for('redirect_admin.new_redirect', source_path=nf.path, target=target, status_code=301) }}">Create redirect</a>
+            {# A 410 ignores the target, but the form validates a relative
+               one, so pass the dead path itself. #}
+            <a href="{{ url_for('redirect_admin.new_redirect', source_path=nf.path, target=nf.path, status_code=410) }}">Mark as gone (410)</a>
+            <a href="{{ url_for('page_admin.new_page', slug=e.leaf) }}">New page</a>
+            <a href="{{ url_for('post_admin.new_post', slug=e.leaf) }}">New post</a>
+            <hr>
+            <form method="post" action="{{ url_for('notfound_admin.dismiss', nf_id=nf.id, **list_args) }}">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" title="Clears it now; it returns if the address is asked for again">Dismiss</button>
+            </form>
+            <form method="post" action="{{ url_for('notfound_admin.ignore', nf_id=nf.id, **list_args) }}"
+                  onsubmit="return confirm('Ignore this address for good? It is never recorded again.');">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="danger">Ignore for good</button>
+            </form>
+          </div>
+        </details>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% with endpoint="notfound_admin.list_notfound" %}{% include "admin/_pager.html" %}{% endwith %}
 <script src="{{ url_for('admin_static.static', filename='notfound-select.js') }}"></script>
+
+{% elif query %}
+<p>No 404s match. <a href="{{ url_for('notfound_admin.list_notfound') }}">Show all 404s</a></p>
+{% else %}
+<p>No detected 404s for this site.</p>
+{% endif %}
 {% endblock %}
