@@ -47,7 +47,7 @@ class NoticeSummary:
 
     @property
     def needs_attention(self) -> bool:
-        """True if any severity worth showing on the global index is non-zero."""
+        """True if any severity worth showing in the list of sites is non-zero."""
         return self.action_required_count > 0 or self.warn_count > 0
 
 

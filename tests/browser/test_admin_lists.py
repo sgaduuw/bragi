@@ -154,3 +154,12 @@ def test_selecting_rows_works_the_same_in_the_other_lists(client, media, kind) -
         assert (
             ("Review media deletion" in text) if kind == "attachments" else ("Rejected 1" in text)
         )
+
+
+def test_the_site_menu_appears_when_sites_leads_into_the_only_site(client) -> None:
+    with browser.open_page(client, "/admin/account/profile") as page:
+        assert page.locator(".rail-body a").count() == 0
+        with page.expect_response(lambda r: r.url.endswith(lists.ROOT + "/")):
+            page.locator(".rail-foot").get_by_role("link", name="Sites", exact=True).click()
+        page.get_by_role("heading", name="Continue writing").wait_for()
+        assert page.locator(".rail-body").get_by_role("link", name="Pages").is_visible()

@@ -73,11 +73,11 @@
     {% endif %}
   </nav>
 
-  {# Foot: the Platform group + the account menu. #}
+  {# Foot: the Platform group + the account menu. Not boosted: these
+     links leave the site, or enter one when "Sites" leads a user with a
+     single site to its dashboard, so the rail itself has to change. #}
   <div class="rail-foot">
-    <nav aria-label="Platform navigation"
-         hx-boost="true" hx-target=".admin-content"
-         hx-select=".admin-content" hx-swap="outerHTML show:window:top">
+    <nav aria-label="Platform navigation">
       {% for section_name, items in global_nav_groups %}
         {{ nav_group(section_name, items) }}
       {% endfor %}

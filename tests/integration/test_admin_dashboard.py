@@ -23,6 +23,7 @@ from bragi.core.models.post_working_copy import PostWorkingCopy
 from bragi.core.models.redirect import MatchType, Redirect
 from bragi.core.models.site import Site
 from bragi.core.models.webmention import WebmentionStatus
+from bragi.settings import settings
 from tests.integration import test_admin_link_permissions as permissions
 from tests.integration import test_admin_lists as lists
 from tests.integration import test_admin_media_lists as media_lists
@@ -324,3 +325,35 @@ def test_warnings_are_counted_in_words(admin_app: Flask) -> None:
         ]
     assert ["1 warning<" in t for t in texts] == [True, False]
     assert "2 warnings<" in texts[1]
+
+
+def test_an_authors_own_draft_stays_listed_when_an_editor_staged_edits(
+    admin_app: Flask, ids, write
+) -> None:
+    post_id = write("post", "Mine", 1, staged=2, by="author")
+    author = lists._as(admin_app, ids["author"])
+    assert author.get(f"{ROOT}/posts/{post_id}/edit").status_code == 200
+    assert _writing(_soup(author)) == [("Mine", "Post", "Draft")]
+
+
+def test_view_site_with_a_trailing_slash_in_the_delivery_base_url(client, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "delivery_base_url", "http://localhost:5001/")
+    links = [a["href"] for a in _soup(client).select(".page-head a") if a.text == "View site"]
+    assert links == ["http://localhost:5001/"]
+
+
+@pytest.mark.parametrize("fault", ["raises", "bad link"])
+def test_a_failing_plugin_does_not_take_the_dashboard_down(
+    admin_app: Flask, client, add, caplog, fault
+) -> None:
+    class Broken:
+        @hookimpl
+        def admin_tasks(self) -> list[AdminTask]:
+            if fault == "raises":
+                raise RuntimeError("plugin table is missing")
+            return [AdminTask(label="Lost", count=1, endpoint="no.such_endpoint")]
+
+    admin_app.extensions["plugin_manager"].register(Broken(), name="broken")
+    add("not-found", "/gone/")
+    assert _tasks(_soup(client)) == {"Open 404s": 1}
+    assert "admin_tasks in plugin 'broken' failed" in caplog.text

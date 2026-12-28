@@ -81,18 +81,21 @@ def test_admin_base_loads_self_hosted_scripts(admin_app: Flask) -> None:
     assert "htmx:afterSwap" in script.text and "[autofocus]" in script.text
 
 
-def test_rail_links_are_boosted_but_logout_is_not(admin_app: Flask) -> None:
-    """Section links swap only `.admin-content`, so the rail stays. A boosted
+def test_only_links_within_a_site_are_boosted(admin_app: Flask) -> None:
+    """Section links swap only `.admin-content`, so the rail stays. The Platform
+    links leave the site or enter one, which changes the rail. A boosted
     logout would look for that column in the login page, which has none, and
     leave the page blank."""
     client = admin_app.test_client()
     _login(client)
     soup = BeautifulSoup(client.get("/admin/sites/blog/posts/").data, "html.parser")
     navs = soup.select('nav[hx-boost="true"]')
-    assert len(navs) == 2
-    for nav in navs:
-        assert nav["hx-target"] == nav["hx-select"] == ".admin-content"
-        assert nav.select("a.rail-link")
+    assert [nav["aria-label"] for nav in navs] == ["Site navigation"]
+    assert navs[0]["hx-target"] == navs[0]["hx-select"] == ".admin-content"
+    assert navs[0].select("a.rail-link")
+    sites = soup.select_one('.rail-foot a[href="/admin/sites/"]')
+    assert sites is not None
+    assert sites.find_parent(attrs={"hx-boost": "true"}) is None
     logout = soup.select_one('form[action*="logout"]')
     assert logout is not None
     assert logout.find_parent(attrs={"hx-boost": "true"}) is None

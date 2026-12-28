@@ -48,8 +48,8 @@
     <ul>
       {% for task in tasks %}
       <li>
-        <a href="{{ url_for(task.endpoint, **task.endpoint_kwargs) }}">{{ task.label }}</a>
-        <span class="badge">{{ task.count }}</span>
+        <a href="{{ task.url }}">{{ task.label }}</a>
+        <span class="badge">{{ task.waiting }}</span>
       </li>
       {% endfor %}
     </ul>

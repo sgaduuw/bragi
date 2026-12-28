@@ -363,7 +363,8 @@ def _sync_renditions_for_theme(
 
 def _public_origin(site: Site) -> str:
     """Where visitors find the site; empty while it is inactive or has no address."""
-    return (settings.delivery_base_url or site.base_url) if site.active else ""
+    origin = settings.delivery_base_url or site.canonical_url or ""
+    return origin.rstrip("/") if site.active else ""
 
 
 @bp.route("/", methods=["GET"])

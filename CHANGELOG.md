@@ -45,6 +45,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Plugin API: `SearchHit` has an optional `url`, which the search view fills in from the content type. Search backends leave it unset; theme overrides of `delivery/_search_results.html` should link to `hit.url` instead of building an address from the slug.
 
 ### Fixed
+- The admin menu matches the page after you leave a site through **Sites**, **All sessions** or **Audit log**, or enter one through **Sites**. It kept showing the menu of the page you came from.
 - The Snooze and dismiss buttons on dashboard notices work. They were always refused, because they did not send the form token. Authors, who cannot use them, no longer see them.
 - Security: a tag name could contain script that ran in the browser of an editor who deleted or merged that tag. Anyone who can write a post can name a tag. The name of an API token had the same flaw on its owner's own page. Names with an apostrophe also skipped the confirmation, as did email addresses with one in the Team list.
 - Security: the name of an imported image could contain script that ran in the editor when you picked that image as the featured image.
