@@ -79,6 +79,9 @@
 
     // Every picker loads the same ids, so a closed one must not keep them.
     dialog.addEventListener("close", function () { target.replaceChildren(); });
+    target.addEventListener("htmx:beforeSwap", function (e) {
+      if (!dialog.open) e.preventDefault();
+    });
 
     dialog.addEventListener("click", function (e) {
       if (e.target === dialog) {

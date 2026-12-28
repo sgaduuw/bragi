@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock
 
+import pytest
 from sqlalchemy import select
 from tests.browser import test_schedule_toggle as browser
 from tests.contrib.test_unsplash_admin import _photo
@@ -55,3 +56,33 @@ def test_a_photo_can_be_picked_for_the_text_and_then_as_featured_image(
         chosen = page.locator("#featured_image_id").input_value()
     with db_session_factory() as db:
         assert chosen == str(db.scalars(select(Attachment)).one().id)
+
+
+@pytest.mark.parametrize("late", ["before", "after"])
+def test_a_picker_closed_while_loading_stays_empty(editor, monkeypatch, late) -> None:
+    monkeypatch.setattr("bragi.settings.settings.unsplash_access_key", "test-key")
+    with browser.open_editor(editor, "/posts/") as page:
+        held: list = []
+        page.route(
+            "**/attachments/picker*",
+            lambda route: route.continue_() if held else held.append(route),
+        )
+        with page.expect_request("**/attachments/picker*"):
+            page.locator('[data-action="image"]').click()
+        page.keyboard.press("Escape")
+
+        def arrive() -> None:
+            with page.expect_response("**/attachments/picker*") as response:
+                held[0].continue_()
+            response.value.finished()
+            page.wait_for_timeout(300)
+
+        if late == "before":
+            arrive()
+        page.get_by_role("button", name="Pick image").click()
+        if late == "after":
+            arrive()
+        page.locator("#image-picker-dialog--featured_image_id [data-tabs-wired]").wait_for(
+            state="attached", timeout=5000
+        )
+        assert page.locator("[id=attachment-picker]").count() == 1

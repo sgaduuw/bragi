@@ -596,6 +596,9 @@ if (!textarea || !mount || !toolbar) {
   if (pickerDialog) {
     // Every picker loads the same ids, so a closed one must not keep them.
     pickerDialog.addEventListener('close', () => pickerTarget.replaceChildren());
+    pickerTarget.addEventListener('htmx:beforeSwap', (e) => {
+      if (!pickerDialog.open) e.preventDefault();
+    });
     pickerDialog.addEventListener('click', (e) => {
       if (e.target.closest('[data-action="close-picker"]')) {
         pickerDialog.close();
