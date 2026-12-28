@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from flask import current_app, url_for
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
 from bragi.api import AdminTask
@@ -34,54 +34,50 @@ def writing_in_progress(db: Session, site: Site, user_id: int) -> list[Writing]:
     Follows the editors' own rules: below editor, a user opens only their
     own posts, and neither pages nor working copies.
     """
+    found: list[Writing] = []
+
+    def add(kind: str, endpoint: str, staged: bool, query: Select[datetime, str, int]) -> None:
+        for edited, title, id_ in db.execute(query):
+            key: dict[str, Any] = {f"{kind.lower()}_id": id_}
+            found.append(Writing(edited, kind, title, url_for(endpoint, **key), staged))
+
     is_editor = has_role("editor", site.id)
+    # A draft that also has staged edits is listed once, as staged edits.
     drafts = select(Post.updated_at, Post.title, Post.id).where(
         Post.site_id == site.id,
         Post.status == PostStatus.DRAFT,
-        # Listed once, as staged edits.
         Post.id.not_in(select(PostWorkingCopy.post_id)),
     )
     if not is_editor:
         drafts = drafts.where(Post.author_id == user_id)
-    found = [
-        Writing(edited, "Post", title, url_for("post_admin.edit_post", post_id=id_), False)
-        for edited, title, id_ in db.execute(drafts)
-    ]
+    add("Post", "post_admin.edit_post", False, drafts)
     if is_editor:
-        found += [
-            Writing(
-                edited,
-                "Post",
-                title,
-                url_for("post_admin.post_working_copy_editor", post_id=id_),
-                True,
-            )
-            for edited, title, id_ in db.execute(
-                select(PostWorkingCopy.updated_at, Post.title, Post.id)
-                .join(Post, Post.id == PostWorkingCopy.post_id)
-                .where(Post.site_id == site.id)
-            )
-        ]
-        found += [
-            Writing(edited, "Page", title, url_for("page_admin.edit_page", page_id=id_), False)
-            for edited, title, id_ in db.execute(
-                select(Page.updated_at, Page.title, Page.id).where(
-                    Page.site_id == site.id,
-                    Page.status == PageStatus.DRAFT,
-                    Page.id.not_in(select(PageWorkingCopy.page_id)),
-                )
-            )
-        ]
-        found += [
-            Writing(
-                edited, "Page", title, url_for("page_admin.working_copy_editor", page_id=id_), True
-            )
-            for edited, title, id_ in db.execute(
-                select(PageWorkingCopy.updated_at, Page.title, Page.id)
-                .join(Page, Page.id == PageWorkingCopy.page_id)
-                .where(Page.site_id == site.id)
-            )
-        ]
+        add(
+            "Post",
+            "post_admin.post_working_copy_editor",
+            True,
+            select(PostWorkingCopy.updated_at, Post.title, Post.id)
+            .join(Post, Post.id == PostWorkingCopy.post_id)
+            .where(Post.site_id == site.id),
+        )
+        add(
+            "Page",
+            "page_admin.edit_page",
+            False,
+            select(Page.updated_at, Page.title, Page.id).where(
+                Page.site_id == site.id,
+                Page.status == PageStatus.DRAFT,
+                Page.id.not_in(select(PageWorkingCopy.page_id)),
+            ),
+        )
+        add(
+            "Page",
+            "page_admin.working_copy_editor",
+            True,
+            select(PageWorkingCopy.updated_at, Page.title, Page.id)
+            .join(Page, Page.id == PageWorkingCopy.page_id)
+            .where(Page.site_id == site.id),
+        )
     return sorted(found, reverse=True)
 
 
