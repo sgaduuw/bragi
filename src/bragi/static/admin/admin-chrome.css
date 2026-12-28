@@ -169,6 +169,7 @@ body.admin {
 .dropdown-panel button {
   display: block;
   width: 100%;
+  box-sizing: border-box;
   text-align: left;
   background: transparent;
   border: 0;
