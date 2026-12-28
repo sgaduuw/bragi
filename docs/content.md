@@ -196,8 +196,8 @@ posts without a time need a time entered, or cancellation to Draft.
   (Bing, Yandex, Seznam, Naver, ...) hear about the change. Content that
   is noindex or canonical elsewhere is skipped, apart from a ping when
   it starts or stops being so, or is unpublished or made Unlisted.
-  A published page below a draft is skipped until its parent is published,
-  which pings for both. Saves
+  Publishing or editing a page below a draft sends no ping; publishing
+  its parent pings for both. Saves
   that skip the redirect send no update ping. The POST
   is off the request path: the lifecycle hook records the URL and the
   `bragi-tasks` worker (`bragi indexnow send-pending`) sends it once

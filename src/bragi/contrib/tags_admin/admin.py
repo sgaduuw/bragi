@@ -83,6 +83,18 @@ def _staged_edits_stay_current(db: Session, site: Site) -> Iterator[None]:
         copy.base_fingerprint = fingerprint(post)
 
 
+def _replace_in_staged_edits(db: Session, site: Site, tag_id: int, by: list[int]) -> None:
+    """Staged edits hold their tags as a list of ids, which no cascade cleans.
+
+    An id left behind would later mean another tag: SQLite reuses them.
+    """
+    for copy in db.scalars(select(PostWorkingCopy).where(PostWorkingCopy.site_id == site.id)):
+        ids = copy.tag_ids or []
+        if tag_id in ids:
+            at = ids.index(tag_id)
+            copy.tag_ids = list(dict.fromkeys(ids[:at] + by + ids[at + 1 :]))
+
+
 def _redirect_tag_url(db: Session, site: Site, old_slug: str, new_slug: str) -> None:
     """301 the old tag URL to the new one, when both are reachable.
 
@@ -277,13 +289,7 @@ def merge_tag(site_slug: str, tag_id: int) -> ResponseReturnValue:
                 )
                 .on_conflict_do_nothing()
             )
-            # Staged edits hold their tags as a list of ids.
-            for copy in db.scalars(
-                select(PostWorkingCopy).where(PostWorkingCopy.site_id == site.id)
-            ):
-                if source.id in (ids := copy.tag_ids or []):
-                    ids = [target.id if i == source.id else i for i in ids]
-                    copy.tag_ids = list(dict.fromkeys(ids))
+            _replace_in_staged_edits(db, site, source.id, [target.id])
             # Deleting the source tag cascades its own post_tags rows away.
             db.delete(source)
         _redirect_tag_url(db, site, source_slug, target_slug)
@@ -306,6 +312,7 @@ def delete_tag(site_slug: str, tag_id: int) -> ResponseReturnValue:
         require_role("editor", site.id)
         tag = _get_site_tag_or_404(db, site, tag_id)
         with _staged_edits_stay_current(db, site):
+            _replace_in_staged_edits(db, site, tag.id, [])
             db.delete(tag)
         db.commit()
 

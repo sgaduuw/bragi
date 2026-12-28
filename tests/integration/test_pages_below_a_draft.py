@@ -8,16 +8,18 @@ from __future__ import annotations
 import pytest
 from flask import Flask
 from flask.testing import FlaskClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from bragi.apps.delivery import create_delivery_app
 from bragi.contrib.auth_local.passwords import hash_password
+from bragi.contrib.indexnow import plugin as indexnow
 from bragi.contrib.search import backend
 from bragi.core.models.indexnow_ping import IndexNowPing
 from bragi.core.models.local_credential import LocalCredential
 from bragi.core.models.not_found import NotFound
 from bragi.core.models.page import Page
+from bragi.core.models.page_revision import PageRevision
 from bragi.core.models.site import Site
 from bragi.core.models.user import User
 from bragi.core.time import naive_utcnow
@@ -198,3 +200,70 @@ def test_a_huge_search_page_number_is_an_empty_page(ids: dict[str, int]) -> None
 def test_huge_numbers_in_the_audit_log_address(admin: FlaskClient) -> None:
     assert admin.get(f"/admin/audit/?page={'9' * 25}").status_code == 200
     assert admin.get(f"/admin/audit/?actor={'9' * 25}").status_code == 200
+
+
+def test_publishing_and_renaming_the_parent_pings_the_new_addresses(
+    admin: FlaskClient, ids: dict[str, int], file_db_session_factory: sessionmaker[Session]
+) -> None:
+    save_page(admin, ids["hidden"], status="published", slug="shown")
+    assert _pings(file_db_session_factory) == {
+        "/shown/",
+        "/shown/child/",
+        "/shown/child/grandchild/",
+    }
+
+
+def test_moving_it_out_pings_for_the_pages_below_it_too(
+    admin: FlaskClient, ids: dict[str, int], file_db_session_factory: sessionmaker[Session]
+) -> None:
+    save_page(admin, ids["child"], parent_id="")
+    assert _pings(file_db_session_factory) == {"/child/", "/child/grandchild/"}
+
+
+def test_moving_a_page_below_a_draft_pings_its_old_address(
+    admin: FlaskClient, ids: dict[str, int], file_db_session_factory: sessionmaker[Session]
+) -> None:
+    save_page(admin, ids["open"], parent_id=str(ids["hidden"]))
+    assert _pings(file_db_session_factory) == {"/open/"}
+
+
+def test_restoring_a_published_revision_pings_for_the_pages_below_it(
+    admin: FlaskClient, ids: dict[str, int], file_db_session_factory: sessionmaker[Session]
+) -> None:
+    _update(file_db_session_factory, ids["hidden"], status="published")
+    save_page(admin, ids["hidden"], status="draft")
+    with file_db_session_factory() as db:
+        revision = db.scalars(
+            select(PageRevision.id).where(PageRevision.page_id == ids["hidden"])
+        ).one()
+        db.execute(delete(IndexNowPing))
+        db.commit()
+    with admin.session_transaction() as sess:
+        token = sess["_csrf_token"]
+    admin.post(
+        f"/admin/sites/blog/pages/{ids['hidden']}/revisions/{revision}/restore",
+        data={"_csrf_token": token},
+    )
+    assert _pings(file_db_session_factory) == {
+        "/hidden/",
+        "/hidden/child/",
+        "/hidden/child/grandchild/",
+    }
+
+
+def test_a_home_page_that_is_its_own_parent_does_not_hang_the_ping(
+    admin: FlaskClient, ids: dict[str, int], file_db_session_factory: sessionmaker[Session]
+) -> None:
+    """Admin refuses such a parent, so this needs a damaged database."""
+    with file_db_session_factory() as db:
+        site = db.scalars(select(Site)).one()
+        page = db.get_one(Page, ids["open"])
+        page.parent_id = site.home_page_id = page.id
+        db.commit()
+        with admin.application.app_context():
+            # Without the guard this fails fast instead of filling memory.
+            calls = iter(range(20))
+            db.scalars = lambda *a, _real=db.scalars, **k: (next(calls), _real(*a, **k))[1]  # type: ignore[method-assign]
+            indexnow.on_post_published(item=page, session=db)
+        db.commit()
+    assert _pings(file_db_session_factory) == {"/"}

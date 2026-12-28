@@ -422,3 +422,38 @@ def test_changing_a_tag_does_not_block_staged_edits(
             post = db.get_one(Post, ids[slug])
             assert post.title == f"Staged {slug}"
             assert {tag.slug for tag in post.tags} == expected
+
+
+@pytest.mark.usefixtures("editor_client")
+def test_a_deleted_tag_does_not_come_back_as_another_one(
+    admin_app_file_db: Flask, file_db_session_factory: sessionmaker[Session]
+) -> None:
+    """SQLite gives the id of a deleted newest tag to the next new one."""
+    _seed(file_db_session_factory)
+    client = admin_app_file_db.test_client()
+    _login(client)
+    with file_db_session_factory() as db:
+        post = db.scalars(select(Post).where(Post.slug == "p0")).one()
+        old = Tag(site_id=post.site_id, slug="old", label="Old")
+        post.tags.append(old)
+        db.commit()
+        post_id, site_id, old_id = post.id, post.site_id, old.id
+
+    def send(path: str, **data: str) -> int:
+        return client.post(
+            f"/admin/sites/blog/{path}",
+            data={**data, "_csrf_token": _csrf(client)},
+            headers={"Host": HOST_A},
+        ).status_code
+
+    copy = f"posts/{post_id}/working-copy"
+    assert send(f"{copy}/stage", title="S", slug="p0", body_markdown="x", tags="Python, Old") == 302
+    assert send(f"tags/{old_id}/delete") == 302
+    with file_db_session_factory() as db:
+        new = Tag(site_id=site_id, slug="unrelated", label="Unrelated")
+        db.add(new)
+        db.commit()
+        assert new.id == old_id
+    assert send(f"{copy}/promote") == 302
+    with file_db_session_factory() as db:
+        assert {tag.slug for tag in db.get_one(Post, post_id).tags} == {"python"}

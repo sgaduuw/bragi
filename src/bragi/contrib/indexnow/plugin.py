@@ -78,16 +78,12 @@ def _push_url_for_item(
     if spec is None:
         return
 
-    try:
-        path = spec.url_for(item)
-    except Exception as exc:  # noqa: BLE001 -- url_for is plugin-defined
-        LOG.warning("IndexNow: url_for failed for %r: %s", item, exc)
-        return
-    if before and isinstance(item, Post):
-        slug = before.get("slug", item.slug)
-        path = post_url_for(site, slug, published_at=item.published_at, db=session)
-    elif before and isinstance(item, Page):
-        # Snapshots of edits that cannot move a page have no parent.
+    before = before or {}
+    path: str | None
+    if isinstance(item, Page):
+        # On this session: `url_for` opens its own, which can't see a parent
+        # renamed in the same save. Snapshots of edits that cannot move a
+        # page have no parent.
         path = page_path_preview(
             session,
             site=site,
@@ -95,6 +91,15 @@ def _push_url_for_item(
             slug=before.get("slug", item.slug),
             page_id=item.id,
         )
+    elif before and isinstance(item, Post):
+        slug = before.get("slug", item.slug)
+        path = post_url_for(site, slug, published_at=item.published_at, db=session)
+    else:
+        try:
+            path = spec.url_for(item)
+        except Exception as exc:  # noqa: BLE001 -- url_for is plugin-defined
+            LOG.warning("IndexNow: url_for failed for %r: %s", item, exc)
+            return
     if path is None:
         # No public URL on this site (e.g. a post when the site
         # has no POST_INDEX page). Nothing to enqueue.
@@ -128,13 +133,27 @@ def _push_url_for_item(
     session.execute(stmt)
 
 
-def _served(item: Any, session: Any) -> bool:
-    """False for a page visitors can't open, such as one below a draft."""
-    if not isinstance(item, Page):
-        return True
+def _served_pages(item: Any, session: Any) -> set[int]:
+    """Ids of the pages on the item's site that visitors can open.
+
+    A published page below a draft gives a 404, so it wants no ping. Empty
+    without an IndexNow key, when nothing is pushed anyway.
+    """
     session.flush()  # callers may not have, and this reads the table
     site = session.get(Site, item.site_id)
-    return site is not None and item.id in served_page_ids(session, site)
+    if site is None or not (site.extra_settings or {}).get("indexnow_key"):
+        return set()
+    return served_page_ids(session, site)
+
+
+def _push_with_pages_below(page: Page, session: Any, served: set[int]) -> None:
+    """Ping for a page that just opened, and for those that open with it."""
+    opened = [page]
+    for page in opened:
+        if page.id in served:
+            served.remove(page.id)  # once each, also if the parents form a loop
+            _push_url_for_item(page, session)
+            opened += session.scalars(select(Page).where(Page.parent_id == page.id))
 
 
 def _is_published(state: Any) -> bool:
@@ -163,14 +182,11 @@ def _declared(state: dict[str, Any]) -> str | None:
 @hookimpl
 def on_post_published(item: Any, session: Any) -> None:
     # Fires only on transition-to-published, so any indexable item
-    # wants a ping. The pages below it open with it.
-    opened = [item]
-    for page in opened:
-        if not _served(page, session):
-            continue
-        _push_url_for_item(page, session)
-        if isinstance(page, Page):
-            opened += session.scalars(select(Page).where(Page.parent_id == page.id))
+    # wants a ping.
+    if isinstance(item, Page):
+        _push_with_pages_below(item, session, _served_pages(item, session))
+    else:
+        _push_url_for_item(item, session)
 
 
 @hookimpl
@@ -191,8 +207,16 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
     # a re-crawl drops it from an index that already lists it.
     if not _is_published(after) and not _is_published(before):
         return
-    if _is_published(after) and not _served(item, session):
-        return
+    if isinstance(item, Page) and _is_published(after):
+        served = _served_pages(item, session)
+        moved = before.get("parent_id") != after.get("parent_id")
+        if item.id not in served:
+            # Moved below a draft: its old address stopped working.
+            if moved and _is_published(before):
+                _push_url_for_item(item, session, recrawl=True, before=before)
+            return
+        if moved:
+            _push_with_pages_below(item, session, served)
     recrawl = _is_published(before) and (
         _declared(before) != _declared(after) or not _is_published(after)
     )
