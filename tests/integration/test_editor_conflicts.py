@@ -3,9 +3,11 @@
 import pytest
 from bs4 import BeautifulSoup
 from flask import Flask
-from sqlalchemy import select
+from sqlalchemy import select, text, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
+from bragi.core.editor_state import fingerprint
 from bragi.core.models.page import Page
 from bragi.core.models.post import Post
 from bragi.core.models.post_working_copy import PostWorkingCopy
@@ -600,15 +602,18 @@ def test_save_receipt_validates_and_canonicalizes_draft_id(editor, submitted, ex
     )
 
 
+@pytest.mark.parametrize("staged_pin", [False, True])
 @pytest.mark.parametrize("pinned", [False, True])
-def test_pinning_from_the_list_keeps_staged_edits_promotable(editor, db_session_factory, pinned):
+def test_pinning_from_the_list_keeps_staged_edits_promotable(
+    editor, db_session_factory, pinned, staged_pin
+):
     client, root, form, model, item_id = editor
     if model is not Post:
         pytest.skip("Pages are not pinned.")
     with db_session_factory() as db:
         db.get(Post, item_id).is_pinned = pinned
         db.commit()
-    staged = dict(form(), is_pinned="1" if pinned else "")
+    staged = dict(form(), is_pinned="1" if staged_pin else "")
     assert client.post(root + "/working-copy/stage", data=staged).status_code == 302
     toggle = {"_csrf_token": staged["_csrf_token"]}
     assert client.post(root + "/pin-toggle", data=toggle).status_code == 302
@@ -640,3 +645,27 @@ def test_pinning_does_not_hide_an_earlier_conflict(editor, db_session_factory, b
         assert db.scalars(select(PostWorkingCopy)).one().is_pinned is True
     promoted = client.post(root + "/working-copy/promote", data=form("/working-copy"))
     assert promoted.status_code == 409
+
+
+def test_pinning_holds_the_write_lock_while_it_checks_staged_edits(
+    editor, db_session_factory, monkeypatch
+):
+    client, root, form, model, item_id = editor
+    if model is not Post:
+        pytest.skip("Pages are not pinned.")
+    data = form()
+    assert client.post(root + "/working-copy/stage", data=data).status_code == 302
+    refused = []
+
+    def edit_meanwhile(item):
+        if not refused:
+            with db_session_factory() as db, pytest.raises(OperationalError, match="locked"):
+                db.execute(text("PRAGMA busy_timeout=100"))
+                db.execute(update(Post).values(title="Concurrent"))
+            refused.append(True)
+        return fingerprint(item)
+
+    monkeypatch.setattr("bragi.contrib.post.admin.fingerprint", edit_meanwhile)
+    toggle = {"_csrf_token": data["_csrf_token"]}
+    assert client.post(root + "/pin-toggle", data=toggle).status_code == 302
+    assert refused == [True]

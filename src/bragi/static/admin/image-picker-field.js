@@ -77,6 +77,9 @@
     pickBtn.addEventListener("click", openPicker);
     clearBtn.addEventListener("click", clearSelection);
 
+    // Every picker loads the same ids, so a closed one must not keep them.
+    dialog.addEventListener("close", function () { target.replaceChildren(); });
+
     dialog.addEventListener("click", function (e) {
       if (e.target === dialog) {
         dialog.close();

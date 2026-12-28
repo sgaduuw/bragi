@@ -16,7 +16,7 @@ db_engine = browser.db_engine
 editor = browser.editor
 
 
-def test_a_photo_can_be_searched_and_picked(
+def test_a_photo_can_be_picked_for_the_text_and_then_as_featured_image(
     editor, db_session_factory, monkeypatch, tmp_path
 ) -> None:
     monkeypatch.setattr("bragi.settings.settings.unsplash_access_key", "test-key")
@@ -30,11 +30,26 @@ def test_a_photo_can_be_searched_and_picked(
     with browser.open_editor(editor, "/posts/") as page:
         asked = []
         page.on("dialog", lambda dialog: asked.append(dialog.message))
+
+        def pick(dialog: str) -> None:
+            tab = page.locator(dialog)
+            # The scripts load after the markup; until then a click does nothing.
+            for script in ("tabs", "unsplash"):
+                tab.locator(f"[data-{script}-wired]").wait_for(state="attached", timeout=5000)
+            tab.get_by_role("tab", name="Unsplash").click(timeout=5000)
+            tab.get_by_placeholder("Search Unsplash").fill("mountain", timeout=5000)
+            tab.get_by_placeholder("Search Unsplash").press("Enter")
+            tab.locator(".unsplash-card").click(timeout=5000)
+
+        page.locator('[data-action="image"]').click()
+        pick("#image-picker-dialog")
+        page.wait_for_function(
+            "document.querySelector('[name=body_markdown]').value.includes('/attachments/')",
+            timeout=5000,
+        )
+        # Both dialogs load the same markup, with the same ids.
         page.get_by_role("button", name="Pick image").click()
-        page.get_by_role("tab", name="Unsplash").click()
-        page.get_by_placeholder("Search Unsplash").fill("mountain")
-        page.get_by_placeholder("Search Unsplash").press("Enter")
-        page.locator(".unsplash-card").first.click()
+        pick("#image-picker-dialog--featured_image_id")
         page.locator(".image-picker-filename", has_text="abc.jpg").wait_for(timeout=5000)
         assert asked == []
         chosen = page.locator("#featured_image_id").input_value()

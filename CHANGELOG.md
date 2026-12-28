@@ -8,7 +8,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - Picking a photo in the Unsplash tab works again; every pick was refused with a CSRF error.
-- Pinning or unpinning a post from the Posts list no longer blocks promoting its staged edits. The staged edits take over the new pin.
+- The image picker for the text and the one for the featured image work after each other. The tabs and page buttons of the second one did nothing, or changed the first.
+- Pinning or unpinning a post from the Posts list no longer blocks promoting its staged edits. The staged edits take over the new pin. Edits that were already blocked this way need staging again.
 - Saving a pinned post that is not published no longer unpins it. The editor now shows the pin fields for every status.
 
 ## [1.56.0] - 2026-12-28
