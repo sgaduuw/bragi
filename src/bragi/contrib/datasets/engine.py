@@ -39,8 +39,8 @@ from typing import Any
 import duckdb
 from flask import Flask, current_app
 
+from bragi.core.storage import find_original
 from bragi.core.storage import resolve as resolve_storage
-from bragi.core.storage import storage_path_for
 from bragi.settings import settings
 
 
@@ -95,11 +95,11 @@ def local_path_for(site_slug: str, storage_key: str, app: Flask | None = None) -
             f"storage backend {backend.name!r} needs byte materialisation, "
             "which datasets v1 does not implement"
         )
-    # storage_path_for is the local backend's on-disk layout; the
+    # find_original knows the local backend's on-disk layout; the
     # backend.name == "local" check above is what authorises calling it.
-    path = storage_path_for(site_slug, storage_key)
-    if not path.exists():
-        raise DatasetStorageError(f"dataset bytes missing at {path}")
+    path = find_original(site_slug, storage_key)
+    if path is None:
+        raise DatasetStorageError(f"dataset bytes missing for {site_slug}/{storage_key}")
     return path
 
 

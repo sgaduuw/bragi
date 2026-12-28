@@ -6,6 +6,12 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- Changing a site's slug moves its uploaded files along. They stayed in a folder with the old name, so every image and dataset of the site was gone. If this happened to you: rename the folder in the uploads directory from the old slug to the new one, then run `bragi media strip-metadata`, which skipped that folder. `bragi media check --site <slug>` shows missing files.
+- `bragi media strip-metadata` corrects the recorded file size after an earlier run was interrupted.
+- Images still stored in the layout from before the renditions can get smaller versions again, and uploading the same image again no longer fails.
+- A dataset opens again when the media library has a file with exactly the same contents.
+
 ## [1.56.1] - 2026-12-28
 
 ### Security

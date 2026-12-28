@@ -472,10 +472,12 @@ def strip_stored_metadata(site_slug: str | None, dry_run: bool) -> None:
                     unreadable += 1
                     click.echo(f"not cleaned: {path}: {exc}", err=True)
                     continue
-                if clean == data:
+                dirty = clean != data
+                if dirty:
+                    cleaned += 1
+                    click.echo(f"{'would clean' if dry_run else 'cleaned'}: {path}")
+                if dry_run:
                     continue
-                cleaned += 1
-                click.echo(f"{'would clean' if dry_run else 'cleaned'}: {path}")
                 attachment = db.scalar(
                     select(Attachment).where(
                         Attachment.site_id == site.id, Attachment.storage_key == key
@@ -486,11 +488,11 @@ def strip_stored_metadata(site_slug: str | None, dry_run: bool) -> None:
                     .join(Attachment, AttachmentRendition.attachment_id == Attachment.id)
                     .where(Attachment.site_id == site.id, AttachmentRendition.storage_key == key)
                 ).all()
-                if not dry_run and (attachment is not None or renditions):
-                    click.echo(f"  purge from your CDN: {site.base_url}/attachments/{key}")
-                if dry_run:
-                    continue
-                write_atomic(path, clean)
+                if dirty:
+                    if attachment is not None or renditions:
+                        click.echo(f"  purge from your CDN: {site.base_url}/attachments/{key}")
+                    write_atomic(path, clean)
+                # Also for clean files: an earlier run may have stopped here.
                 if attachment is not None:
                     attachment.size_bytes = len(clean)
                 for rendition in renditions:

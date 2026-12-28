@@ -1,7 +1,8 @@
 """Local-disk storage backend for attachments.
 
 Layout under `Settings.attachments_root`:
-    <site_slug>/<sha256[:2]>/<sha256>
+    <site_slug>/<sha256[:2]>/<sha256>/original.<ext>   media
+    <site_slug>/<sha256[:2]>/<sha256>                  datasets, old media
 
 Content-addressed: an identical second upload reuses the file.
 The Attachment row distinguishes filename / metadata; the bytes
@@ -52,6 +53,20 @@ def storage_path_for(site_slug: str, storage_key: str) -> Path:
     return _root() / site_slug / storage_key[:2] / storage_key
 
 
+def rename_site_folder(old_slug: str, new_slug: str) -> bool:
+    """Move a site's files along with its slug. False if it has none.
+
+    Raises OSError, with nothing moved, when the new folder has files.
+    """
+    old, new = _root() / old_slug, _root() / new_slug
+    if new.parent != _root() or new_slug == "..":
+        raise OSError(f"{new_slug!r} is not a folder name")
+    if not old.is_dir():
+        return False
+    old.rename(new)
+    return True
+
+
 def write_atomic(path: Path, data: bytes) -> None:
     """Write to a temp name and rename, so a concurrent reader never
     sees a partial file."""
@@ -85,8 +100,8 @@ def store_bytes(site_slug: str, data: bytes) -> tuple[str, int]:
     reused (the write is short-circuited).
     """
     digest = hashlib.sha256(data).hexdigest()
-    path = storage_path_for(site_slug, digest)
-    if not path.exists():
+    if find_original(site_slug, digest) is None:
+        path = storage_path_for(site_slug, digest)
         path.parent.mkdir(parents=True, exist_ok=True)
         write_atomic(path, data)
     return digest, len(data)
@@ -111,26 +126,22 @@ def _original_path(site_slug: str, sha: str, content_type: str | None) -> Path:
     Layout: <root>/<site>/<sha[:2]>/<sha>/original.<ext>. The
     extension is derived from `content_type` so an operator
     looking on disk can identify the file at a glance; downstream
-    reads use `_existing_original_in_sha_dir` so they don't have
+    reads use `find_original` so they don't have
     to re-derive the extension.
     """
     ext = (mimetypes.guess_extension(content_type or "") or ".bin").lstrip(".")
     return _root() / site_slug / sha[:2] / sha / f"original.{ext}"
 
 
-def _existing_original_in_sha_dir(site_slug: str, sha: str) -> Path | None:
-    """Find the `original.<ext>` file inside the sha directory.
-
-    Returns None when no original is on disk (pending state, or
-    a brand-new sha that's never been uploaded). The caller maps
-    None to FileNotFoundError or to its own 404 path.
-    """
-    sha_dir = _root() / site_slug / sha[:2] / sha
-    if not sha_dir.is_dir():
-        return None
-    for candidate in sha_dir.iterdir():
-        if candidate.is_file() and candidate.stem == "original":
-            return candidate
+def find_original(site_slug: str, sha: str) -> Path | None:
+    """The stored file for these bytes, in either layout, or None."""
+    path = storage_path_for(site_slug, sha)
+    if path.is_file():
+        return path
+    if path.is_dir():
+        for candidate in path.iterdir():
+            if candidate.is_file() and candidate.stem == "original":
+                return candidate
     return None
 
 
@@ -149,6 +160,13 @@ def store_rendition(
     that should write here; uploads use `store_original`.
     """
     path = _rendition_path(site_slug, sha, width, format_slug)
+    flat = storage_path_for(site_slug, sha)
+    if flat.is_file():
+        # Old layout: the renditions need a folder where the original is.
+        folder = flat.with_name(flat.name + ".tmp")
+        folder.mkdir(exist_ok=True)
+        flat.rename(folder / "original.bin")
+        folder.rename(flat)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
 
@@ -174,8 +192,8 @@ def store_original(site_slug: str, *, content_type: str | None, data: bytes) -> 
     if the file is already on disk, the write is short-circuited.
     """
     digest = hashlib.sha256(data).hexdigest()
-    path = _original_path(site_slug, digest, content_type)
-    if not path.exists():
+    if find_original(site_slug, digest) is None:
+        path = _original_path(site_slug, digest, content_type)
         path.parent.mkdir(parents=True, exist_ok=True)
         write_atomic(path, data)
     return digest, len(data)
@@ -208,13 +226,10 @@ def read_bytes(site_slug: str, storage_key: str) -> bytes:
         except ValueError as exc:
             raise FileNotFoundError(str(_root() / site_slug / storage_key)) from exc
         return _rendition_path(site_slug, parent_sha, width, format_slug).read_bytes()
-    original = _existing_original_in_sha_dir(site_slug, storage_key)
-    if original is not None:
-        return original.read_bytes()
-    legacy = _root() / site_slug / storage_key[:2] / storage_key
-    if legacy.is_file():
-        return legacy.read_bytes()
-    raise FileNotFoundError(str(_root() / site_slug / storage_key[:2] / storage_key))
+    original = find_original(site_slug, storage_key)
+    if original is None:
+        raise FileNotFoundError(str(storage_path_for(site_slug, storage_key)))
+    return original.read_bytes()
 
 
 def remove(site_slug: str, storage_key: str) -> None:
@@ -229,12 +244,9 @@ def remove(site_slug: str, storage_key: str) -> None:
     cleanup of empty rendition trees is the caller's
     responsibility when it does a full attachment delete.
     """
-    original = _existing_original_in_sha_dir(site_slug, storage_key)
-    if original is not None:
-        original.unlink(missing_ok=True)
-        return
-    legacy = _root() / site_slug / storage_key[:2] / storage_key
-    legacy.unlink(missing_ok=True)
+    path = find_original(site_slug, storage_key)
+    if path is not None:
+        path.unlink(missing_ok=True)
 
 
 LocalStorageBackend = StorageBackendSpec(
