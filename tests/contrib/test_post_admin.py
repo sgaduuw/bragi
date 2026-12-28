@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 
 import pytest
+from bs4 import BeautifulSoup
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import delete, select
@@ -876,19 +877,39 @@ def test_edit_form_shows_pin_fieldset_for_published_post(
     assert "2026-12-31T12:00" in body
 
 
-def test_edit_form_hides_pin_fieldset_for_draft_post(
-    admin_app: Flask, db_session_factory: sessionmaker[Session]
+@pytest.mark.parametrize("status", ["draft", "scheduled", "published", "unlisted", "archived"])
+def test_saving_the_editor_unchanged_keeps_the_pin(
+    admin_app: Flask, db_session_factory: sessionmaker[Session], status: str
 ) -> None:
-    # The seeded "hello" post starts as DRAFT; verify the fieldset
-    # is absent for that case.
+    until = datetime(2099, 12, 31, 12, 0)
     with db_session_factory() as db:
-        pid = db.execute(select(Post.id).where(Post.slug == "hello")).scalar_one()
+        post = db.execute(select(Post).where(Post.slug == "hello")).scalar_one()
+        post.status = status
+        post.scheduled_for = datetime(2099, 1, 1) if status == "scheduled" else None
+        post.is_pinned, post.pinned_until = True, until
+        db.commit()
+        pid = post.id
 
     client = admin_app.test_client()
     _login(client)
-    resp = client.get(f"/admin/sites/blog/posts/{pid}/edit")
-    body = resp.get_data(as_text=True)
-    assert 'name="is_pinned"' not in body
+    url = f"/admin/sites/blog/posts/{pid}/edit"
+    soup = BeautifulSoup(client.get(url).data, "html.parser")
+    form = soup.select_one("form:has([name=body_markdown])")
+    assert form is not None
+    # What a browser sends: ticked boxes only, and the chosen option.
+    data = {
+        str(field["name"]): str(field.get("value", ""))
+        for field in form.select("input[name]")
+        if field.get("type") not in ("checkbox", "radio") or field.has_attr("checked")
+    }
+    data["body_markdown"] = "Changed"
+    data["status"] = str(form.select_one("[name=status] [selected]")["value"])  # type: ignore[index]
+    assert client.post(url, data=data).status_code == 302
+
+    with db_session_factory() as db:
+        saved = db.get(Post, pid)
+        assert (saved.body_markdown, saved.status) == ("Changed", status)
+        assert (saved.is_pinned, saved.pinned_until) == (True, until)
 
 
 def test_edit_get_loads_for_pinned_post(

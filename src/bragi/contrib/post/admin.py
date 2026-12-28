@@ -1466,8 +1466,13 @@ def pin_toggle(site_slug: str, post_id: int) -> ResponseReturnValue:
 
     Does not touch `pinned_until`; nuanced expiry timing belongs on
     the edit form.
+
+    Staged edits get the same pin and a new baseline. Otherwise promoting
+    them would be refused as a conflict, or would undo the pin. A baseline
+    that was already out of date stays that way.
     """
     with SessionLocal() as db:
+        lock_editor_write(db)
         site = resolve_site_or_abort(db, site_slug)
         post = db.get(Post, post_id)
         if post is None or post.site_id != site.id:
@@ -1475,8 +1480,15 @@ def pin_toggle(site_slug: str, post_id: int) -> ResponseReturnValue:
         if not _can_view_post(post):
             abort(403)
 
+        wc = _wc_for_post(db, site.id, post.id)
+        wc_is_current = wc is not None and wc.base_fingerprint == fingerprint(post)
         pinned = not post.is_pinned
         post.is_pinned = pinned
+        if wc is not None:
+            wc.is_pinned = pinned
+            if wc_is_current:
+                db.flush()  # Sets `updated_at`, which is part of the fingerprint.
+                wc.base_fingerprint = fingerprint(post)
         title, site_id = post.title, site.id
         db.commit()
 

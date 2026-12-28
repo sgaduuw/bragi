@@ -89,7 +89,7 @@
         </fieldset>
         <script src="{{ url_for('admin_static.static', filename='post-status-toggle.js') }}"></script>
         {% endif %}
-        {% if is_wc or form.get('status') == 'published' %}
+        {# Always present: a missing checkbox would unpin the post on save. #}
         <fieldset>
           <label class="check"><input type="checkbox" name="is_pinned" value="1"
                  {% if form.get('is_pinned') == '1' %}checked{% endif %}>
@@ -97,9 +97,8 @@
           <label for="pinned_until">Unpin at</label>
           <input type="datetime-local" name="pinned_until" id="pinned_until"
                  value="{{ form.get('pinned_until', '') }}" aria-describedby="pin-help">
-          <small id="pin-help">Optional, in UTC.</small>
+          <small id="pin-help">Optional, in UTC. Only published posts show as pinned.</small>
         </fieldset>
-        {% endif %}
       </section>
 
       <section class="editor-section">
