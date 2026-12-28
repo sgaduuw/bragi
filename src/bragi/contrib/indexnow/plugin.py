@@ -209,10 +209,12 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
         return
     if isinstance(item, Page) and _is_published(after):
         served = _served_pages(item, session)
-        moved = before.get("parent_id") != after.get("parent_id")
+        old_parent = before.get("parent_id")
+        moved = old_parent != after.get("parent_id")
         if item.id not in served:
             # Moved below a draft: its old address stopped working.
-            if moved and _is_published(before):
+            opened_before = old_parent is None or old_parent in served
+            if moved and _is_published(before) and opened_before:
                 _push_url_for_item(item, session, recrawl=True, before=before)
             return
         if moved:

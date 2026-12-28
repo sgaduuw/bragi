@@ -91,8 +91,8 @@ def _replace_in_staged_edits(db: Session, site: Site, tag_id: int, by: list[int]
     for copy in db.scalars(select(PostWorkingCopy).where(PostWorkingCopy.site_id == site.id)):
         ids = copy.tag_ids or []
         if tag_id in ids:
-            at = ids.index(tag_id)
-            copy.tag_ids = list(dict.fromkeys(ids[:at] + by + ids[at + 1 :]))
+            new_ids = [new for old in ids for new in (by if old == tag_id else [old])]
+            copy.tag_ids = list(dict.fromkeys(new_ids))
 
 
 def _redirect_tag_url(db: Session, site: Site, old_slug: str, new_slug: str) -> None:

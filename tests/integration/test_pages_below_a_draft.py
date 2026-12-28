@@ -267,3 +267,44 @@ def test_a_home_page_that_is_its_own_parent_does_not_hang_the_ping(
             indexnow.on_post_published(item=page, session=db)
         db.commit()
     assert _pings(file_db_session_factory) == {"/"}
+
+
+def test_moving_it_from_one_draft_to_another_pings_nothing(
+    admin: FlaskClient, ids: dict[str, int], file_db_session_factory: sessionmaker[Session]
+) -> None:
+    _update(file_db_session_factory, ids["open"], status="draft")
+    save_page(admin, ids["child"], parent_id=str(ids["open"]))
+    with file_db_session_factory() as db:
+        assert db.get_one(Page, ids["child"]).parent_id == ids["open"]
+    assert _pings(file_db_session_factory) == set()
+
+
+def test_publishing_a_page_while_moving_it_below_a_draft_pings_nothing(
+    admin: FlaskClient, ids: dict[str, int], file_db_session_factory: sessionmaker[Session]
+) -> None:
+    _update(file_db_session_factory, ids["open"], status="draft")
+    save_page(admin, ids["open"], status="published", parent_id=str(ids["hidden"]))
+    with file_db_session_factory() as db:
+        assert db.get_one(Page, ids["open"]).status == "published"
+    assert _pings(file_db_session_factory) == set()
+
+
+def test_moving_a_noindex_page_below_a_draft_pings_its_old_address(
+    admin: FlaskClient, ids: dict[str, int], file_db_session_factory: sessionmaker[Session]
+) -> None:
+    _update(file_db_session_factory, ids["open"], noindex=True)
+    save_page(admin, ids["open"], parent_id=str(ids["hidden"]), noindex="1")
+    with file_db_session_factory() as db:
+        assert db.get_one(Page, ids["open"]).noindex
+    assert _pings(file_db_session_factory) == {"/open/"}
+
+
+def test_the_publish_hook_sees_changes_that_are_not_flushed_yet(
+    admin: FlaskClient, ids: dict[str, int], file_db_session_factory: sessionmaker[Session]
+) -> None:
+    with file_db_session_factory() as db, admin.application.app_context():
+        page = db.get_one(Page, ids["hidden"])
+        page.status = "published"
+        indexnow.on_post_published(item=page, session=db)
+        db.commit()
+    assert "/hidden/child/" in _pings(file_db_session_factory)
