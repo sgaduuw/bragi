@@ -17,6 +17,7 @@ into `render_archive_*`.
 from __future__ import annotations
 
 from calendar import month_name
+from datetime import MAXYEAR, MINYEAR
 from functools import partial
 from typing import cast
 
@@ -81,6 +82,8 @@ def render_archive_year(site: Site, year: int) -> Response:
 
     404 when the year has no published posts on the site.
     """
+    if not MINYEAR <= year <= MAXYEAR:
+        abort(404)
     with SessionLocal() as db:
         rows = db.execute(
             select(
@@ -123,7 +126,7 @@ def render_archive_month(site: Site, year: int, month: int) -> Response:
     reads top-to-bottom like a journal. 404 when the bucket is
     empty.
     """
-    if month < 1 or month > 12:
+    if not MINYEAR <= year <= MAXYEAR or month < 1 or month > 12:
         abort(404)
     with SessionLocal() as db:
         posts = list(

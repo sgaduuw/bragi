@@ -347,3 +347,113 @@ def test_cross_site_tag_id_404s(
         headers={"Host": HOST_A},
     )
     assert resp.status_code == 404
+
+
+# --------------------------------------------------------------------------
+# Staged edits
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("action", "data", "expected"),
+    [
+        ("rename", {"label": "Snake", "slug": "snake"}, {"snake", "extra"}),
+        ("merge", {}, {"ml", "extra"}),
+        ("delete", {}, {"extra"}),
+    ],
+)
+@pytest.mark.usefixtures("editor_client")
+def test_changing_a_tag_does_not_block_staged_edits(
+    admin_app_file_db: Flask,
+    file_db_session_factory: sessionmaker[Session],
+    action: str,
+    data: dict[str, str],
+    expected: set[str],
+) -> None:
+    _seed(file_db_session_factory)
+    client = admin_app_file_db.test_client()
+    _login(client)
+    python, ml = (_tag(file_db_session_factory, "blog", slug) for slug in ("python", "ml"))
+    with file_db_session_factory() as db:
+        ids = {post.slug: post.id for post in db.scalars(select(Post))}
+
+    def stage(slug: str, tags: str) -> None:
+        response = client.post(
+            f"/admin/sites/blog/posts/{ids[slug]}/working-copy/stage",
+            data={
+                "title": f"Staged {slug}",
+                "slug": slug,
+                "body_markdown": "x",
+                "tags": tags,
+                "_csrf_token": _csrf(client),
+            },
+            headers={"Host": HOST_A},
+        )
+        assert response.status_code == 302
+
+    def promote(slug: str) -> int:
+        client.get(f"/admin/sites/blog/posts/{ids[slug]}/working-copy", headers={"Host": HOST_A})
+        return client.post(
+            f"/admin/sites/blog/posts/{ids[slug]}/working-copy/promote",
+            data={"_csrf_token": _csrf(client)},
+            headers={"Host": HOST_A},
+        ).status_code
+
+    stage("p0", "Python, Extra")
+    # Live, this post has only ML: the changed tag is in the staged edits alone.
+    stage("p2", "Python, Extra")
+    stage("p1", "Python, Extra")
+    with file_db_session_factory() as db:
+        db.get_one(Post, ids["p1"]).title = "Changed since"
+        db.commit()
+
+    client.post(
+        f"/admin/sites/blog/tags/{python.id}/{action}",
+        data={**data, "target_tag_id": str(ml.id), "_csrf_token": _csrf(client)},
+        headers={"Host": HOST_A},
+    )
+
+    assert promote("p0") == 302
+    assert promote("p2") == 302
+    # A real change to the live post must still stop the promotion.
+    assert promote("p1") == 409
+    with file_db_session_factory() as db:
+        for slug in ("p0", "p2"):
+            post = db.get_one(Post, ids[slug])
+            assert post.title == f"Staged {slug}"
+            assert {tag.slug for tag in post.tags} == expected
+
+
+@pytest.mark.usefixtures("editor_client")
+def test_a_deleted_tag_does_not_come_back_as_another_one(
+    admin_app_file_db: Flask, file_db_session_factory: sessionmaker[Session]
+) -> None:
+    """SQLite gives the id of a deleted newest tag to the next new one."""
+    _seed(file_db_session_factory)
+    client = admin_app_file_db.test_client()
+    _login(client)
+    with file_db_session_factory() as db:
+        post = db.scalars(select(Post).where(Post.slug == "p0")).one()
+        old = Tag(site_id=post.site_id, slug="old", label="Old")
+        post.tags.append(old)
+        db.commit()
+        post_id, site_id, old_id = post.id, post.site_id, old.id
+
+    def send(path: str, **data: str) -> int:
+        return client.post(
+            f"/admin/sites/blog/{path}",
+            data={**data, "_csrf_token": _csrf(client)},
+            headers={"Host": HOST_A},
+        ).status_code
+
+    copy = f"posts/{post_id}/working-copy"
+    assert send(f"{copy}/stage", title="S", slug="p0", body_markdown="x", tags="Python, Old") == 302
+    assert send(f"tags/{old_id}/delete") == 302
+    with file_db_session_factory() as db:
+        new = Tag(site_id=site_id, slug="unrelated", label="Unrelated")
+        db.add(new)
+        db.commit()
+        assert new.id == old_id
+    assert send(f"{copy}/promote") == 302
+    with file_db_session_factory() as db:
+        assert {tag.slug for tag in db.get_one(Post, post_id).tags} == {"python"}

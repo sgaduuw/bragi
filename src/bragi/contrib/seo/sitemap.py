@@ -51,6 +51,7 @@ from bragi.core.url import (
     page_url_for,
     prewarm_page_url_cache,
     published_page_at,
+    served_page_ids,
     tag_url_for,
 )
 
@@ -107,6 +108,7 @@ def sitemap_xml() -> ResponseReturnValue:
         # parent-chain walk hits the session identity map rather
         # than the DB. See module docstring for the cost model.
         prewarm_page_url_cache(db, site.id)
+        served = served_page_ids(db, site)
         for spec in specs:
             model = spec.model
             rows: Sequence[Any] = (
@@ -120,6 +122,8 @@ def sitemap_xml() -> ResponseReturnValue:
                 .all()
             )
             for row in rows:
+                if isinstance(row, Page) and row.id not in served:
+                    continue  # below a draft
                 try:
                     path = spec.url_for(row)
                 except Exception:  # noqa: BLE001 -- third-party url_for is user code

@@ -16,6 +16,9 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The image picker for the text and the one for the featured image work after each other. The tabs and page buttons of the second one did nothing, or changed the first.
 - Pinning or unpinning a post from the Posts list no longer blocks promoting its staged edits. The staged edits take over the new pin. Edits that were already blocked this way need staging again.
 - Saving a pinned post that is not published no longer unpins it. The editor now shows the pin fields for every status.
+- Renaming, merging or deleting a tag no longer blocks promoting staged edits of posts that use it. After a merge, staged edits get the tag it was merged into; they lost it before. Edits that were already blocked this way need staging again.
+- A published page below a draft page is no longer in the sitemap, the site's search, the suggestions for 404s or the pings to search engines: its address gives a 404 until its parent is published. Publishing the parent, or moving a page out from below a draft, pings for the pages below it too.
+- Very large page numbers and years in an address no longer cause a server error in search, the archive and the audit log.
 
 ## [1.56.0] - 2026-12-28
 

@@ -15,6 +15,8 @@ one transaction.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from urllib.parse import unquote
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
@@ -26,6 +28,9 @@ from sqlalchemy.orm import Session
 
 from bragi.api import Crumb, set_breadcrumbs
 from bragi.core.db import SessionLocal
+from bragi.core.editor_state import fingerprint, lock_editor_write
+from bragi.core.models.post import Post
+from bragi.core.models.post_working_copy import PostWorkingCopy
 from bragi.core.models.redirect import MatchType, RedirectSource
 from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag, post_tags
@@ -55,14 +60,49 @@ def _get_site_tag_or_404(db: Session, site: Site, tag_id: int) -> Tag:
     return tag
 
 
+@contextmanager
+def _staged_edits_stay_current(db: Session, site: Site) -> Iterator[None]:
+    """Changing a tag is no edit of its posts, so it must not block promoting.
+
+    A post's fingerprint covers its tags. Staged edits that match their post
+    before the change match it after; others keep their conflict.
+    """
+    copies = [
+        (copy, post)
+        for copy, post in db.execute(
+            select(PostWorkingCopy, Post)
+            .join(Post, Post.id == PostWorkingCopy.post_id)
+            .where(PostWorkingCopy.site_id == site.id)
+        )
+        if copy.base_fingerprint == fingerprint(post)
+    ]
+    yield
+    db.flush()
+    for copy, post in copies:
+        db.expire(post, ["tags"])
+        copy.base_fingerprint = fingerprint(post)
+
+
+def _replace_in_staged_edits(db: Session, site: Site, tag_id: int, by: list[int]) -> None:
+    """Staged edits hold their tags as a list of ids, which no cascade cleans.
+
+    An id left behind would later mean another tag: SQLite reuses them.
+    """
+    for copy in db.scalars(select(PostWorkingCopy).where(PostWorkingCopy.site_id == site.id)):
+        ids = copy.tag_ids or []
+        if tag_id in ids:
+            new_ids = [new for old in ids for new in (by if old == tag_id else [old])]
+            copy.tag_ids = list(dict.fromkeys(new_ids))
+
+
 def _redirect_tag_url(db: Session, site: Site, old_slug: str, new_slug: str) -> None:
     """301 the old tag URL to the new one, when both are reachable.
 
     `tag_url_for` is None when the site has no post-index page (tags have
     no public URL then), so there is nothing to preserve; skip silently.
     """
-    old_url = tag_url_for(site, old_slug)
-    new_url = tag_url_for(site, new_slug)
+    old_url = tag_url_for(site, old_slug, db=db)
+    new_url = tag_url_for(site, new_slug, db=db)
     if not old_url or not new_url or old_url == new_url:
         return
     upsert_redirect(
@@ -158,6 +198,7 @@ def rename_tag(site_slug: str, tag_id: int) -> ResponseReturnValue:
     slug = (request.form.get("slug") or "").strip().lower()
 
     with SessionLocal() as db:
+        lock_editor_write(db)
         site = resolve_site_or_abort(db, site_slug)
         require_role("editor", site.id)
         tag = _get_site_tag_or_404(db, site, tag_id)
@@ -181,11 +222,12 @@ def rename_tag(site_slug: str, tag_id: int) -> ResponseReturnValue:
                 )
                 return redirect(url_for("tags_admin.list_tags", **list_args()))
 
-        tag.label = label
-        tag.slug = slug
-        if slug != old_slug:
-            _redirect_tag_url(db, site, old_slug, slug)
         try:
+            with _staged_edits_stay_current(db, site):
+                tag.label = label
+                tag.slug = slug
+            if slug != old_slug:
+                _redirect_tag_url(db, site, old_slug, slug)
             db.commit()
         except IntegrityError:
             # The (site_id, slug) check above is check-then-act; a
@@ -214,6 +256,7 @@ def merge_tag(site_slug: str, tag_id: int) -> ResponseReturnValue:
     raw_target = (request.form.get("target_tag_id") or "").strip()
 
     with SessionLocal() as db:
+        lock_editor_write(db)
         site = resolve_site_or_abort(db, site_slug)
         require_role("editor", site.id)
         source = _get_site_tag_or_404(db, site, tag_id)
@@ -233,20 +276,22 @@ def merge_tag(site_slug: str, tag_id: int) -> ResponseReturnValue:
 
         source_slug, target_slug = source.slug, target.slug
 
-        # Re-point posts: insert (post, target) for every post tagged source,
-        # skipping posts already tagged target (composite-PK conflict).
-        db.execute(
-            sqlite_insert(post_tags)
-            .from_select(
-                ["post_id", "tag_id"],
-                select(post_tags.c.post_id, literal(target.id)).where(
-                    post_tags.c.tag_id == source.id
-                ),
+        with _staged_edits_stay_current(db, site):
+            # Re-point posts: insert (post, target) for every post tagged source,
+            # skipping posts already tagged target (composite-PK conflict).
+            db.execute(
+                sqlite_insert(post_tags)
+                .from_select(
+                    ["post_id", "tag_id"],
+                    select(post_tags.c.post_id, literal(target.id)).where(
+                        post_tags.c.tag_id == source.id
+                    ),
+                )
+                .on_conflict_do_nothing()
             )
-            .on_conflict_do_nothing()
-        )
-        # Deleting the source tag cascades its own post_tags rows away.
-        db.delete(source)
+            _replace_in_staged_edits(db, site, source.id, [target.id])
+            # Deleting the source tag cascades its own post_tags rows away.
+            db.delete(source)
         _redirect_tag_url(db, site, source_slug, target_slug)
         db.commit()
 
@@ -262,10 +307,13 @@ def delete_tag(site_slug: str, tag_id: int) -> ResponseReturnValue:
     returns the normal 404 (Merge is the path when there is a successor).
     """
     with SessionLocal() as db:
+        lock_editor_write(db)
         site = resolve_site_or_abort(db, site_slug)
         require_role("editor", site.id)
         tag = _get_site_tag_or_404(db, site, tag_id)
-        db.delete(tag)
+        with _staged_edits_stay_current(db, site):
+            _replace_in_staged_edits(db, site, tag.id, [])
+            db.delete(tag)
         db.commit()
 
     flash("Tag deleted.", "success")

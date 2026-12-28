@@ -16,6 +16,7 @@ value the plugin registers via `register_search_backend`.
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 import time
@@ -28,6 +29,8 @@ from bragi.contrib.search.text import strip_code_fences
 from bragi.core.db import SessionLocal
 from bragi.core.models.page import Page
 from bragi.core.models.post import Post, PostStatus
+from bragi.core.models.site import Site
+from bragi.core.url import served_page_ids
 
 # Allowed scopes; one FTS table per scope. Map keeps the SQL
 # parametrisation tight (table name has to be interpolated, not
@@ -240,6 +243,9 @@ def _search(site_id: int, query: str, page: int, page_size: int) -> SearchResult
 
     offset = (page - 1) * page_size
     with SessionLocal() as db:
+        # A published page below a draft has no address to link to.
+        site = db.get(Site, site_id)
+        served_pages = json.dumps(sorted(served_page_ids(db, site)) if site else [])
         # snippet() args:
         # (table, col_idx, start_marker, end_marker, ellipsis, n_tokens).
         # col_idx -1 means "pick the first column whose tokens
@@ -269,8 +275,7 @@ def _search(site_id: int, query: str, page: int, page_size: int) -> SearchResult
             "  FROM pages_fts"
             "  JOIN pages ON pages.id = pages_fts.rowid"
             "  WHERE pages_fts MATCH :q"
-            "  AND pages.site_id = :site_id"
-            "  AND pages.status = :page_published"
+            "  AND pages.id IN (SELECT value FROM json_each(:served_pages))"
             ") ORDER BY rank ASC LIMIT :limit OFFSET :offset"
         )
         rows = db.execute(
@@ -279,7 +284,7 @@ def _search(site_id: int, query: str, page: int, page_size: int) -> SearchResult
                 "q": safe,
                 "site_id": site_id,
                 "post_published": PostStatus.PUBLISHED,
-                "page_published": "published",
+                "served_pages": served_pages,
                 "limit": page_size,
                 "offset": offset,
             },
@@ -306,10 +311,9 @@ def _search(site_id: int, query: str, page: int, page_size: int) -> SearchResult
                     "SELECT COUNT(*) FROM pages_fts"
                     " JOIN pages ON pages.id = pages_fts.rowid"
                     " WHERE pages_fts MATCH :q"
-                    " AND pages.site_id = :site_id"
-                    " AND pages.status = :published"
+                    " AND pages.id IN (SELECT value FROM json_each(:served_pages))"
                 ),
-                {"q": safe, "site_id": site_id, "published": "published"},
+                {"q": safe, "served_pages": served_pages},
             ).scalar_one()
             total = int(post_total) + int(page_total)
             _record_total(site_id, safe, total)

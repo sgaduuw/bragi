@@ -166,8 +166,8 @@ posts without a time need a time entered, or cancellation to Draft.
   Card meta on every post and page (with a per-post / per-page
   attachment override and a per-site default OG image), so
   social shares render rich previews. Per-site `sitemap.xml`,
-  tag and archive pages included (without noindex content or content whose canonical URL points
-  elsewhere), `robots.txt`, `security.txt`. Atom 1.0 feeds at `/feed.xml`
+  tag and archive pages included (without noindex content, content whose canonical URL points
+  elsewhere, and pages below a draft page), `robots.txt`, `security.txt`. Atom 1.0 feeds at `/feed.xml`
   (whole site, newest 50 by default; the per-site `feed_entry_limit`
   setting changes that, 0 for all) and
   `<post_index>/<tag_segment>/<slug>/feed.xml` (per tag).
@@ -195,7 +195,9 @@ posts without a time need a time entered, or cancellation to Draft.
   delete enqueue a debounced ping so participating search engines
   (Bing, Yandex, Seznam, Naver, ...) hear about the change. Content that
   is noindex or canonical elsewhere is skipped, apart from a ping when
-  it starts or stops being so, or is unpublished or made Unlisted. Saves
+  it starts or stops being so, or is unpublished or made Unlisted.
+  Publishing or editing a page below a draft sends no ping; publishing
+  its parent pings for both. Saves
   that skip the redirect send no update ping. The POST
   is off the request path: the lifecycle hook records the URL and the
   `bragi-tasks` worker (`bragi indexnow send-pending`) sends it once

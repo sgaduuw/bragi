@@ -157,3 +157,19 @@ def test_archive_etag_round_trip_304(delivery_app: Flask) -> None:
         headers={"Host": "blog.example.com", "If-None-Match": etag},
     )
     assert second.status_code == 304
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"/posts/archive/{'9' * 25}/",
+        f"/posts/archive/{'9' * 25}/03/",
+        f"/posts/archive/2025/{'9' * 25}/",
+        "/posts/archive/-1/",
+        "/posts/archive/0/",
+        f"/posts/page/{'9' * 25}/",
+    ],
+)
+def test_impossible_numbers_404(delivery_app: Flask, path: str) -> None:
+    resp = delivery_app.test_client().get(path, headers={"Host": "blog.example.com"})
+    assert resp.status_code == 404
