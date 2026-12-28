@@ -45,8 +45,8 @@ from bragi.core.models.user import User
 from bragi.core.profiles import ProfileView, profile_jsonld, profile_view
 from bragi.core.render.reading_time import reading_time_minutes
 from bragi.core.render.toc import build_toc_html
-from bragi.core.seo import effective_metadata
-from bragi.core.url import author_profile_url_for, post_url_for
+from bragi.core.seo import canonical_url_for, effective_metadata
+from bragi.core.url import author_profile_page_for, post_url_for, tag_url_for
 
 # Re-publishing within this window of the initial publish doesn't
 # count as a meaningful "updated" event; suppresses noisy "updated
@@ -106,11 +106,7 @@ def _resolve_internal_post_link(key: str, site_id: int) -> InternalLinkResolutio
     public href falls back to None (broken-link class) when no
     POST_INDEX page exists.
     """
-    int_id: int | None
-    try:
-        int_id = int(key)
-    except ValueError:
-        int_id = None
+    int_id = int(key) if key.isascii() and key.isdigit() else None
     with SessionLocal() as db:
         stmt = select(Post.id, Post.slug, Post.published_at).where(Post.site_id == site_id)
         if int_id is not None:
@@ -136,7 +132,9 @@ def _render_post(post: Any, _request: Any) -> str:
     author_name: str | None = None
     author_profile: ProfileView | None = None
     author_url: str | None = None
+    author_canonical: str | None = None
     related: list[Post] = []
+    tag_links: list[tuple[str, str | None]] = []
     with SessionLocal() as db:
         metadata = effective_metadata(item=post, site=site, public_path=post_path, db=db)
         if post.author_id:
@@ -147,8 +145,18 @@ def _render_post(post: Any, _request: Any) -> str:
                 # Link the byline to the author's profile page when they
                 # have a published one on this site.
                 if site is not None:
-                    author_url = author_profile_url_for(db, site, post.author_id)
+                    found = author_profile_page_for(db, site, post.author_id)
+                    if found is not None:
+                        profile_page, author_url = found
+                        author_canonical = canonical_url_for(
+                            item=profile_page, site=site, public_path=author_url
+                        )
         if site is not None:
+            tag_links = [
+                (tag.label, tag_url_for(site, tag.slug, db=db))
+                for tag in post.tags
+                if not tag.is_internal
+            ]
             related = related_posts_for(db, post, limit=related_posts_count_for(site))
             # Expunge so the template can read attributes after the
             # session closes without a DetachedInstance issue.
@@ -173,7 +181,7 @@ def _render_post(post: Any, _request: Any) -> str:
         author_url=author_url,
         author_profile=author_profile,
         show_author_bio=show_author_bio,
-        author_jsonld=profile_jsonld(author_profile, None) if author_profile else None,
+        author_jsonld=profile_jsonld(author_profile, author_canonical) if author_profile else None,
         reading_time=reading_time_minutes(post.body_markdown or ""),
         updated_visible=updated_visible,
         metadata=metadata,
@@ -182,6 +190,7 @@ def _render_post(post: Any, _request: Any) -> str:
         noindex=metadata.noindex,
         og_image_url=metadata.image_url,
         related_posts=related,
+        tag_links=tag_links,
         toc_html=build_toc_html(post.body_html or ""),
     )
 
@@ -267,8 +276,9 @@ def register_admin_nav() -> list[NavItem]:
 def _register_related_posts_count() -> SiteSetting:
     return SiteSetting(
         key="related_posts_count",
-        type=Annotated[int, Field(gt=0)],
+        type=Annotated[int, Field(gt=0, le=1000)],
         default=3,
+        site_admin_can_edit=True,
         label="Related posts count",
         help_text='How many "You may also like" cards render under each post.',
     )
@@ -283,7 +293,8 @@ def _register_tag_segment() -> SiteSetting:
         label="Tag URL segment",
         help_text=(
             "URL segment for tag listings (/blog/<segment>/python/). "
-            "Lowercase letters, digits, hyphens."
+            'Lowercase letters, digits, hyphens. "archive", "page" and '
+            'all-digit values are reserved and fall back to "tag".'
         ),
     )
 
@@ -294,6 +305,7 @@ def _register_show_author_bio() -> SiteSetting:
         key="show_author_bio",
         type=bool,
         default=True,
+        site_admin_can_edit=True,
         label='Show "About the author" on posts',
         help_text=(
             "Render the author-bio card at the foot of each post. The byline at "

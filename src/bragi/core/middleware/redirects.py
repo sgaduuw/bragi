@@ -10,7 +10,9 @@ handler; only delivery does.
 
 Chain resolution follows up to `MAX_REDIRECT_HOPS` hops: if
 `/a → /b → /c → /d`, the user gets one redirect from `/a` to `/d`
-instead of two browser-visible round-trips. A direct or indirect
+instead of two browser-visible round-trips. Following stops at the
+first target that serves content: rules left by earlier edits may lead
+on from an address that is live again. A direct or indirect
 loop (`/a → /b → /a`) is detected via the `seen` set and served
 as 500 with a log line so the operator notices.
 
@@ -32,7 +34,10 @@ calling the hook (there's nothing to look up against).
 
 from __future__ import annotations
 
+from urllib.parse import unquote, urlsplit
+
 from flask import Flask, current_app, g, redirect, request
+from werkzeug.exceptions import HTTPException
 from werkzeug.wrappers import Response
 
 from bragi.core.errors import render_error
@@ -41,6 +46,29 @@ from bragi.core.errors import render_error
 # up to 3 hops, loop detected = 500. The cap balances cleanup of
 # multi-rename chains against the risk of pathological cycles.
 MAX_REDIRECT_HOPS = 3
+
+
+def _live_address(target: str) -> str | None:
+    """Where a site-local redirect target leads by itself, without rules.
+
+    Returns the target if it serves content, the address its view redirects
+    to (the home page's own address, `?page=N`), or None if nothing is there.
+    Runs the view, so the dispatcher stays the only judge of what exists.
+    """
+    try:
+        adapter = current_app.create_url_adapter(request)
+        assert adapter is not None
+        endpoint, args = adapter.match(unquote(urlsplit(target).path), method="GET")
+        view = current_app.ensure_sync(current_app.view_functions[endpoint])
+        response = current_app.make_response(view(**args))
+    except HTTPException:
+        return None
+    except Exception:
+        # Its own address is where a failing page should be reported.
+        current_app.logger.exception("Redirect target %r failed to render", target)
+        return target
+    response.close()
+    return (response.location or target) if response.status_code < 400 else None
 
 
 def register_redirect_handler(app: Flask) -> None:
@@ -61,7 +89,14 @@ def register_redirect_handler(app: Flask) -> None:
 
         for _ in range(MAX_REDIRECT_HOPS):
             result = pm.hook.resolve_redirect(site=site, path=current_path)
+            if result is None and final_target and final_target not in seen:
+                # Slug-change rules on imported content hold encoded sources.
+                result = pm.hook.resolve_redirect(site=site, path=final_target)
             if result is None:
+                break
+            # Checked only once another rule applies, since it costs a render.
+            if final_target is not None and (live := _live_address(final_target)):
+                final_target = live
                 break
             if first_status is None:
                 first_status = result.status_code
@@ -70,23 +105,24 @@ def register_redirect_handler(app: Flask) -> None:
             if result.status_code == 410:
                 return render_error(410)
             final_target = result.target
+            # Targets are URLs; the next lookup needs a path, as in a request.
+            current_path = unquote(final_target)
             # Direct or indirect loop: a target already in the chain
             # means another step would revisit it. Serve 500 with a
             # log line so the operator can fix the data.
-            if final_target in seen:
+            if current_path in seen:
                 current_app.logger.warning(
                     "Redirect loop detected on %r (chain: %s)",
                     initial_path,
                     list(seen) + [final_target],
                 )
                 return render_error(500)
-            seen.add(final_target)
+            seen.add(current_path)
             # External absolute URLs end the chain: we can't (and
             # shouldn't try to) resolve them through our own
             # redirect table.
             if not final_target.startswith("/"):
                 break
-            current_path = final_target
 
         if final_target is None:
             return render_error(404)

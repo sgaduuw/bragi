@@ -35,6 +35,8 @@ from typing import Any
 from flask import current_app, g, has_app_context
 from markdown_it import MarkdownIt
 
+from bragi.contrib.internal_links.delivery import resolve_link
+
 __all__ = ["configure_internal_links"]
 
 
@@ -52,16 +54,10 @@ def _resolve(prefix: str, key: str) -> tuple[int | None, str | None]:
         return None, None
     if not has_app_context():
         return None, None
-    registry = current_app.extensions.get("registry")
-    if registry is None:
-        return None, None
-    spec = registry.content_type_for_link_prefix(prefix)
-    if spec is None or spec.resolve_internal_link is None:
-        return None, None
     site = g.get("site") if g else None
     if site is None or not getattr(site, "id", None):
         return None, None
-    resolution = spec.resolve_internal_link(key, int(site.id))
+    resolution = resolve_link(prefix, key, int(site.id))
     if resolution is None:
         return None, None
     return resolution.entity_id, resolution.href

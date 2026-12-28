@@ -1,0 +1,85 @@
+{# Top of the post and page editors, inside the main form: a bar that stays
+   in view, then the notices about working copies.
+
+   Variables: noun ("post"/"page"), item (row being edited, or none), is_wc,
+   can_stage, has_working_copy, preview_url, preview_note (optional), edit_token,
+   list_url and, for a saved item, urls: live, working_copy, stage, revisions,
+   backlinks.
+
+   Save is the form's first submit button, so Enter in a text field saves.
+   Promote and Discard post to their own forms (`_working_copy_forms.html`)
+   through `form=`, because forms cannot be nested. #}
+{% set is_published_live = item is not none and not is_wc and item.status == 'published' %}
+<div class="editor-head">
+  <h1>{{ 'Edit' if item else 'New' }} {{ noun }}</h1>
+  {% if is_wc %}
+  <span class="badge badge--staged">Working copy</span>
+  {% elif item %}
+  <span class="badge badge--{{ item.status }}">{{ item.status | capitalize }}</span>
+  {% endif %}
+  <div class="editor-head__actions">
+    <button type="submit">
+      {%- if is_wc %}Save working copy
+      {%- elif is_published_live %}Save live
+      {%- elif item %}Save
+      {%- else %}Create{% endif -%}
+    </button>
+    {# A second submit button of the same form, so it carries the text typed
+       but not yet saved into the working copy. #}
+    {% if is_published_live and can_stage %}
+    <button type="submit" class="secondary"
+            title="Keep these edits in a working copy; the live {{ noun }} does not change"
+            {% if has_working_copy %}onclick="return confirm('Replace the existing working copy? The edits staged in it will be lost.');"{% endif %}
+            formaction="{{ urls.stage }}">
+      {%- if has_working_copy %}Replace working copy{% else %}Stage edits{% endif -%}
+    </button>
+    {% endif %}
+    {% if preview_url %}
+    <a href="{{ preview_url }}" target="_blank" rel="noopener" class="btn secondary">Preview</a>
+    {% endif %}
+    <a href="{{ list_url }}" class="btn secondary">Cancel</a>
+    {% if item %}
+    <details class="row-actions">
+      <summary aria-label="More actions">&#8943;</summary>
+      <div class="dropdown-panel">
+        {% if is_wc %}
+        <a href="{{ urls.live }}">Open the live editor</a>
+        <button type="submit" form="discard-working-copy" class="danger">Discard working copy</button>
+        {% else %}
+        <a href="{{ urls.revisions }}">Revisions</a>
+        <a href="{{ urls.backlinks }}">Backlinks</a>
+        {% endif %}
+      </div>
+    </details>
+    {% endif %}
+  </div>
+</div>
+{# editor-recovery.js reports here. #}
+<div data-recovery-panel></div>
+
+{% if is_wc %}
+<div class="banner">
+  <p><strong>You're editing a working copy. The live {{ noun }} is unchanged.</strong>
+    Promoting puts the last saved working copy live.</p>
+  {% if item.base_fingerprint is none %}
+  <p id="working-copy-upgrade-help">
+    This working copy predates version checks. Copy your changed fields somewhere
+    safe <strong>before restaging</strong>: restaging replaces this copy.
+    Open the latest live editor, stage a fresh copy, restore your copied fields,
+    then save and promote it.
+  </p>
+  {% endif %}
+  {% if preview_note %}<p>{{ preview_note }}</p>{% endif %}
+  <div class="banner__actions">
+    <button type="submit" form="promote-working-copy">Promote working copy</button>
+    <label class="check"><input type="checkbox" name="skip_redirect" value="1" form="promote-working-copy">
+      Don't redirect the old address if the slug changed</label>
+  </div>
+</div>
+{% elif has_working_copy and can_stage %}
+<div class="banner">
+  <p><strong>This {{ noun }} has a working copy with staged edits.</strong>
+    This editor does not show those edits.
+    <a href="{{ urls.working_copy }}">Open the working copy</a></p>
+</div>
+{% endif %}

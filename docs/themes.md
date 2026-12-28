@@ -77,11 +77,13 @@ template extends:
 | `meta` | description / canonical / robots meta tags |
 | `feed_links` | Atom `<link rel="alternate">` |
 | `social_meta` | Open Graph + Twitter Card meta (content templates override) |
-| `jsonld` | JSON-LD `<script>` (content templates override) |
+| `jsonld` | JSON-LD `<script>` (content templates override; include `delivery/_website_jsonld.html` in templates that can be the home page: it needs `site`, `page` and `canonical_url`, and prints nothing on other pages) |
 | `content` | the page body |
 
 Plus the Jinja globals plugins register: `pygments_css_url`,
-`webmention_endpoint_url`, etc. Easiest path: copy
+`webmention_endpoint_url`, etc. Write stored dates in machine-readable
+places as `{{ post.published_at | utc_iso }}`; calling `.isoformat()`
+leaves out the timezone. Easiest path: copy
 `bragi.contrib.theme_default`'s `delivery/base.html` as your
 starting scaffold and restyle from there.
 

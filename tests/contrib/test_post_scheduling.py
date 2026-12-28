@@ -182,28 +182,12 @@ def test_scheduled_list_distinguishes_future_overdue_and_missing_time(
         response = client.get("/admin/sites/blog/posts/", headers=headers)
         assert response.status_code == 200
         soup = BeautifulSoup(response.data, "html.parser")
-        status = soup.select_one(f"#post-status-cell-{post_id} [data-schedule-state]")
+        status = soup.select_one(f"#post-{post_id} [data-schedule-state]")
         assert status is not None and status["data-schedule-state"] == state
         if when:
             assert "Europe/Amsterdam" in status.get_text()
         if state == "overdue":
             assert "task runner" in status.get_text().lower()
-
-
-def test_inline_cancel_clears_scheduled_time(editor, db_session_factory):
-    client, _, post_id = editor
-    with db_session_factory() as db:
-        p = db.get(Post, post_id)
-        p.status, p.scheduled_for = "scheduled", datetime(2099, 1, 1)
-        db.commit()
-    response = client.patch(
-        f"/admin/sites/blog/posts/{post_id}/patch/status",
-        data={"_csrf_token": csrf_token(client), "status": "draft"},
-    )
-    assert response.status_code == 200
-    with db_session_factory() as db:
-        p = db.get(Post, post_id)
-        assert (p.status, p.scheduled_for, p.published_at) == ("draft", None, None)
 
 
 @pytest.mark.parametrize("existing", [datetime(2026, 10, 25, 0, 30), datetime(2026, 10, 25, 1, 30)])

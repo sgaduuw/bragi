@@ -26,15 +26,14 @@ from bragi.api import (
     hookimpl,
 )
 from bragi.contrib.page.admin import bp as page_admin_bp
+from bragi.contrib.page.delivery import bp as page_delivery_bp
 from bragi.contrib.page.delivery import (
-    _render_profile_page,
     render_or_redirect_post_index,
     render_post_index_page,
 )
-from bragi.contrib.page.delivery import bp as page_delivery_bp
-from bragi.core.cache import attach_validators, etag_for, fold_site_mtime, maybe_304
 from bragi.core.db import SessionLocal
 from bragi.core.models.page import Page, PageKind, PageStatus
+from bragi.core.models.site import Site
 from bragi.core.models.user import User
 from bragi.core.seo import effective_metadata
 from bragi.core.url import page_url_for
@@ -61,7 +60,12 @@ def _effective_url_for_page(page: Page) -> str:
     parent chain via `page_url_for`.
     """
     site = g.get("site")
-    if site is not None and getattr(site, "home_page_id", None) == page.id:
+    if site is None:
+        # Admin app: no site_resolver populates `g`, but lifecycle hooks
+        # (IndexNow) still need the address the page's head declares.
+        with SessionLocal() as db:
+            site = db.get(Site, page.site_id)
+    if site is not None and site.home_page_id == page.id:
         return "/"
     return page_url_for(page)
 
@@ -78,18 +82,15 @@ def _resolve_internal_page_link(key: str, site_id: int) -> InternalLinkResolutio
     a slug. Site-scoped. The returned href is the page's effective
     URL (which may be `/` if the page has been promoted home).
     """
-    int_id: int | None
-    try:
-        int_id = int(key)
-    except ValueError:
-        int_id = None
+    int_id = int(key) if key.isascii() and key.isdigit() else None
     with SessionLocal() as db:
         stmt = select(Page).where(Page.site_id == site_id)
         if int_id is not None:
             stmt = stmt.where(or_(Page.id == int_id, Page.slug == key))
         else:
             stmt = stmt.where(Page.slug == key)
-        page = db.execute(stmt).scalar_one_or_none()
+        # Pages under different parents can share a slug.
+        page = db.scalars(stmt.order_by(Page.id).limit(1)).first()
         if page is None:
             return None
         href = _effective_url_for_page(page)
@@ -101,9 +102,8 @@ def _render_page(page: Any, _request: Any) -> str:
 
     STATIC pages render the regular page template. POST_INDEX
     pages render the listing template via the dispatcher's helper
-    (which queries posts and applies cache validators), then we
-    drop the validators and return the body string per the
-    `ContentTypeSpec.render` contract (callers attach their own).
+    (which queries posts), then we return the body string per the
+    `ContentTypeSpec.render` contract.
     RESUME pages render the structured resume template with inline
     microdata and a JSON-LD block.
     """
@@ -146,7 +146,13 @@ def _render_page(page: Any, _request: Any) -> str:
         return render_template(
             "delivery/profile.html",
             profile=profile,
-            profile_jsonld=profile_jsonld(profile, metadata.canonical_url) if profile else None,
+            profile_jsonld={
+                "@context": "https://schema.org",
+                "@type": "ProfilePage",
+                "mainEntity": profile_jsonld(profile, metadata.canonical_url),
+            }
+            if profile
+            else None,
             **context,
         )
     return render_template("delivery/page.html", **context)
@@ -303,9 +309,7 @@ def resolve_home(site: Any) -> Response | None:
     - `home_page_id IS NULL`,
     - the referenced page is missing, draft, archived, or on
       another site (defensive: the FK can't enforce same-site),
-    so the next resolve_home impl gets a turn. The conditional-GET
-    headers are computed inside the renderer (handles both STATIC
-    and POST_INDEX kinds).
+    so the next resolve_home impl gets a turn.
     """
     home_page_id = getattr(site, "home_page_id", None)
     if home_page_id is None:
@@ -318,33 +322,15 @@ def resolve_home(site: Any) -> Response | None:
             return None
         if page.status != PageStatus.PUBLISHED:
             return None
-        # The POST_INDEX render path constructs its own Response
-        # (it needs pagination + post-listing state in the
-        # validators). The STATIC path goes through the Spec for
-        # symmetry with the dispatcher.
+        # The POST_INDEX render path constructs its own Response,
+        # because it needs pagination. The other kinds go through the
+        # Spec for symmetry with the dispatcher.
         if page.kind == PageKind.POST_INDEX:
             db.expunge(page)
             return render_or_redirect_post_index(site, page)
-        if page.kind == PageKind.PROFILE:
-            # Same author-aware validator as the slug-path dispatcher, so a
-            # profile edit busts the home cache too (a PROFILE page is a
-            # plausible personal-site home).
-            db.expunge(page)
-            return _render_profile_page(page)
-        # Fold the site mtime like the slug-path static renderer, so a site
-        # settings / title / theme / nav change busts the home cache too (the
-        # home page is the most-visited URL). See core.cache.fold_site_mtime.
-        last_modified = fold_site_mtime(page.updated_at)
-        etag = etag_for("page", page.id, last_modified)
-        not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
-        if not_modified is not None:
-            return not_modified
         registry = current_app.extensions["registry"]
         spec = registry.content_type("page")
-        body = spec.render(page, request)
-        response = make_response(body)
-        attach_validators(response, etag=etag, last_modified=last_modified)
-        return response
+        return make_response(spec.render(page, request))
 
 
 @hookimpl
@@ -364,8 +350,9 @@ def register_admin_nav() -> list[NavItem]:
 def _register_pinned_autoadvance_seconds() -> SiteSetting:
     return SiteSetting(
         key="pinned_autoadvance_seconds",
-        type=Annotated[int, Field(ge=0)],
+        type=Annotated[int, Field(ge=0, le=1000)],
         default=7,
+        site_admin_can_edit=True,
         label="Pinned carousel auto-advance (seconds)",
         help_text=(
             "How long each pinned post stays visible before the carousel "
@@ -378,8 +365,9 @@ def _register_pinned_autoadvance_seconds() -> SiteSetting:
 def _register_posts_per_page() -> SiteSetting:
     return SiteSetting(
         key="posts_per_page",
-        type=Annotated[int, Field(gt=0)],
+        type=Annotated[int, Field(gt=0, le=1000)],
         default=10,
+        site_admin_can_edit=True,
         label="Posts per page",
-        help_text=("Number of posts on a single listing page (index, tag, archive). Must be > 0."),
+        help_text=("Number of posts on a single listing page (index, tag, archive). 1 to 1000."),
     )

@@ -120,17 +120,19 @@ is *required*. Operators who disable JavaScript get a degraded
 admin experience and that is accepted. The line shifted there
 because:
 
-- Every admin mutation already routes through htmx partials, so
-  there is no rendered no-JS alternative for an htmx-only flow to
-  fall back to. The redirect-on-non-htmx branches that lingered in
-  some views (`pin_toggle`, the attachments alt-text update) gave
-  the *appearance* of no-JS support without delivering it: the
-  surrounding page still required JS for any further interaction.
-- Inline-edit cells, picker dialogs, and image-picker tabs are JS-
-  only by construction. Once those landed, the partial no-JS
+- Where a mutation returns an htmx partial there is no rendered
+  no-JS alternative to fall back to. The redirect-on-non-htmx
+  branches that lingered in some views (the attachments alt-text
+  update) gave the *appearance* of no-JS support without
+  delivering it: the surrounding page still required JS for any
+  further interaction.
+- Picker dialogs and image-picker tabs are JS-only by
+  construction. Once those landed, the partial no-JS
   paths became cosmetic vestiges.
 - New admin features land without a no-JS fallback by default.
-  Mutating routes return the partial unconditionally; htmx
+  A new mutating route needs only one response shape, either the
+  partial or a redirect back to the list (as the Posts and Pages lists do),
+  though some bulk actions still have both; htmx
   dispatch in *list views* still distinguishes full-page (cold
   load / direct nav / bookmark) from partial swap (htmx-driven
   pagination, filter changes). That is the canonical full-page
@@ -172,12 +174,12 @@ constraints:
 
 - **The CSP is NOT maximally strict, and can't be, because of htmx.**
   `script-src` must include `'unsafe-eval'`: htmx 1.x evaluates
-  `hx-trigger` filter expressions (e.g. `keyup[key=='Enter']`, used by the
-  inline-edit cells) and `hx-on` handlers via `new Function()`. There is no
+  `hx-on` handlers (the page editor's **Recompute slug** button) and
+  `hx-trigger` filter expressions (none left) via `new Function()`. There is no
   htmx 1.x config to avoid this short of dropping those features; the eval
   sinks are author-controlled `hx-*` attribute values, not user-injected,
   so the residual risk is low. Dropping `'unsafe-eval'` would require an
-  htmx 2 upgrade (its own migration) or rewriting every trigger filter.
+  htmx 2 upgrade (its own migration) or moving that handler to a static script.
   Separately, inline `onsubmit="return confirm(...)"` handlers (the
   destructive-action confirmations across ~20 admin templates) are allowed
   via a scoped `script-src-attr 'unsafe-inline'` (event-handler ATTRIBUTES
@@ -441,8 +443,8 @@ turned out to be unmaintained and broken on Python 3.14 (it imports
 Two auth paths:
 
 - **GitHub OAuth** via Authlib. The author already has a GitHub
-  account; the GitHub identity becomes the canonical link to a
-  `User` row in bragi. Technically GitHub does OAuth 2.0 + a
+  account, and links it to an existing `User` row from the
+  Connections page. Technically GitHub does OAuth 2.0 + a
   `/user` API call rather than full OIDC, but Authlib abstracts
   this; a later swap to Authentik or Keycloak (real OIDC
   providers) is a config change, not a rewrite.
@@ -495,7 +497,7 @@ Retry-After before the credential check runs. Three decisions:
   "no throttle" rather than "global lockout."
 - **Counts only login-form failures.** `auth.login.failure` is also
   written by the change-password wrong-current-password path and the
-  GitHub OAuth email-collision path; counting those would let a
+  GitHub callback for unlinked accounts; counting those would let a
   logged-in operator fumbling their current password throttle their
   own logins. The count filters on the login form's own
   `reason == "invalid-credentials"`, so only genuine login-form
@@ -526,9 +528,9 @@ adding the two front-door pieces, with a few decisions worth recording.
   buttons and the Connections page read the registered
   `OAuthProviderSpec`s from the registry and render whatever is
   present, so a future Authentik/Keycloak/Google provider lights up the
-  same UI with no template change. Two fields were added to the spec to
-  make that possible: `login_endpoint` (so the UI can `url_for` the
-  provider's start route without knowing its name) and `is_configured`
+  same UI with no template change. Three fields on the spec make
+  that possible: `login_endpoint` and `link_endpoint` (so the UI can
+  `url_for` the provider's routes without knowing its name) and `is_configured`
   (so an unconfigured provider, whose login route 503s, is not offered
   as a button).
 - **No auto-link by email, ever, resolved via an explicit link flow.**
@@ -537,12 +539,21 @@ adding the two front-door pieces, with a few decisions worth recording.
   SEC-H1 admin-takeover primitive). That left a dead-end: an operator
   whose GitHub email matched their local account could never combine
   the two. The Connections page is the sanctioned path: log in with
-  your password, then link GitHub. The link intent is carried in the
-  *session* (set only when a real user starts it), never a query param,
-  so a crafted `?mode=link` callback can't silently attach an identity
-  to someone. Linking refuses an identity already owned by a different
+  your password, then link GitHub. Linking starts with a POST,
+  so another site can't start it, and the route is not public, so a user
+  who still has to change a temporary password can't use it to get
+  around that. The OAuth state carries the purpose and the user who
+  started, because a flag in the session mixed up tabs and users.
+  Linking refuses an identity already owned by a different
   bragi user (the `(provider, provider_user_id)` unique key is the
   guard).
+- **GitHub sign-in never creates a user.** Anyone can have a GitHub
+  account, so creating a user on first sign-in made the admin open to
+  registration. Only a GitHub account linked from Connections can sign
+  in, and only while its user is active. This went unnoticed because
+  sign-in never worked before 1.56.0: Authlib was not bound to the app,
+  and every test replaced the Authlib client. The round-trip tests in
+  `test_auth_github.py` now run the real one.
 - **Unlink can't lock you out.** Removing an identity is refused when it
   would leave the user with no password and no other identity. The last
   remaining sign-in method is always protected; the button is disabled
@@ -658,8 +669,9 @@ Resolution order in the request pipeline:
 2. Plugin `resolve_redirect()` hook; first non-None wins.
 3. Redirects table: exact, then prefix (longest-first), then regex
    as last resort.
-4. Follow chain up to 3 hops; loop detected gets logged and served
-   as 500.
+4. Follow chain up to 3 hops, stopping at the first target that serves
+   content (rules from earlier edits may lead on from an address that
+   is live again); loop detected gets logged and served as 500.
 5. Still nothing: real 404. `status_code=410` short-circuits as
    "Gone".
 
@@ -832,6 +844,15 @@ A few choices worth recording the reasoning on:
   key-value table. We never query "sites with setting X"; we
   always read all settings for one site. JSON keeps the schema
   flat for plugin extensibility.
+- **Site admins edit part of Site settings; the save uses an
+  allowlist.** Fields that decide which addresses reach a site
+  (slug, hostname, canonical URL, aliases, tag URL segment) and
+  credentials (IndexNow key) stay with superusers. `_SITE_ADMIN_FIELDS`
+  and `SiteSetting.site_admin_can_edit` name what is open, and both
+  the form and the save read them, so a new field or plugin setting
+  is locked until someone opens it. Locked fields are skipped, not
+  re-saved: an absent checkbox reads as "off", and an empty canonical
+  URL would be filled in.
 - **AuditLog target is polymorphic** via `(target_type, target_id)`,
   weakly referenced. SQL FK can't enforce across tables;
   trade-off acceptable for audit data and lets every plugin emit

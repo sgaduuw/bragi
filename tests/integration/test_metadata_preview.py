@@ -267,3 +267,21 @@ def test_working_copy_metadata_uses_live_identity(editor, db_session_factory, ne
         head.select_one('meta[property="og:description"]')["content"]
         == soup.select_one("#metadata-social-description").text
     )
+
+
+@pytest.mark.parametrize("editor", ["posts"], indirect=True)
+@pytest.mark.parametrize("copy", [False, True])
+def test_preview_says_unlisted_posts_are_not_indexed(editor, db_session_factory, copy):
+    client, root, form, model, item_id = editor
+    path = "/working-copy" if copy else "/edit"
+    with db_session_factory() as db:
+        db.get(model, item_id).noindex = False
+        db.commit()
+    if copy:
+        assert client.post(root + "/working-copy/stage", data=form()).status_code == 302
+    asked = "Search engines are asked not to list this page."
+    assert asked not in client.get(root + path).data.decode()
+    with db_session_factory() as db:
+        db.get(model, item_id).status = "unlisted"
+        db.commit()
+    assert asked in client.get(root + path).data.decode()

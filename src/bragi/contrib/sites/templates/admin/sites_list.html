@@ -1,66 +1,66 @@
 {% extends "admin/base.html" %}
 {% block title %}Sites &middot; bragi admin{% endblock %}
 {% block content %}
-<div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem;">
-  <h1 style="margin: 0;">Sites</h1>
+<div class="page-head">
+  <h1>Sites</h1>
   {% if is_superuser %}
-    <a href="{{ url_for('site_admin.new_site') }}" class="btn">New site</a>
+  <a href="{{ url_for('site_admin.new_site') }}" class="btn">New site</a>
   {% endif %}
 </div>
 
 {% if sites %}
-<table>
+<table id="site-list">
   <thead>
     <tr>
-      <th>Slug</th>
-      <th>Hostname</th>
-      <th>Title</th>
-      <th>Locale</th>
-      <th>Status</th>
-      {% if is_superuser %}<th></th>{% endif %}
+      <th>Site</th>
+      <th class="col-status">Status</th>
+      <th class="col-actions"><span class="visually-hidden">Actions</span></th>
     </tr>
   </thead>
   <tbody>
     {% for site in sites %}
+    {% set public_url = public_urls[site.id] %}
     <tr>
       <td>
-        <a href="{{ url_for('site_admin.site_dashboard', site_slug=site.slug) }}"><code>{{ site.slug }}</code></a>
+        <a class="bulk-row-title" href="{{ url_for('site_admin.site_dashboard', site_slug=site.slug) }}">{{ site.title or site.hostname }}</a>
+        <small class="row-sub">{{ site.hostname }} &middot; {{ site.slug }}</small>
+        {% with summary = notice_summaries.get(site.id) %}
+          {% include "admin/_notice_dots.html" ignore missing %}
+        {% endwith %}
       </td>
-      <td>{{ site.hostname }}</td>
-      <td>{{ site.title }}</td>
-      <td>{{ site.locale }}</td>
-      <td>{{ 'active' if site.active else 'inactive' }}</td>
-      {% if is_superuser %}
-      <td>
-        {% if site.active %}
-        <form method="post"
-              action="{{ url_for('site_admin.deactivate_site', site_id=site.id) }}"
-              onsubmit="return confirm('Deactivate this site? Requests to {{ site.hostname }} will stop resolving.');"
-              style="display: inline; margin: 0;">
-          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-          <button type="submit" class="danger">Deactivate</button>
-        </form>
-        {% else %}
-        <form method="post"
-              action="{{ url_for('site_admin.activate_site', site_id=site.id) }}"
-              style="display: inline; margin: 0;">
-          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-          <button type="submit">Activate</button>
-        </form>
+      <td><span class="badge{% if site.active %} badge--published{% endif %}">{{ 'Active' if site.active else 'Inactive' }}</span></td>
+      <td class="col-actions">
+        {% if public_url or is_superuser %}
+        <details class="row-actions" name="row-actions">
+          <summary aria-label="Actions for {{ site.title or site.hostname }}">&#8943;</summary>
+          <div class="dropdown-panel">
+            {% if public_url %}
+            <a href="{{ public_url }}/" target="_blank" rel="noopener">View site</a>
+            {% endif %}
+            {% if is_superuser and site.active %}
+            <form method="post"
+                  action="{{ url_for('site_admin.deactivate_site', site_id=site.id) }}"
+                  onsubmit='return confirm({{ ("Deactivate this site? Requests to " ~ site.hostname ~ " will stop resolving.") | tojson }});'>
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="danger">Deactivate</button>
+            </form>
+            {% elif is_superuser %}
+            <form method="post" action="{{ url_for('site_admin.activate_site', site_id=site.id) }}">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <button type="submit">Activate</button>
+            </form>
+            {% endif %}
+          </div>
+        </details>
         {% endif %}
       </td>
-      {% endif %}
     </tr>
     {% endfor %}
   </tbody>
 </table>
+{% elif is_superuser %}
+<p>No sites yet. <a href="{{ url_for('site_admin.new_site') }}">Create the first one.</a></p>
 {% else %}
-<p>
-  {% if is_superuser %}
-    No sites yet. <a href="{{ url_for('site_admin.new_site') }}">Create the first one.</a>
-  {% else %}
-    You don't have access to any sites yet. Ask an admin to grant you a role.
-  {% endif %}
-</p>
+<p>You don't have access to any sites yet. Ask an admin to grant you a role.</p>
 {% endif %}
 {% endblock %}

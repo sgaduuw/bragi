@@ -17,7 +17,7 @@ What's covered:
   `bragi/hookspecs.py`. Hook names, parameter names, and
   parameter types are stable. Internal call-ordering and
   bracketing helpers are not.
-- The spec types defined below: `AdminNotice`, `FieldSpec`,
+- The spec types defined below: `AdminNotice`, `AdminTask`, `FieldSpec`,
   `ContentTypeSpec`, `ImporterSpec`, `NavItem`,
   `OAuthProviderSpec`, `AuthMethodSpec`, `RedirectTarget`,
   `TransformRegistry`, `SearchBackendSpec`, `ThemeSpec`,
@@ -27,7 +27,7 @@ What's covered:
   `Education`, `SiteSetting`, `SkillGroup`, `Certification`, `Language`,
   `ProfileLink`, `ChangeProposal`, `ImportPlan`,
   `ImportResult`.
-- The `admin_notices` and `claims_root_route` hookspecs (see
+- The `admin_notices`, `admin_tasks` and `claims_root_route` hookspecs (see
   `bragi/hookspecs.py`).
 - The `invalidate_admin_notices(site) -> None` helper,
   re-exported from `bragi.core.admin_notices` as the public
@@ -255,13 +255,13 @@ class OAuthProviderSpec:
     """Registration record for an OAuth (or OIDC) provider.
 
     `login_endpoint` is the Flask endpoint that starts the provider's
-    OAuth flow (e.g. ``"auth_github.login"``); the login page and the
-    account "Connections" page build their buttons from it via
-    ``url_for``, so a provider is surfaced generically without the UI
-    knowing its name. `is_configured` returns whether the provider has
+    OAuth flow (e.g. ``"auth_github.login"``); the login page builds its
+    button from it via ``url_for``, and the account "Connections" page
+    does the same with `link_endpoint`, so a provider is surfaced
+    generically without the UI knowing its name. `is_configured` returns whether the provider has
     its credentials set, so the login page only shows a button that
     will actually work (an unconfigured provider's login route 503s).
-    Both were added when GitHub OAuth became first-class (login-page
+    `login_endpoint` and `is_configured` were added when GitHub OAuth became first-class (login-page
     button + account linking); older single-field construction still
     works because `is_configured` defaults to "always".
     """
@@ -273,6 +273,9 @@ class OAuthProviderSpec:
     # given a token dict, return a profile
     login_endpoint: str  # Flask endpoint that starts the flow
     is_configured: Callable[[], bool] = _always_configured
+    # POST endpoint that links an account to the signed-in user. Without
+    # one, the Connections page offers no Link button.
+    link_endpoint: str | None = None
 
 
 @dataclass
@@ -301,7 +304,10 @@ class NavItem:
     # "account" peels into the user menu (see _admin_nav.html).
     section: str = "manage"
     weight: int = 100  # sort order within section (lower = earlier)
-    permission: str | None = None  # required permission, if any
+    # Who sees the item: None (everyone), a minimum site role ("author",
+    # "editor", "admin"), "site_owner" or "superuser". Match what the
+    # endpoint enforces; unknown strings hide the item.
+    permission: str | None = None
     # 'global' items show at the root admin chrome (/admin/sites/,
     # /admin/sessions/, /admin/account/...). 'site' items show only
     # when the user is in a site context (URL contains <site_slug>),
@@ -361,6 +367,29 @@ class AdminNotice:
     """Whether the chrome renders dismiss/snooze controls. The
     framework still won't drop ``dismissible=False`` notices even if
     a dismissal row exists; this is the broken-site escape hatch."""
+
+    cta_permission: str | None = None
+    """Who gets the link, with the same values as
+    ``NavItem.permission``. Everyone else sees the notice as plain
+    text. Set it to what ``cta_endpoint`` enforces."""
+
+
+@dataclass(frozen=True)
+class AdminTask:
+    """A number of things waiting on a site, shown on its dashboard.
+
+    For routine work, such as webmentions to review. Something that is
+    wrong with the site is an ``AdminNotice``.
+    """
+
+    label: str  # e.g. "Webmentions to review"
+    # Count with the same condition as the list behind `endpoint`, so both
+    # agree. A task with nothing waiting is left out.
+    count: int
+    endpoint: str  # a site-scoped Flask endpoint
+    endpoint_kwargs: dict[str, Any] = field(default_factory=dict)
+    # Who can do the work, with the same values as `NavItem.permission`.
+    permission: str | None = None
 
 
 class ImagePickerTab(BaseModel):
@@ -463,6 +492,11 @@ class SiteSetting(BaseModel):
 
     help_text: str
     """Rendered below the input."""
+
+    site_admin_can_edit: bool = False
+    """Whether site admins see and change this setting. By default only
+    superusers do; open it when a wrong value cannot affect other sites,
+    credentials or the site's addresses."""
 
     enabled: bool = True
     """Set to False to suppress the row and skip default-against-
@@ -569,7 +603,8 @@ class SearchHit:
 
     The `scope` field discriminates posts from pages (and from
     any future indexable content type) so a mixed result list
-    can dispatch URL building correctly.
+    can dispatch URL building correctly. Backends leave `url`
+    unset; the search view fills it in from the content type.
     """
 
     scope: str  # 'post' | 'page' | ...
@@ -579,6 +614,7 @@ class SearchHit:
     slug: str
     snippet: str  # query-aware excerpt with <mark> markers
     score: float  # lower is better (bm25 convention)
+    url: str | None = None  # public path; None when unreachable
 
 
 @dataclass
@@ -835,6 +871,7 @@ class ResumeData(BaseModel):
 __all__ = [
     "hookimpl",
     "AdminNotice",
+    "AdminTask",
     "AnalyticsEvent",
     "AuthMethodSpec",
     "Certification",

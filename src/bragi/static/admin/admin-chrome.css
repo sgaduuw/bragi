@@ -38,6 +38,9 @@
   --accent: #6ea8fe;
   --bg: #fff;
   --rule: #e3e3e0;
+  --action: #1f5fbf;
+  --action-hover: #184c99;
+  --dim: #5b636d;
 }
 
 body.admin {
@@ -166,6 +169,7 @@ body.admin {
 .dropdown-panel button {
   display: block;
   width: 100%;
+  box-sizing: border-box;
   text-align: left;
   background: transparent;
   border: 0;
@@ -179,6 +183,7 @@ body.admin {
 .dropdown-panel button:hover {
   background: #f3f3f3;
 }
+.dropdown-panel small { display: block; padding: 0.45rem 0.9rem; color: var(--dim); font-size: 0.75rem; }
 .dropdown-panel a.muted {
   opacity: 0.6;
 }
@@ -188,10 +193,8 @@ body.admin {
   margin: 0.3rem 0;
 }
 
-/* Row action menu (404-triage: collapse a wall of per-row buttons into
-   one <details> dropdown). Reuses .dropdown-panel visuals but overlays
-   (absolute) instead of accordion so an open menu doesn't reflow the
-   table row. The permanent "Ignore" button sits outside, standalone. */
+/* Row action menu. Reuses .dropdown-panel visuals but overlays (absolute)
+   instead of accordion so an open menu doesn't reflow the table row. */
 .row-actions {
   position: relative;
   display: inline-block;
@@ -214,6 +217,16 @@ body.admin {
 .row-actions .dropdown-panel form {
   margin: 0;
 }
+/* A menu item that folds out a small form. */
+.row-actions .dropdown-panel summary { padding: 0.45rem 0.9rem; font-size: 0.85rem; text-align: left; cursor: pointer; }
+.row-actions .dropdown-panel summary:hover { background: #f3f3f3; }
+.row-actions .dropdown-panel details form {
+  display: grid; gap: 0.5rem; width: 14rem; padding: 0.25rem 0.9rem 0.75rem; text-align: left; font-size: 0.85rem;
+}
+.row-actions .dropdown-panel details :is(input, select) { width: 100%; box-sizing: border-box; }
+.row-actions .dropdown-panel details .btn { width: auto; justify-self: start; background: var(--action); color: #fff; border-radius: 4px; }
+.row-actions .dropdown-panel button.danger { background: transparent; color: #b22; }
+.row-actions .dropdown-panel button.danger:hover { background: #f3f3f3; }
 .user-avatar {
   display: inline-block;
   width: 1.5em;
@@ -335,6 +348,8 @@ body.admin {
 /* ---------- Page chrome (preserved from v2) ---------- */
 main { padding: 1.5rem; max-width: 1100px; margin: 0 auto; }
 h1 { margin-top: 0; }
+/* :where() keeps this weaker than any class, such as .btn. */
+:where(.admin-content a) { color: var(--action); }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 0.5rem; border-bottom: 1px solid #ddd; text-align: left; }
 th { background: #f5f5f5; font-size: 0.9em; }
@@ -342,14 +357,16 @@ form { display: flex; flex-direction: column; gap: 0.75rem; }
 form fieldset { border: 0; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; }
 form label { font-weight: 600; font-size: 0.9em; }
 form input[type="text"], form input[type="email"], form input[type="url"],
+form input[type="number"], form input[type="datetime-local"],
 form select, form textarea {
   padding: 0.5rem; font-size: 1em; border: 1px solid #bbb; border-radius: 4px;
 }
 form textarea { min-height: 14rem; font-family: ui-monospace, Menlo, Consolas, monospace; }
 form .actions { display: flex; gap: 0.5rem; align-items: center; }
 form button, .btn {
-  padding: 0.5rem 1rem; cursor: pointer; font-size: 0.95em;
-  background: #222; color: #fff; border: 0; border-radius: 4px;
+  padding: 0.45rem 0.9rem; cursor: pointer; font: inherit; font-size: 0.95em;
+  background: var(--action); color: #fff;
+  border: 1px solid transparent; border-radius: 4px;
   text-decoration: none; display: inline-block; line-height: 1.4;
 }
 /* The `form { flex-direction: column }` rule above stretches every
@@ -361,30 +378,18 @@ form button, .btn {
    are unaffected because they're not direct children of the form. */
 form > button:not(.full-width) { align-self: flex-start; }
 form button.danger, .btn.danger { background: #b22; }
-form button.secondary, .btn.secondary { background: #888; }
-form button:hover, .btn:hover { background: #444; }
+form button.secondary, .btn.secondary { background: #fff; color: #222; border-color: #bbb; }
+form button:hover, .btn:hover { background: var(--action-hover); }
 form button.danger:hover, .btn.danger:hover { background: #911; }
+form button.secondary:hover, .btn.secondary:hover { background: #f0f0f0; }
+form button:disabled, .btn:disabled { opacity: 0.5; cursor: default; }
 .flash { padding: 0.5rem 0.75rem; margin-bottom: 1rem; border-radius: 4px; font-size: 0.9em; }
 .flash.error { background: #fde2e2; color: #8a1f1f; }
 .flash.success { background: #e3f5e1; color: #1f5a2a; }
 
-/* Inline-edit cells on the post/page admin overviews. Editable
-   cells get a subtle luminosity-only tint (darker in light mode,
-   lighter in dark mode); the cell currently being edited gets a
-   slightly stronger tint. Hue-free so themes don't fight. */
-td.is-editable { background: rgba(0, 0, 0, 0.04); cursor: pointer; }
-td.is-editing  { background: rgba(0, 0, 0, 0.08); }
-td.is-editing .inline-edit-hint  { font-size: 0.75em; color: #666; margin-top: 0.15rem; }
-td.is-editing .inline-edit-error { font-size: 0.75em; color: #b22; margin-top: 0.15rem; }
 .inline-edit-error { font-size: 0.75em; color: #b22; margin-top: 0.15rem; }
-@media (prefers-color-scheme: dark) {
-  td.is-editable { background: rgba(255, 255, 255, 0.06); }
-  td.is-editing  { background: rgba(255, 255, 255, 0.12); }
-  td.is-editing .inline-edit-hint  { color: #aaa; }
-  td.is-editing .inline-edit-error { color: #f88; }
-}
 
-/* Slug field / cell: a read-only parent-path prefix sits inline before
+/* Slug field: a read-only parent-path prefix sits inline before
    the input so a nested page's leaf slug reads with its context
    (/about/ + team). Non-nested pages render no prefix and the row is
    just the input. */
@@ -400,4 +405,202 @@ td.is-editing .inline-edit-error { font-size: 0.75em; color: #b22; margin-top: 0
 .setting-default { opacity: 0.6; }
 @media (prefers-color-scheme: dark) {
   .setting-help { color: #aaa; }
+}
+
+/* ---------- List pages ----------
+   Shared by the admin's lists: a heading row with the page's actions,
+   a bar with filters and search, status badges, a row menu (see
+   .row-actions above) and paging. */
+.page-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 1rem; }
+.page-head h1 { flex: 1; margin: 0; }
+
+.list-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0.25rem 1rem; border-bottom: 1px solid var(--rule);
+}
+.list-tabs { display: flex; flex-wrap: wrap; gap: 0 1rem; }
+.list-tabs a { padding: 0.5rem 0; color: var(--dim); text-decoration: none; }
+.list-tabs a:hover { color: #222; }
+.list-tabs a[aria-current] { color: #222; font-weight: 600; box-shadow: inset 0 -2px var(--action); }
+.list-tabs span { font-size: 0.85em; font-weight: 400; color: var(--dim); }
+.list-search { flex-direction: row; gap: 0.4rem; margin: 0 0 0.4rem; }
+.list-search input[type="search"] {
+  width: 14rem; min-width: 0; padding: 0.4rem 0.5rem; font: inherit;
+  border: 1px solid #bbb; border-radius: 4px;
+}
+
+.bulk-row-title { font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+/* Child pages; deeper levels stay readable on a phone. */
+.row-nested { padding-left: calc(min(var(--depth), 6) * clamp(0.75rem, 2vw, 1.5rem)); }
+.row-text { overflow-wrap: anywhere; }
+a.bulk-row-title:hover { text-decoration: underline; }
+.row-sub { display: block; font-size: 0.85em; color: var(--dim); overflow-wrap: anywhere; }
+td.col-date { white-space: nowrap; color: var(--dim); }
+.col-num { width: 1%; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.col-check, .col-thumb { width: 1%; }
+.col-thumb :is(img, div) { width: 48px; height: 48px; border-radius: 2px; background: #f0f0f0; }
+.col-thumb img { display: block; object-fit: cover; }
+.row-form { display: flex; flex-flow: row wrap; align-items: center; gap: 0.4rem; margin: 0.4rem 0 0; }
+.row-form input[type="text"] { flex: 1 1 8rem; width: 100%; min-width: 0; }
+.col-actions { width: 1%; text-align: right; }
+.col-actions .dropdown-panel { margin-top: 0; }
+.row-actions > summary:not(.btn) { padding: 0.2rem 0.6rem; border-radius: 4px; font-size: 1.1rem; line-height: 1; }
+.row-actions > summary:hover { background: #f0f0f0; }
+
+.badge {
+  display: inline-block; padding: 0.1rem 0.5rem; border-radius: 1rem;
+  background: #eceef0; color: #4a515a; font-size: 0.8rem; white-space: nowrap; text-decoration: none;
+}
+.badge--published { background: #e2f3e6; color: #1f6b35; }
+.badge--scheduled { background: #e3edfb; color: #1c4f9c; }
+.badge--staged { background: #fdf0d5; color: #7a5000; }
+a.badge:hover { text-decoration: underline; }
+
+/* ---------- Site dashboard ---------- */
+.dashboard { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 1rem; align-items: start; }
+.dashboard section { padding: 1rem; border: 1px solid var(--rule); border-radius: 6px; min-width: 0; }
+.dashboard h2 { margin: 0; font-size: 1rem; }
+.dashboard ul { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.dashboard li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.5rem 0; }
+.dashboard li + li { border-top: 1px solid var(--rule); }
+.dashboard p { margin: 0.75rem 0 0; color: var(--dim); }
+
+/* ---------- Notices inside a page ---------- */
+.banner { padding: 0.75rem 1rem; border-left: 4px solid var(--action); border-radius: 4px; background: #eef4fc; }
+.banner--warning { border-left-color: #bf8700; background: #fdf6e3; }
+.banner p { margin: 0 0 0.5rem; }
+.banner p:last-child, p.banner { margin-bottom: 0; }
+.banner__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+
+/* ---------- Post and page editors ----------
+   A bar with the actions that stays in view, the writing in the wide
+   column and its settings beside it. Narrow screens stack them. */
+main:has(> .editor) { max-width: 1280px; }
+.editor { --admin-nav-height: 3.5rem; } /* The body toolbar sticks below the bar. */
+.editor-head {
+  position: sticky; top: 0; z-index: 15;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;
+  box-sizing: border-box; min-height: 3.5rem; padding: 0.5rem 0;
+  background: var(--bg); border-bottom: 1px solid var(--rule);
+}
+.editor-head h1 { margin: 0; font-size: 1.4rem; }
+.editor-head__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-left: auto; }
+.editor-head summary { padding: 0.2rem 0.6rem; border-radius: 4px; font-size: 1.1rem; }
+.editor-head summary:hover { background: #f0f0f0; }
+[data-recovery-panel] { font-size: 0.85em; color: var(--dim); }
+[data-recovery-panel] p { margin: 0; }
+
+.editor-grid { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; gap: 1.5rem; align-items: start; }
+.editor-main, .editor-side { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+.editor-side { grid-row: span 2; }
+.editor-section { padding: 1rem; border: 1px solid var(--rule); border-radius: 6px; min-width: 0; }
+.editor-side .editor-section { display: flex; flex-direction: column; gap: 0.75rem; }
+.editor-section > h2 { margin: 0; font-size: 1rem; }
+.editor-section > summary { cursor: pointer; font-weight: 600; }
+.editor-section[open] > summary { margin-bottom: 0.75rem; }
+.editor-section > .banner { margin: 0; padding: 0.5rem 0.75rem; font-size: 0.9em; }
+.editor small { color: var(--dim); }
+.editor .check { font-weight: 400; }
+.editor fieldset { margin: 0; }
+.editor fieldset, .editor select, .editor input:not([type="checkbox"]) { min-width: 0; }
+.editor #meta_description { min-height: 0; }
+#metadata-preview h2 { font-size: 1rem; }
+#metadata-preview h3 { font-size: 0.9rem; }
+#metadata-preview p { overflow-wrap: anywhere; }
+
+@media (max-width: 1024px) {
+  .editor-grid { grid-template-columns: minmax(0, 1fr); }
+  /* The bar may take two lines here and would cover a sticky toolbar. */
+  .editor .editor-toolbar { position: static; }
+}
+@media (max-width: 768px) {
+  /* The bar shares its first line with the floating menu button, unless a
+     message or notice comes before it. */
+  .admin-content > main:has(> .editor:first-child) { padding-top: 0; }
+  .editor-head { padding-left: 2rem; }
+  .editor-head h1 { font-size: 1.1rem; }
+  /* Menu beside the heading, the buttons on a line of their own. */
+  .editor-head__actions { display: contents; }
+  .editor-head .row-actions { order: 1; margin-left: auto; }
+  .editor-head__actions > .btn, .editor-head__actions > button { order: 2; padding: 0.4rem 0.6rem; font-size: 0.85em; }
+}
+
+[data-recovery-library] { margin-top: 2rem; font-size: 0.9em; color: var(--dim); }
+
+.bulk-form { display: flex; flex-flow: row wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0.75rem 0; }
+.bulk-form [role="status"] { margin-right: auto; color: var(--dim); }
+
+.pager { display: flex; align-items: center; gap: 1rem; margin-top: 1rem; }
+
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .col-date { display: none; }
+  .col-status { width: 1%; } /* Leave the width to the title. */
+  .list-search, .list-search input[type="search"] { width: 100%; }
+}
+
+/* Selecting rows (bulk_select.js). The checkbox column is always in the
+   page; it shows once the list has .select-mode. This lives here and not
+   in a stylesheet of its own because the rail's boosted links replace
+   only the content column and never load a page's extra <head> styles. */
+.bulk-col {
+  display: none;
+}
+
+.select-mode .bulk-col {
+  display: table-cell;
+}
+
+.select-mode .bulk-col input[type="checkbox"] {
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+}
+
+.bulk-actions-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.bulk-select-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.bulk-mode-indicator {
+  margin-left: auto;
+  opacity: 0.7;
+  font-style: italic;
+}
+
+.bulk-confirm-dialog {
+  border: 1px solid var(--border, #ccc);
+  border-radius: 4px;
+  padding: 1.5rem;
+  max-width: 32rem;
+}
+
+.bulk-confirm-titles {
+  margin: 0.5rem 0;
+  padding-left: 1.5rem;
+}
+
+.bulk-confirm-form menu {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  margin: 0;
+  padding: 0;
+}
+
+@media (pointer: coarse) {
+  .select-mode .bulk-col input[type="checkbox"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }

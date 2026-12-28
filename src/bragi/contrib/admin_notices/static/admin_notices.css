@@ -55,8 +55,8 @@
 .notice-rail__item--status::before { content: "… "; color: #0969da; font-weight: bold; }
 .notice-rail__item a { color: inherit; }
 
-/* ---------- Notice dots (global admin index) ---------- */
-.notice-dots { display: inline-flex; gap: 0.2rem; vertical-align: middle; }
+/* ---------- Notice dots (list of sites) ---------- */
+.notice-dots { display: inline-flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; font-size: 0.85em; }
 .notice-dot {
   display: inline-block;
   width: 0.6rem; height: 0.6rem; border-radius: 50%;

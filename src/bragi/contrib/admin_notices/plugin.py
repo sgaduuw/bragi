@@ -28,13 +28,12 @@ def admin_notices(site: Any) -> list[AdminNotice]:
                 severity="action_required",
                 title="Visitors are seeing the default welcome page",
                 body=(
-                    "This site has no / handler configured. Set a homepage "
-                    "in site settings or publish a post_index page and "
-                    "promote it."
+                    "Choose a home page in Site settings, or publish a page of the kind Blog index."
                 ),
                 cta_label="Site settings",
-                cta_endpoint="site_admin.edit_site",
-                cta_endpoint_kwargs={"site_id": site.id},
+                cta_endpoint="site_admin.edit_site_current",
+                cta_endpoint_kwargs={"site_slug": site.slug},
+                cta_permission="admin",
                 dismissible=False,
             )
         )

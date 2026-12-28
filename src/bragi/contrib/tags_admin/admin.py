@@ -15,10 +15,11 @@ one transaction.
 from __future__ import annotations
 
 import re
+from urllib.parse import unquote
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask.typing import ResponseReturnValue
-from sqlalchemy import func, literal, select
+from sqlalchemy import func, literal, or_, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -28,7 +29,7 @@ from bragi.core.db import SessionLocal
 from bragi.core.models.redirect import MatchType, RedirectSource
 from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag, post_tags
-from bragi.core.pagination import page_arg
+from bragi.core.pagination import last_page, list_args, page_arg, search_arg
 from bragi.core.permissions import require_role, resolve_site_or_abort
 from bragi.core.redirects import upsert_redirect
 from bragi.core.url import tag_url_for
@@ -67,7 +68,8 @@ def _redirect_tag_url(db: Session, site: Site, old_slug: str, new_slug: str) -> 
     upsert_redirect(
         db,
         site_id=site.id,
-        source_path=old_url,
+        # Redirects match the decoded request path.
+        source_path=unquote(old_url),
         target=new_url,
         match_type=MatchType.EXACT,
         source=RedirectSource.TAG_CHANGE,
@@ -76,26 +78,43 @@ def _redirect_tag_url(db: Session, site: Site, old_slug: str, new_slug: str) -> 
 
 @bp.route("/", methods=["GET"])
 def list_tags(site_slug: str) -> ResponseReturnValue:
-    """List every tag on the site with its post count, most-used first."""
-    page = page_arg()
+    """List the site's tags with their post counts, most-used first."""
     set_breadcrumbs(Crumb("Tags", None))
+    query = search_arg()
     with SessionLocal() as db:
         site = resolve_site_or_abort(db, site_slug)
         require_role("editor", site.id)
 
+        found = [Tag.site_id == site.id]
+        if query:
+            found.append(
+                or_(
+                    Tag.label.contains(query, autoescape=True),
+                    Tag.slug.contains(query, autoescape=True),
+                )
+            )
+        unused = Tag.id.not_in(select(post_tags.c.tag_id))
+        total, unused_total = db.execute(
+            select(func.count(), func.count().filter(unused)).select_from(Tag).where(*found)
+        ).one()
+        status = "unused" if request.args.get("status") == "unused" else ""
+        tabs = [("", "All", total), ("unused", "Unused", unused_total)]
+        if status:
+            found.append(unused)
+        pages = last_page(unused_total if status else total, PAGE_SIZE)
+        # Deleting the last tag on the last page must not show an empty one.
+        page = min(page_arg(), pages)
+
         count_col = func.count(post_tags.c.post_id)
-        query = (
+        rows = db.execute(
             select(Tag, count_col)
             .outerjoin(post_tags, post_tags.c.tag_id == Tag.id)
-            .where(Tag.site_id == site.id)
+            .where(*found)
             .group_by(Tag.id)
-            .order_by(count_col.desc(), Tag.label.asc())
-        )
-        offset = (page - 1) * PAGE_SIZE
-        rows = db.execute(query.limit(PAGE_SIZE).offset(offset)).all()
-        # has_more: read one past the page rather than a full count().
-        peek = db.execute(query.limit(1).offset(offset + PAGE_SIZE)).first()
-        has_more = peek is not None
+            .order_by(count_col.desc(), Tag.label.asc(), Tag.id.asc())
+            .limit(PAGE_SIZE)
+            .offset((page - 1) * PAGE_SIZE)
+        ).all()
 
         # The public tag URL lives on the DELIVERY origin, which is a
         # different host/port than the admin app. `tag_url_for` returns a
@@ -103,12 +122,13 @@ def list_tags(site_slug: str) -> ResponseReturnValue:
         # the admin page resolves against the admin host and 404s. Prefix
         # the delivery origin (dev: `delivery_base_url`; prod: the site's
         # own `canonical_url`), matching the working-copy preview link.
-        # Empty origin -> no public link (same as no post_index).
+        # Empty origin -> no public link (same as no post_index). Delivery
+        # serves active sites only.
         delivery_origin = (settings.delivery_base_url or site.canonical_url or "").rstrip("/")
 
         def _public_url(slug: str) -> str | None:
             path = tag_url_for(site, slug)
-            return f"{delivery_origin}{path}" if delivery_origin and path else None
+            return f"{delivery_origin}{path}" if site.active and delivery_origin and path else None
 
         entries = [
             {"tag": tag, "count": count, "public_url": _public_url(tag.slug)} for tag, count in rows
@@ -122,8 +142,12 @@ def list_tags(site_slug: str) -> ResponseReturnValue:
         "admin/tags_list.html",
         entries=entries,
         all_tags=all_tags,
+        tabs=[t for t in tabs if t[2] or t[0] in ("", status)],
+        status=status,
+        query=query,
         page=page,
-        has_more=has_more,
+        pages=pages,
+        list_args=list_args(),
     )
 
 
@@ -140,10 +164,10 @@ def rename_tag(site_slug: str, tag_id: int) -> ResponseReturnValue:
 
         if not label or len(label) > 128:
             flash("A tag label is required (max 128 characters).", "error")
-            return redirect(url_for("tags_admin.list_tags"))
+            return redirect(url_for("tags_admin.list_tags", **list_args()))
         if not _SLUG_RE.match(slug) or len(slug) > 64:
             flash("Slug must be lowercase letters, digits and hyphens (max 64).", "error")
-            return redirect(url_for("tags_admin.list_tags"))
+            return redirect(url_for("tags_admin.list_tags", **list_args()))
 
         old_slug = tag.slug
         if slug != old_slug:
@@ -155,7 +179,7 @@ def rename_tag(site_slug: str, tag_id: int) -> ResponseReturnValue:
                     f"Another tag already uses the slug “{slug}”. Use Merge to combine them.",
                     "error",
                 )
-                return redirect(url_for("tags_admin.list_tags"))
+                return redirect(url_for("tags_admin.list_tags", **list_args()))
 
         tag.label = label
         tag.slug = slug
@@ -173,10 +197,10 @@ def rename_tag(site_slug: str, tag_id: int) -> ResponseReturnValue:
                 f"Another tag already uses the slug “{slug}”. Use Merge to combine them.",
                 "error",
             )
-            return redirect(url_for("tags_admin.list_tags"))
+            return redirect(url_for("tags_admin.list_tags", **list_args()))
 
     flash("Tag updated.", "success")
-    return redirect(url_for("tags_admin.list_tags"))
+    return redirect(url_for("tags_admin.list_tags", **list_args()))
 
 
 @bp.route("/<int:tag_id>/merge", methods=["POST"])
@@ -198,14 +222,14 @@ def merge_tag(site_slug: str, tag_id: int) -> ResponseReturnValue:
             target_id = int(raw_target)
         except ValueError:
             flash("Pick a tag to merge into.", "error")
-            return redirect(url_for("tags_admin.list_tags"))
+            return redirect(url_for("tags_admin.list_tags", **list_args()))
         if target_id == source.id:
             flash("A tag can't be merged into itself.", "error")
-            return redirect(url_for("tags_admin.list_tags"))
+            return redirect(url_for("tags_admin.list_tags", **list_args()))
         target = db.get(Tag, target_id)
         if target is None or target.site_id != site.id:
             flash("The chosen target tag doesn't exist.", "error")
-            return redirect(url_for("tags_admin.list_tags"))
+            return redirect(url_for("tags_admin.list_tags", **list_args()))
 
         source_slug, target_slug = source.slug, target.slug
 
@@ -227,7 +251,7 @@ def merge_tag(site_slug: str, tag_id: int) -> ResponseReturnValue:
         db.commit()
 
     flash("Tags merged.", "success")
-    return redirect(url_for("tags_admin.list_tags"))
+    return redirect(url_for("tags_admin.list_tags", **list_args()))
 
 
 @bp.route("/<int:tag_id>/delete", methods=["POST"])
@@ -245,4 +269,4 @@ def delete_tag(site_slug: str, tag_id: int) -> ResponseReturnValue:
         db.commit()
 
     flash("Tag deleted.", "success")
-    return redirect(url_for("tags_admin.list_tags"))
+    return redirect(url_for("tags_admin.list_tags", **list_args()))

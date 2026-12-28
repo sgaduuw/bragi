@@ -217,17 +217,14 @@ def test_jsonld_emits_worksFor_from_experience() -> None:
     )
     assert len(jsonld["worksFor"]) == 2
     acme = jsonld["worksFor"][0]
-    assert acme["@type"] == "Organization"
-    assert acme["name"] == "Acme"
-    # OccupationalRole nested for start/end dates
-    role = acme["member"]
-    assert role["@type"] == "OccupationalRole"
-    assert role["roleName"] == "SRE"
-    assert role["startDate"] == "2020-01"
-    assert role["endDate"] == "2024-03"
+    assert acme["@type"] == "EmployeeRole"
+    assert acme["worksFor"] == {"@type": "Organization", "name": "Acme"}
+    assert acme["roleName"] == "SRE"
+    assert acme["startDate"] == "2020-01"
+    assert acme["endDate"] == "2024-03"
     # Present: no endDate
     logius = jsonld["worksFor"][1]
-    assert "endDate" not in logius["member"]
+    assert "endDate" not in logius
 
 
 def test_jsonld_emits_alumniOf_from_education() -> None:
@@ -241,8 +238,8 @@ def test_jsonld_emits_alumniOf_from_education() -> None:
     )
     assert jsonld["alumniOf"][0]["@type"] == "EducationalOrganization"
     assert jsonld["alumniOf"][0]["name"] == "Hogeschool Utrecht"
-    assert jsonld["alumniOf"][0]["alumni"]["@type"] == "EducationalOccupationalCredential"
-    assert jsonld["alumniOf"][0]["alumni"]["name"] == "HBO Informatica"
+    # `alumni` takes a person, not the degree.
+    assert "alumni" not in jsonld["alumniOf"][0]
 
 
 def test_jsonld_emits_hasCredential_from_certifications() -> None:

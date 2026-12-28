@@ -1,78 +1,118 @@
 {% extends "admin/base.html" %}
 {% block title %}Media &middot; bragi admin{% endblock %}
-{% block head_extra %}
-<link rel="stylesheet" href="{{ url_for('admin_static.static', filename='bulk_select.css') }}">
-{% endblock %}
 {% block content %}
-<section class="rendition-status-panel">
-  <div class="rendition-counts">
-    <span class="rendition-count rendition-count--pending">
-      Pending: <strong>{{ pending_rendition_count }}</strong>
-    </span>
-    <span class="rendition-count rendition-count--done">
-      Done: <strong>{{ done_rendition_count }}</strong>
-    </span>
-    {% if failed_rendition_count > 0 %}
-    <span class="rendition-count rendition-count--failed">
-      Failed: <strong>{{ failed_rendition_count }}</strong>
-    </span>
-    {% endif %}
-  </div>
-  <form method="post"
-        action="{{ url_for('attachment_admin.regenerate_missing', site_slug=request.view_args['site_slug']) }}"
-        style="display: inline;">
-    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-    <button type="submit">Generate missing renditions</button>
-  </form>
-  {% if failed_rendition_count > 0 %}
-  <form method="post"
-        action="{{ url_for('attachment_admin.retry_failed', site_slug=request.view_args['site_slug']) }}"
-        style="display: inline;">
-    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-    <button type="submit">Retry failed</button>
-  </form>
+<div class="page-head">
+  <h1>Media</h1>
+  {% if is_editor %}
+  <details class="row-actions" name="row-actions">
+    <summary class="btn secondary">Image sizes</summary>
+    <div class="dropdown-panel">
+      <form method="post" action="{{ url_for('attachment_admin.regenerate_missing') }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <button type="submit">Make missing sizes</button>
+      </form>
+      {% if failed %}
+      <form method="post" action="{{ url_for('attachment_admin.retry_failed') }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <button type="submit">Retry failed sizes</button>
+      </form>
+      {% endif %}
+      <form method="post" action="{{ url_for('attachment_admin.regenerate_all') }}"
+            onsubmit="return confirm('Remake every size of every image on this site? The existing ones are dropped first.');">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="danger">Remake all sizes</button>
+      </form>
+    </div>
+  </details>
   {% endif %}
-  {# Destructive: drops every rendition row and re-enqueues from
-     scratch. The JS confirm() guards a misclick; the server view
-     trusts the POST is intentional. #}
-  <form method="post"
-        action="{{ url_for('attachment_admin.regenerate_all', site_slug=request.view_args['site_slug']) }}"
-        style="display: inline;"
-        onsubmit="return confirm('Regenerate ALL renditions for this site? Existing rendition rows will be dropped and re-queued.');">
-    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-    <button type="submit" class="btn secondary">Regenerate all renditions</button>
-  </form>
-</section>
-<div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem;">
-  <h1 style="margin: 0;">Media</h1>
   <a href="{{ url_for('attachment_admin.upload_attachment') }}" class="btn">Upload</a>
-  {% if missing_alt %}
-    <a href="{{ url_for('attachment_admin.list_attachments') }}" class="btn secondary">
-      All attachments
-    </a>
-  {% elif missing_alt_count > 0 %}
-    <a href="{{ url_for('attachment_admin.list_attachments', missing_alt='1') }}"
-       class="btn secondary">
-      Images missing alt text ({{ missing_alt_count }})
-    </a>
-  {% endif %}
-  <form id="media-delete-selection" method="post" action="{{ url_for('attachment_admin.bulk_delete_attachments', site_slug=request.view_args['site_slug']) }}" hx-boost="false">
-    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-    <button type="submit">Review selected deletion</button>
-  </form>
 </div>
-
-{% if missing_alt %}
-  <p>
-    {% if rows %}
-      Fill in alt text inline. Each save updates the row without
-      leaving this page.
-    {% else %}
-      All images on this site have alt text. Nothing to do here.
-    {% endif %}
-  </p>
+{% if waiting or failed %}
+<p class="muted" id="rendition-status">Resized copies of images: {{ waiting }} waiting to be made{% if failed %}, {{ failed }} failed{% endif %}.</p>
 {% endif %}
 
-{% include "admin/_attachments_list_table.html" %}
-<script src="{{ url_for('admin_static.static', filename='media_select.js') }}"></script>
+{% if rows or query or status %}
+{% with endpoint="attachment_admin.list_attachments", plural="media", search_in="name or alt text" %}{% include "admin/_list_bar.html" %}{% endwith %}
+{% endif %}
+
+{% if rows %}
+{% if is_editor %}
+{# Leads to a page that shows where the files are used and asks to confirm. #}
+<form method="post" id="media-delete-selection" class="bulk-form" hx-boost="false"
+      action="{{ url_for('attachment_admin.bulk_delete_attachments', **list_args) }}">
+  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+  {% include "admin/_select_all.html" %}
+  <button type="submit" class="danger">Delete&hellip;</button>
+</form>
+{% endif %}
+<table id="media-list">
+  <thead>
+    <tr>
+      {% if is_editor %}<th class="col-check"><span class="visually-hidden">Select</span></th>{% endif %}
+      <th class="col-thumb"><span class="visually-hidden">Preview</span></th>
+      <th>File</th>
+      <th class="col-date">Uploaded</th>
+      <th class="col-actions"><span class="visually-hidden">Actions</span></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for r in rows %}
+    {% set is_image = r.content_type.lower().startswith("image/") %}
+    <tr>
+      {% if is_editor %}
+      <td class="col-check"><input type="checkbox" name="ids" value="{{ r.id }}" form="media-delete-selection" autocomplete="off" aria-label="Select {{ r.filename }}"></td>
+      {% endif %}
+      <td class="col-thumb">
+        {% if thumbs[r.id] %}
+        <img src="{{ url_for('attachment_admin.serve_attachment_bytes', storage_key=thumbs[r.id]) }}" alt="" loading="lazy">
+        {% elif is_image %}
+        <div></div>{# It has no small copy (yet). #}
+        {% endif %}
+      </td>
+      <td>
+        <a class="bulk-row-title" href="{{ url_for('attachment_admin.edit_attachment', attachment_id=r.id) }}">{{ r.filename }}</a>
+        <small class="row-sub">{{ r.content_type }} &middot; {% if r.width and r.height %}{{ r.width }}&times;{{ r.height }} &middot; {% endif %}{{ r.size_bytes | filesizeformat }}</small>
+        {% if status == 'missing-alt' %}
+        <form class="row-form" hx-patch="{{ url_for('attachment_admin.save_alt_text', attachment_id=r.id) }}" hx-target="find [role=status]">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="text" name="alt_text" autocomplete="off" maxlength="512" aria-label="Alt text for {{ r.filename }}" placeholder="Describe this image">
+          <button type="submit" class="secondary">Save</button>
+          <span role="status"></span>
+        </form>
+        {% elif r.alt_text %}
+        <small class="row-sub">{{ r.alt_text }}</small>
+        {% elif is_image %}
+        <span class="badge badge--staged">No alt text</span>
+        {% endif %}
+      </td>
+      <td class="col-date">{{ r.created_at.strftime('%-d %b %Y') }}</td>
+      <td class="col-actions">
+        <details class="row-actions" name="row-actions">
+          <summary aria-label="Actions for {{ r.filename }}">&#8943;</summary>
+          <div class="dropdown-panel">
+            <a href="{{ url_for('attachment_admin.edit_attachment', attachment_id=r.id) }}">Edit</a>
+            <a href="{{ url_for('attachment_admin.serve_attachment_bytes', storage_key=r.storage_key) }}">Open file</a>
+            {% if is_editor %}
+            <form method="post" action="{{ url_for('attachment_admin.delete_attachment', attachment_id=r.id, **list_args) }}">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="danger">Delete&hellip;</button>
+            </form>
+            {% endif %}
+          </div>
+        </details>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% with endpoint="attachment_admin.list_attachments" %}{% include "admin/_pager.html" %}{% endwith %}
+<script src="{{ url_for('admin_static.static', filename='list-select.js') }}"></script>
+
+{% elif status == 'missing-alt' and not query %}
+<p>All images have alt text. <a href="{{ url_for('attachment_admin.list_attachments') }}">Show all media</a></p>
+{% elif query or status %}
+<p>No media match. <a href="{{ url_for('attachment_admin.list_attachments') }}">Show all media</a></p>
+{% else %}
+<p>No media yet. <a href="{{ url_for('attachment_admin.upload_attachment') }}">Upload a file.</a></p>
+{% endif %}
 {% endblock %}

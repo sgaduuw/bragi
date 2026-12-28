@@ -40,13 +40,18 @@
       hidden.value = attachmentId;
       hidden.dispatchEvent(new Event("change", { bubbles: true }));
       previewEl.style.display = "flex";
-      previewEl.innerHTML =
-        '<img class="image-picker-thumb" src="' + attachmentPrefix + key + '"' +
-        ' alt="' + altText.replace(/"/g, "&quot;") + '"' +
-        ' style="max-width: 160px; max-height: 120px; object-fit: cover;' +
-        ' border: 1px solid #ddd; border-radius: 4px;">' +
-        '<span class="image-picker-filename" style="font-family: monospace; font-size: 0.875em;">' +
-        filename + '</span>';
+      // Nodes, not HTML: an imported file can have any name.
+      var img = document.createElement("img");
+      img.className = "image-picker-thumb";
+      img.src = attachmentPrefix + key;
+      img.alt = altText;
+      img.style.cssText = "max-width: 160px; max-height: 120px; object-fit: cover;" +
+        " border: 1px solid #ddd; border-radius: 4px;";
+      var name = document.createElement("span");
+      name.className = "image-picker-filename";
+      name.style.cssText = "font-family: monospace; font-size: 0.875em;";
+      name.textContent = filename;
+      previewEl.replaceChildren(img, name);
       pickBtn.textContent = "Change image";
       clearBtn.style.display = "inline-block";
       dialog.close();

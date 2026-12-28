@@ -25,16 +25,18 @@ from pydantic.fields import FieldInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from bragi.api import Crumb, SiteSetting, set_breadcrumbs
-from bragi.core.admin_notices import collect_notices
+from bragi.api import Crumb, SiteSetting, invalidate_admin_notices, set_breadcrumbs
+from bragi.contrib.sites.dashboard import open_tasks, writing_in_progress
+from bragi.core.admin_notices import collect_notices, collect_notices_for_index
 from bragi.core.db import SessionLocal
+from bragi.core.editor_state import lock_editor_write
 from bragi.core.models.attachment import Attachment
 from bragi.core.models.attachment_rendition import AttachmentRendition
 from bragi.core.models.page import Page, PageKind, PageStatus
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.models.site import Site
 from bragi.core.models.site_alias import SiteAlias
-from bragi.core.permissions import accessible_sites_for, resolve_site_or_abort
+from bragi.core.permissions import accessible_sites_for, require_role, resolve_site_or_abort
 from bragi.core.renditions import (
     featured_image_thumb_key as _default_featured_image_thumb_key,
 )
@@ -45,6 +47,7 @@ from bragi.core.security import current_user, is_superuser
 from bragi.core.storage import remove_rendition
 from bragi.core.themes import rendition_target_content_type, resolved_widths
 from bragi.core.url import page_url_for
+from bragi.settings import settings
 
 bp = Blueprint(
     "site_admin",
@@ -55,19 +58,30 @@ bp = Blueprint(
 
 
 # Endpoints (sans the `site_admin.` blueprint prefix) that any
-# logged-in user may reach. The list view is now the "sites you can
-# work with" picker and `site_dashboard` is the per-site landing
-# (P2 / #78); both self-gate further (the dashboard via
-# `resolve_site_or_abort`). Everything else (create, edit hostname,
-# deactivate, alias-swap) stays superuser-only because those are
-# platform-level changes that touch DNS and shared infra.
-_MEMBER_READABLE_ENDPOINTS = frozenset({"list_sites", "site_dashboard"})
+# logged-in user gets past the blueprint's gate for. Each checks access
+# itself: the list shows only the user's own sites, the dashboard needs
+# membership and Site settings the site-admin role. Everything else
+# (create, deactivate, aliases, the id-keyed edit form) stays
+# superuser-only because those are platform-level changes that touch
+# DNS and shared infra.
+_MEMBER_ENDPOINTS = frozenset({"list_sites", "site_dashboard", "edit_site_current"})
+
+# Unfinished posts and pages listed on the dashboard.
+WRITING_SHOWN = 8
+
+# What a site admin may change on Site settings. The other fields decide
+# which addresses reach the site and are superuser-only. Plugin settings
+# opt in with `SiteSetting.site_admin_can_edit`.
+_SITE_ADMIN_FIELDS = frozenset(
+    {"title", "locale", "timezone", "theme", "home_page_id", "default_featured_image_id"}
+)
+_SITE_FIELDS = _SITE_ADMIN_FIELDS | {"slug", "hostname", "canonical_url"}
 
 
 @bp.before_request
 def _gate() -> None:
     endpoint = (request.endpoint or "").split(".", 1)[-1]
-    if endpoint in _MEMBER_READABLE_ENDPOINTS:
+    if endpoint in _MEMBER_ENDPOINTS:
         return
     if not is_superuser():
         abort(403)
@@ -142,7 +156,8 @@ def _default_featured_image_id_or_error(
 
     Empty clears (None, None); a valid same-site attachment id
     resolves to (int, None); anything that doesn't exist or
-    belongs to another site returns (None, message). Same-site
+    belongs to another site returns (None, message), the same for
+    both so ids on other sites can't be probed. Same-site
     is the load-bearing check: without it a crafted POST could
     point this site's default featured image at another tenant's
     attachment.
@@ -150,15 +165,12 @@ def _default_featured_image_id_or_error(
     if not raw:
         return None, None
     try:
-        candidate_id = int(raw)
-    except ValueError:
-        return None, "Default featured image id must be an integer."
-    attachment = db.get(Attachment, candidate_id)
-    if attachment is None:
-        return None, "Default featured image attachment not found."
-    if attachment.site_id != site_id:
-        return None, "Default featured image must belong to this site."
-    return candidate_id, None
+        attachment = db.get(Attachment, int(raw))
+    except ValueError, OverflowError:
+        attachment = None
+    if attachment is None or attachment.site_id != site_id:
+        return None, "Default featured image not found."
+    return attachment.id, None
 
 
 def _home_page_id_or_error(db: Any, raw: str, site_id: int) -> tuple[int | None, str | None]:
@@ -167,24 +179,22 @@ def _home_page_id_or_error(db: Any, raw: str, site_id: int) -> tuple[int | None,
     Returns `(value, error)`: empty string clears (None, None);
     a valid id resolves to (int, None); anything that doesn't
     exist / isn't published / belongs to another site returns
-    (None, message). The same-site check is the load-bearing one:
+    (None, message), without telling the first and last apart. The
+    same-site check is the load-bearing one:
     the FK constraint can't enforce it, so without this guard a
     crafted POST could swap in a page from a different tenant.
     """
     if not raw:
         return None, None
     try:
-        candidate_id = int(raw)
-    except ValueError:
-        return None, "Home page selection is invalid."
-    page = db.get(Page, candidate_id)
-    if page is None:
+        page = db.get(Page, int(raw))
+    except ValueError, OverflowError:
+        page = None
+    if page is None or page.site_id != site_id:
         return None, "Home page not found."
-    if page.site_id != site_id:
-        return None, "Home page must belong to this site."
     if page.status != PageStatus.PUBLISHED:
         return None, "Home page must be a published page."
-    return candidate_id, None
+    return page.id, None
 
 
 def _validate(form: dict[str, str]) -> list[str]:
@@ -351,12 +361,19 @@ def _sync_renditions_for_theme(
             )
 
 
+def _public_origin(site: Site) -> str:
+    """Where visitors find the site; empty while it is inactive or has no address."""
+    origin = settings.delivery_base_url or site.canonical_url or ""
+    return origin.rstrip("/") if site.active else ""
+
+
 @bp.route("/", methods=["GET"])
 def list_sites() -> ResponseReturnValue:
     """List sites the active user can act on.
 
-    Superusers see every active site; everyone else sees sites
-    they own plus sites they hold a role on. The write actions
+    Superusers see every site, including deactivated ones, whose rows
+    hold the only Activate button. Everyone else sees active sites
+    they own or hold a role on. The write actions
     on this page (Deactivate, Add alias, etc.) are still gated
     behind the superuser flag and the template hides them for
     non-superusers.
@@ -367,40 +384,47 @@ def list_sites() -> ResponseReturnValue:
     Superusers always see the full list (their access set is
     "everything").
     """
-    sites = accessible_sites_for(current_user())
-    if not is_superuser() and len(sites) == 1:
-        return redirect(url_for("site_admin.site_dashboard", site_slug=sites[0].slug))
+    user = current_user()
+    if is_superuser():
+        with SessionLocal() as db:
+            sites = list(db.execute(select(Site).order_by(Site.slug)).scalars())
+    else:
+        sites = accessible_sites_for(user)
+        if len(sites) == 1:
+            return redirect(url_for("site_admin.site_dashboard", site_slug=sites[0].slug))
     set_breadcrumbs(Crumb("Sites", None))
-    return render_template("admin/sites_list.html", sites=sites, is_superuser=is_superuser())
+    return render_template(
+        "admin/sites_list.html",
+        sites=sites,
+        is_superuser=is_superuser(),
+        # A deactivated site has no visitors to notice anything.
+        notice_summaries=collect_notices_for_index([s for s in sites if s.active], user),
+        public_urls={site.id: _public_origin(site) for site in sites},
+    )
 
 
 @bp.route("/<site_slug>/", methods=["GET"])
 def site_dashboard(site_slug: str) -> ResponseReturnValue:
-    """Per-site landing page (P2 / #78).
+    """A site's landing page: what is wrong, what is unfinished, what is waiting.
 
-    The chrome's site_nav_items already provides the working
-    sections (Posts, Pages, Redirects, Attachments, ...); this
-    view surfaces them as a sections grid so the dashboard
-    self-updates when new site-scoped plugins register.
-
-    The picker (`list_sites`) now treats every row as an Enter
-    link, so site settings (hostname, title, theme, aliases)
-    are reached from here via the superuser-only Settings
-    affordance rather than from the picker. This keeps the
-    cross-site view a pure "pick where to work" surface and
-    pushes the rare write surface one level deeper into the
-    site context where you'd actually want it.
+    The sections themselves are in the menu, so they are not repeated here.
     """
+    user = current_user()
     with SessionLocal() as db:
         site = resolve_site_or_abort(db, site_slug)
+        assert user is not None  # resolve_site_or_abort refuses anonymous users
+        writing = writing_in_progress(db, site, user.id)
+        tasks = open_tasks(db, site)
     # Notices are collected after the session closes so collect_notices
     # opens its own session only if it needs to query dismissals.
-    notices = collect_notices(site, current_user())
     return render_template(
         "admin/site_dashboard.html",
         site=site,
-        is_superuser=is_superuser(),
-        notices=notices,
+        notices=collect_notices(site, user),
+        writing=writing[:WRITING_SHOWN],
+        writing_total=len(writing),
+        tasks=tasks,
+        public_url=_public_origin(site),
     )
 
 
@@ -499,6 +523,9 @@ def new_site() -> ResponseReturnValue:
 @bp.route("/<int:site_id>/edit", methods=["GET", "POST"])
 def edit_site(site_id: int) -> ResponseReturnValue:
     with SessionLocal() as db:
+        lock_editor_write(db)
+        if not is_superuser():
+            abort(403)
         site = db.get(Site, site_id)
         if site is None:
             flash("Site not found.", "error")
@@ -512,67 +539,80 @@ def _render_edit_form(site: Site, db: Session, form_action: str) -> ResponseRetu
 
     Extracted so `edit_site` (id-keyed, cross-site management path)
     and `edit_site_current` (slug-keyed, in-site nav path) can share
-    the exact same logic without duplication. Each caller resolves the
-    site row and computes the right POST target URL; this helper owns
-    everything after that.
+    the exact same logic without duplication. Each caller takes the
+    write lock, checks access, resolves the site row and computes the
+    right POST target URL; this helper owns everything after that.
+
+    The lock (a no-op unless this is a POST) comes first because all
+    plugin settings share one column: a save has to start from what is
+    stored now, or it could undo someone else's change to a setting this
+    user may not touch. Access is checked after it, so a role revoked
+    while waiting counts.
 
     `form_action` is passed in rather than computed here because the
     two callers want POSTs to land on their own URL. The form must
     submit back to wherever the user came from so browser history and
     htmx `hx-push-url` both stay coherent.
+
+    `editable` and `settings` say what this user may change. The template
+    and the save both work from them, so a field that is not offered is
+    not accepted either.
     """
     set_breadcrumbs(
         Crumb("Sites", "site_admin.list_sites"),
         Crumb(site.title or site.hostname, None),
     )
-    themes = _available_themes()
-    if request.method == "GET":
-        form = {
-            "slug": site.slug,
-            "hostname": site.hostname,
-            "title": site.title,
-            "locale": site.locale,
-            "timezone": site.timezone,
-            "canonical_url": site.canonical_url,
-            "theme": site.theme or "",
-            "home_page_id": str(site.home_page_id) if site.home_page_id else "",
-            "default_featured_image_id": (
-                str(site.default_featured_image_id) if site.default_featured_image_id else ""
-            ),
-        }
-        aliases = (
-            db.execute(
-                select(SiteAlias).where(SiteAlias.site_id == site.id).order_by(SiteAlias.hostname)
-            )
-            .scalars()
-            .all()
-        )
-        home_pages = _published_pages_for(db, site.id)
-        registered_settings = _collect_site_settings()
-        current_setting_values = dict(site.extra_settings or {})
+    full = is_superuser()
+    editable = _SITE_FIELDS if full else _SITE_ADMIN_FIELDS
+    settings = [s for s in _collect_site_settings() if full or s.site_admin_can_edit]
+    stored = {
+        "slug": site.slug,
+        "hostname": site.hostname,
+        "title": site.title,
+        "locale": site.locale,
+        "timezone": site.timezone,
+        "canonical_url": site.canonical_url,
+        "theme": site.theme or "",
+        "home_page_id": str(site.home_page_id or ""),
+        "default_featured_image_id": str(site.default_featured_image_id or ""),
+    }
+
+    def render(
+        form: dict[str, str], setting_raws: dict[str, Any], setting_errors: dict[str, str]
+    ) -> ResponseReturnValue:
+        image_id = form["default_featured_image_id"]
         return render_template(
             "admin/sites_edit.html",
             site=site,
             form=form,
-            aliases=aliases,
-            themes=themes,
-            home_pages=home_pages,
+            editable=editable,
+            aliases=db.execute(
+                select(SiteAlias).where(SiteAlias.site_id == site.id).order_by(SiteAlias.hostname)
+            )
+            .scalars()
+            .all(),
+            themes=_available_themes(),
+            home_pages=_published_pages_for(db, site.id),
             form_action=form_action,
-            default_featured_image=_load_default_featured_image(
-                db, form["default_featured_image_id"], site.id
-            ),
+            default_featured_image=_load_default_featured_image(db, image_id, site.id),
             default_featured_image_thumb_key=_default_featured_image_thumb_key(
-                db, form["default_featured_image_id"], site.id
+                db, image_id, site.id
             ),
-            settings=registered_settings,
-            current_setting_values=current_setting_values,
-            setting_errors={},
+            settings=settings,
+            # Stored values, overridden with what was typed so the input
+            # survives an error.
+            current_setting_values=dict(site.extra_settings or {}) | setting_raws,
+            setting_errors=setting_errors,
             setting_widget=_setting_widget,
             setting_min=_setting_min,
             setting_max=_setting_max,
         )
 
-    form = _form_from_request()
+    if request.method != "POST":
+        return render(stored, {}, {})
+
+    submitted = _form_from_request()
+    form = {name: submitted[name] if name in editable else stored[name] for name in stored}
     errors = _validate(form)
     theme_value, theme_err = _theme_or_error(form["theme"])
     if theme_err is not None:
@@ -585,16 +625,14 @@ def _render_edit_form(site: Site, db: Session, form_action: str) -> ResponseRetu
     )
     if default_featured_image_err is not None:
         errors.append(default_featured_image_err)
-    home_pages = _published_pages_for(db, site.id)
 
     # Parse and validate plugin-setting fields from the submitted form.
-    registered_settings = _collect_site_settings()
     submitted_settings: dict[str, Any] = {}
     setting_errors: dict[str, str] = {}
     # Track raw submitted values so errored inputs pre-fill correctly.
     submitted_setting_raws: dict[str, Any] = {}
 
-    for setting in registered_settings:
+    for setting in settings:
         form_field = f"setting_{setting.key}"
         widget = _setting_widget(setting)
         if widget == "bool":
@@ -612,100 +650,55 @@ def _render_edit_form(site: Site, db: Session, form_action: str) -> ResponseRetu
         except ValidationError as exc:
             setting_errors[setting.key] = exc.errors()[0]["msg"]
 
-    def _re_render_with_errors(
-        core_errors: list[str], s_errors: dict[str, str]
-    ) -> ResponseReturnValue:
-        for err in core_errors:
-            flash(err, "error")
-        # Build current_setting_values for the re-render: start from
-        # DB values, override with whatever the operator typed so their
-        # input survives the round-trip even in error state.
-        current_vals = dict(site.extra_settings or {})
-        current_vals.update(submitted_setting_raws)
-        return render_template(
-            "admin/sites_edit.html",
-            site=site,
-            form=form,
-            themes=themes,
-            home_pages=home_pages,
-            form_action=form_action,
-            default_featured_image=_load_default_featured_image(
-                db, form["default_featured_image_id"], site.id
-            ),
-            default_featured_image_thumb_key=_default_featured_image_thumb_key(
-                db, form["default_featured_image_id"], site.id
-            ),
-            settings=registered_settings,
-            current_setting_values=current_vals,
-            setting_errors=s_errors,
-            setting_widget=_setting_widget,
-            setting_min=_setting_min,
-            setting_max=_setting_max,
-        )
+    if not errors and not setting_errors:
+        # Uniqueness checks excluding the row being edited.
+        for column in ("slug", "hostname"):
+            existing = db.execute(
+                select(Site).where(getattr(Site, column) == form[column], Site.id != site.id)
+            ).scalar_one_or_none()
+            if existing is not None:
+                errors.append(f"Another site already uses {column} {form[column]!r}.")
+                break
 
     if errors or setting_errors:
-        return _re_render_with_errors(errors, setting_errors)
-
-    # Uniqueness checks excluding the row being edited.
-    for column, value in (("slug", form["slug"]), ("hostname", form["hostname"])):
-        existing = db.execute(
-            select(Site).where(getattr(Site, column) == value, Site.id != site.id)
-        ).scalar_one_or_none()
-        if existing is not None:
-            flash(f"Another site already uses {column} {value!r}.", "error")
-            return render_template(
-                "admin/sites_edit.html",
-                site=site,
-                form=form,
-                themes=themes,
-                home_pages=home_pages,
-                form_action=form_action,
-                default_featured_image=_load_default_featured_image(
-                    db, form["default_featured_image_id"], site.id
-                ),
-                default_featured_image_thumb_key=_default_featured_image_thumb_key(
-                    db, form["default_featured_image_id"], site.id
-                ),
-                settings=registered_settings,
-                current_setting_values=dict(site.extra_settings or {}),
-                setting_errors={},
-                setting_widget=_setting_widget,
-                setting_min=_setting_min,
-                setting_max=_setting_max,
-            )
+        db.rollback()  # Release the write lock before rendering.
+        for err in errors:
+            flash(err, "error")
+        return render(form, submitted_setting_raws, setting_errors)
 
     old_home_page_id = site.home_page_id
-    site.slug = form["slug"]
-    site.hostname = form["hostname"]
-    site.title = form["title"]
-    site.locale = form["locale"]
-    site.timezone = form["timezone"]
-    site.canonical_url = form["canonical_url"] or f"https://{form['hostname']}"
     # Theme-switch hook: enqueue pending renditions for any
     # (width, format) the new theme wants but doesn't have, and
     # delete rendition rows + files for widths the new theme
     # no longer wants. Original is untouched.
     if theme_value != site.theme:
         _sync_renditions_for_theme(db, site_id=site.id, new_theme_slug=theme_value, app=current_app)
-    site.theme = theme_value
-    site.home_page_id = home_page_value
-    site.default_featured_image_id = default_featured_image_value
+    values = form | {
+        "canonical_url": form["canonical_url"] or f"https://{form['hostname']}",
+        "theme": theme_value,
+        "home_page_id": home_page_value,
+        "default_featured_image_id": default_featured_image_value,
+    }
+    for name in editable:
+        setattr(site, name, values[name])
     # Sync the page-slug → / redirect inside the same
     # transaction so a half-applied state (site updated but
     # redirect stale) can never be observed.
     _sync_home_page_redirect(db, site.id, old_home_page_id, home_page_value)
 
     # Apply validated plugin-settings changes (diff-only: only mutate
-    # keys that actually changed, leave unregistered stale keys alone).
+    # keys that actually changed, leave the other keys alone).
     if submitted_settings:
-        new_extra = dict(site.extra_settings or {})
-        for key, value in submitted_settings.items():
-            new_extra[key] = value
-        site.extra_settings = new_extra
+        site.extra_settings = dict(site.extra_settings or {}) | submitted_settings
 
+    slug = site.slug
     db.commit()
-    flash(f"Site '{form['slug']}' updated.", "success")
+    # A home page chosen here resolves the welcome notice.
+    invalidate_admin_notices(site)
+    flash(f"Site '{slug}' updated.", "success")
 
+    if "site_slug" in (request.view_args or {}):
+        return redirect(url_for("site_admin.site_dashboard", site_slug=slug))
     return redirect(url_for("site_admin.list_sites"))
 
 
@@ -721,6 +714,8 @@ def edit_site_current(site_slug: str) -> ResponseReturnValue:
 
     `resolve_site_or_abort` both authenticates membership and sets
     `g.current_site` so the admin chrome shows the correct site name.
+    Site admins and the owner may edit; `_render_edit_form` limits them
+    to the fields they are allowed to change.
     The form posts back to this same slug-keyed URL so browser history
     and htmx `hx-push-url` both stay coherent.
 
@@ -734,7 +729,8 @@ def edit_site_current(site_slug: str) -> ResponseReturnValue:
     identity map so POST mutations are committed correctly.
     """
     with SessionLocal() as db:
-        resolve_site_or_abort(db, site_slug)
+        lock_editor_write(db)
+        require_role("admin", resolve_site_or_abort(db, site_slug).id)
         # Re-fetch into the active session so POST mutations are tracked.
         # The value returned by resolve_site_or_abort is expunged (detached);
         # writing to it and calling db.commit() would silently drop the changes.

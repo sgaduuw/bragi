@@ -34,7 +34,7 @@ def is_boosted() -> bool:
 def wants_partial() -> bool:
     """Return True when a view should return its htmx partial fragment.
 
-    True for genuine in-page htmx swaps (filter, paginate, inline edit,
+    True for genuine in-page htmx swaps (filter, paginate,
     bulk re-render); False for a boosted full-page navigation, even
     though both send `HX-Request: true`. Use this, not `is_htmx()`, at
     the partial-vs-full-page fork in any view a boosted rail link can

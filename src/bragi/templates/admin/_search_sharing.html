@@ -1,0 +1,10 @@
+{# Search and social fields with their preview, folded until they matter: a
+   field is set, something is wrong, or the author asked for a preview. #}
+{% set previewing = request.form.get('_metadata_preview') == '1' %}
+<details id="search-sharing" class="editor-section"
+         {%- if previewing or metadata_error or form.get('meta_title') or form.get('meta_description')
+             or form.get('canonical_url') or form.get('noindex') == '1' %} open{% endif %}>
+  <summary>Search and sharing</summary>
+  {% include "admin/_metadata_fields.html" %}
+  {% include "admin/_metadata_preview.html" %}
+</details>

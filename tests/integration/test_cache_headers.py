@@ -87,8 +87,7 @@ def test_post_response_has_cache_control_and_validators(delivery_app: Flask) -> 
     assert resp.status_code == 200
     assert resp.headers["Cache-Control"] == "public, max-age=60, s-maxage=300"
     assert resp.headers["ETag"].startswith('W/"')
-    assert "Last-Modified" in resp.headers
-    assert "GMT" in resp.headers["Last-Modified"]
+    assert "Last-Modified" not in resp.headers
 
 
 def test_post_revalidation_returns_304(delivery_app: Flask) -> None:
@@ -129,9 +128,8 @@ def test_site_change_busts_post_conditional_get(
 ) -> None:
     """A site edit must change the post's ETag so a stale conditional GET no
     longer 304s. Regression for 1.53.0: a site setting (show_author_bio)
-    changed the rendered body but not the post validator (which folded in only
-    the post's own updated_at), so browsers/proxies kept a stale render behind
-    If-None-Match until the post itself was re-saved."""
+    changed the rendered body but not the ETag, so browsers/proxies kept a stale
+    render behind If-None-Match until the post itself was re-saved."""
     from sqlalchemy import select
 
     client = delivery_app.test_client()
@@ -139,9 +137,7 @@ def test_site_change_busts_post_conditional_get(
 
     with db_session_factory() as db:
         site = db.execute(select(Site).where(Site.slug == "blog")).scalar_one()
-        # Explicit set (wins over the onupdate) so the bump is unambiguously
-        # newer than the post's own updated_at, exercising the max() fold.
-        site.updated_at = datetime(2027, 1, 1)
+        site.title = "Renamed"
         db.commit()
 
     revalidate = client.get(
@@ -155,7 +151,7 @@ def test_site_change_busts_post_conditional_get(
 def test_site_change_busts_page_conditional_get(
     delivery_app: Flask, db_session_factory: sessionmaker[Session]
 ) -> None:
-    """Same fold on the static-page validator (a second wiring site)."""
+    """The same for a static page."""
     from sqlalchemy import select
 
     client = delivery_app.test_client()
@@ -163,7 +159,7 @@ def test_site_change_busts_page_conditional_get(
 
     with db_session_factory() as db:
         site = db.execute(select(Site).where(Site.slug == "blog")).scalar_one()
-        site.updated_at = datetime(2027, 1, 1)
+        site.title = "Renamed"
         db.commit()
 
     revalidate = client.get(
@@ -177,8 +173,8 @@ def test_site_change_busts_page_conditional_get(
 def test_site_change_busts_static_home_conditional_get(
     delivery_app: Flask, db_session_factory: sessionmaker[Session]
 ) -> None:
-    """The STATIC home page (`/`) renders via a separate path (resolve_home)
-    that also folds the site mtime. Home is the most-visited URL, so a site
+    """The STATIC home page (`/`) renders via a separate path (resolve_home).
+    Home is the most-visited URL, so a site
     change must not pin it behind a 304."""
     from sqlalchemy import select
 
@@ -193,7 +189,7 @@ def test_site_change_busts_static_home_conditional_get(
 
     with db_session_factory() as db:
         site = db.execute(select(Site).where(Site.slug == "blog")).scalar_one()
-        site.updated_at = datetime(2027, 1, 1)
+        site.title = "Renamed"
         db.commit()
 
     revalidate = client.get("/", headers={"Host": "blog.example.com", "If-None-Match": old_etag})
@@ -201,10 +197,128 @@ def test_site_change_busts_static_home_conditional_get(
     assert revalidate.headers["ETag"] != old_etag
 
 
+HTML_PATHS = ["/", "/about/", "/bio/", "/posts/", "/posts/hello/"] + [
+    f"/posts/archive/{rest}" for rest in ("", "2026/", "2026/05/")
+]
+
+
+@pytest.fixture
+def every_kind(delivery_app: Flask, db_session: Session) -> Flask:
+    """A static home page, a profile page and an owner who wrote nothing."""
+    from sqlalchemy import select
+
+    author = db_session.scalars(select(User)).one()
+    owner = User(email="owner@example.com", display_name="Owner", is_active=True)
+    db_session.add(owner)
+    db_session.flush()
+    site = db_session.scalars(select(Site)).one()
+    pages = [
+        Page(
+            site_id=site.id,
+            author_id=author.id,
+            slug=slug,
+            title=slug,
+            kind=kind,
+            status="published",
+        )
+        for slug, kind in (("home", "static"), ("bio", "profile"))
+    ]
+    db_session.add_all(pages)
+    db_session.flush()
+    site.home_page_id, site.owner_user_id = pages[0].id, owner.id
+    db_session.commit()
+    return delivery_app
+
+
+@pytest.mark.parametrize("path", HTML_PATHS)
+def test_new_profile_links_reach_cached_pages(
+    every_kind: Flask, db_session_factory: sessionmaker[Session], path: str
+) -> None:
+    """The footer links come from the site owner, not from the page or its author."""
+    from sqlalchemy import select
+
+    client = every_kind.test_client()
+    host = {"Host": "blog.example.com"}
+    first = client.get(path, headers=host)
+    assert first.status_code == 200
+    cached = {**host, "If-None-Match": first.headers["ETag"]}
+    assert client.get(path, headers=cached).status_code == 304
+    with db_session_factory() as db:
+        owner = db.scalars(select(User).where(User.email == "owner@example.com")).one()
+        owner.profile_links = [{"label": "GitHub", "url": "https://github.com/new-link"}]
+        db.commit()
+    again = client.get(path, headers=cached)
+    assert again.status_code == 200
+    assert "https://github.com/new-link" in again.text
+
+
+@pytest.mark.parametrize("path", HTML_PATHS)
+def test_edited_content_reaches_cached_pages(
+    every_kind: Flask, db_session_factory: sessionmaker[Session], path: str
+) -> None:
+    from sqlalchemy import select
+
+    client = every_kind.test_client()
+    host = {"Host": "blog.example.com"}
+    cached = {**host, "If-None-Match": client.get(path, headers=host).headers["ETag"]}
+    with db_session_factory() as db:
+        for item in [*db.scalars(select(Page)), *db.scalars(select(Post))]:
+            item.title += " edited"
+        db.commit()
+    assert client.get(path, headers=cached).status_code == 200
+
+
+@pytest.mark.parametrize("path", HTML_PATHS)
+def test_a_304_repeats_the_cache_policy(every_kind: Flask, path: str) -> None:
+    client = every_kind.test_client()
+    host = {"Host": "blog.example.com"}
+    first = client.get(path, headers=host)
+    again = client.get(path, headers={**host, "If-None-Match": first.headers["ETag"]})
+    assert again.status_code == 304
+    assert again.headers["Cache-Control"] == first.headers["Cache-Control"]
+
+
+@pytest.mark.parametrize("change", ["html", "nav"])
+def test_changes_outside_the_page_date_reach_cached_pages(
+    every_kind: Flask, db_session_factory: sessionmaker[Session], change: str
+) -> None:
+    """A migration rewrites stored HTML without a new date; the menu is other pages."""
+    from sqlalchemy import select, text
+
+    client = every_kind.test_client()
+    host = {"Host": "blog.example.com"}
+    cached = {**host, "If-None-Match": client.get("/about/", headers=host).headers["ETag"]}
+    with db_session_factory() as db:
+        if change == "html":
+            db.execute(text("UPDATE pages SET body_html = '<h2>x</h2>' WHERE slug = 'about'"))
+        else:
+            db.scalars(select(Page).where(Page.slug == "bio")).one().title = "New menu name"
+        db.commit()
+    assert client.get("/about/", headers=cached).status_code == 200
+
+
+@pytest.mark.parametrize("path", HTML_PATHS)
+@pytest.mark.parametrize("own", [True, False])
+def test_if_match_gets_the_page(every_kind: Flask, path: str, own: bool) -> None:
+    """A 412 would carry the page's cache policy and end up in shared caches."""
+    client = every_kind.test_client()
+    host = {"Host": "blog.example.com"}
+    etag = client.get(path, headers=host).headers["ETag"] if own else '"nope"'
+    assert client.get(path, headers={**host, "If-Match": etag}).status_code == 200
+
+
+@pytest.mark.parametrize("path", HTML_PATHS)
+def test_a_date_alone_never_gets_a_304(every_kind: Flask, path: str) -> None:
+    client = every_kind.test_client()
+    host = {"Host": "blog.example.com"}
+    dated = {**host, "If-Modified-Since": "Fri, 01 Jan 2100 00:00:00 GMT"}
+    assert client.get(path, headers=dated).status_code == 200
+
+
 def test_site_change_busts_archive_conditional_get(
     delivery_app: Flask, db_session_factory: sessionmaker[Session]
 ) -> None:
-    """Archive pages render site chrome and now fold the site mtime too."""
+    """Archive pages show the site title too."""
     from sqlalchemy import select
 
     client = delivery_app.test_client()
@@ -212,7 +326,7 @@ def test_site_change_busts_archive_conditional_get(
 
     with db_session_factory() as db:
         site = db.execute(select(Site).where(Site.slug == "blog")).scalar_one()
-        site.updated_at = datetime(2027, 1, 1)
+        site.title = "Renamed"
         db.commit()
 
     revalidate = client.get(

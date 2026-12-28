@@ -1,0 +1,15 @@
+{# Links to the previous and next page of a list, keeping filter and search.
+
+   Parameters: endpoint and optionally previous and next (link texts) through
+   `with` on include; from the view's context page, pages, query and status. #}
+{% if pages > 1 %}
+<nav class="pager" aria-label="Pages">
+  {% if page > 1 %}
+  <a class="btn secondary" href="{{ url_for(endpoint, status=status or none, q=query or none, page=page - 1) }}">{{ previous or 'Previous' }}</a>
+  {% endif %}
+  <span>Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}
+  <a class="btn secondary" href="{{ url_for(endpoint, status=status or none, q=query or none, page=page + 1) }}">{{ next or 'Next' }}</a>
+  {% endif %}
+</nav>
+{% endif %}

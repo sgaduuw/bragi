@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from authlib.integrations.flask_client import OAuth
+from flask import Flask
 
 from bragi.api import ExternalUser
 from bragi.settings import settings
@@ -20,6 +21,11 @@ from bragi.settings import settings
 # `build_github_client` time).
 _oauth = OAuth()
 _REGISTERED = False
+
+
+def init_oauth(app: Flask) -> None:
+    """Bind Authlib to the admin app; without this it refuses to build a client."""
+    _oauth.init_app(app)
 
 
 def build_github_client() -> Any:
@@ -40,39 +46,31 @@ def build_github_client() -> Any:
             access_token_url="https://github.com/login/oauth/access_token",
             authorize_url="https://github.com/login/oauth/authorize",
             api_base_url="https://api.github.com/",
-            client_kwargs={"scope": "read:user user:email"},
+            # No scope: the public profile has all we need. The timeout is in
+            # seconds; without one a stalled GitHub would hold the worker.
+            client_kwargs={"default_timeout": 5},
         )
         _REGISTERED = True
     return _oauth.github
 
 
 def fetch_user_info(token: dict[str, Any]) -> ExternalUser:
-    """Use the access token to fetch /user (and /user/emails if the
-    public email is None) and return an `ExternalUser`."""
+    """Use the access token to fetch /user and return an `ExternalUser`.
+
+    Raises `RequestException` or `ValueError` when GitHub does not
+    answer with a profile.
+    """
     client = build_github_client()
     profile_resp = client.get("user", token=token)
+    profile_resp.raise_for_status()
     profile = profile_resp.json()
-    email: str | None = profile.get("email")
-    if email is None:
-        # GitHub returns null when the user keeps email private,
-        # but the user:email scope unlocks /user/emails which
-        # always lists at least the primary one.
-        emails_resp = client.get("user/emails", token=token)
-        emails: list[dict[str, Any]] = emails_resp.json()
-        for entry in emails:
-            if entry.get("primary") and entry.get("verified"):
-                email = entry.get("email")
-                break
-        if email is None:
-            for entry in emails:
-                if entry.get("verified"):
-                    email = entry.get("email")
-                    break
+    if not isinstance(profile, dict) or "id" not in profile:
+        raise ValueError("GitHub did not return a user profile")
     return ExternalUser(
         provider="github",
         provider_user_id=str(profile["id"]),
         provider_username=profile.get("login") or "",
-        email=email,
+        email=profile.get("email"),
         avatar_url=profile.get("avatar_url"),
         raw=profile,
     )

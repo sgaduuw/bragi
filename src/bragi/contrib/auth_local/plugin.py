@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import logging
+from urllib.parse import unquote, urlsplit
 
 import click
-from flask import Blueprint, Flask, redirect, request, session, url_for
+from flask import Blueprint, Flask, current_app, redirect, request, session, url_for
 from flask.typing import ResponseReturnValue
 
 from bragi.api import AuthMethodSpec, hookimpl
 from bragi.contrib.auth_local.cli import user_group
 from bragi.contrib.auth_local.views import bp as auth_local_bp
 from bragi.contrib.auth_local.views import login as login_view
-from bragi.core.htmx import is_htmx
+from bragi.core.htmx import is_htmx, wants_partial
 from bragi.core.security import current_user
 from bragi.settings import settings
 
@@ -33,6 +34,29 @@ def _auth_redirect(target: str) -> ResponseReturnValue:
     if is_htmx():
         return "", 204, {"HX-Redirect": target}
     return redirect(target)
+
+
+def _return_path() -> str:
+    """Where to go after signing in: a page the browser can open.
+
+    A page visit returns to its own address. A form or an in-page htmx
+    request can't: most form routes only accept a POST, and an in-page
+    request answers with a fragment. Those return to the page they were
+    sent from, or to the dashboard when that page is unknown, or was
+    itself the answer to a POST.
+    """
+    if request.method == "GET" and not wants_partial():
+        # Not `full_path`: that raises on a query that isn't UTF-8.
+        query = request.query_string.decode(errors="replace")
+        return f"{request.path}?{query}" if query else request.path
+    try:
+        page = urlsplit(request.referrer or "")
+    except ValueError:
+        return "/"
+    can_open = current_app.url_map.bind("").test(unquote(page.path), method="GET")
+    if page.netloc != request.host or not can_open:
+        return "/"
+    return page._replace(scheme="", netloc="").geturl() or "/"
 
 
 # Endpoints that anonymous users may hit without being redirected
@@ -75,12 +99,11 @@ MUST_CHANGE_ALLOWED_ENDPOINTS: frozenset[str] = frozenset(
 def _require_authentication() -> ResponseReturnValue | None:
     """before_request guard on the admin app.
 
-    Redirects anonymous users to /auth/login, preserving the
-    originally-requested path via ?next= so login can bounce them
-    back. Logged-in users pass through; the route or its 404
-    handler then runs. Users with a must-change flag are funnelled
-    to /auth/change-password and only let off that page once
-    they've rotated.
+    Redirects anonymous users to /auth/login, with the page to
+    return to as ?next= (see `_return_path`). Logged-in users pass
+    through; the route or its 404 handler then runs. Users with a
+    must-change flag are funnelled to /auth/change-password and only
+    let off that page once they've rotated.
     """
     if request.endpoint in PUBLIC_ENDPOINTS:
         return None
@@ -91,7 +114,7 @@ def _require_authentication() -> ResponseReturnValue | None:
     # still resolve through the same call (current_user reads
     # `session["user_id"]` when no g cache exists).
     if current_user() is None:
-        return _auth_redirect(url_for("auth_local.login", next=request.path))
+        return _auth_redirect(url_for("auth_local.login", next=_return_path()))
     if session.get("must_change_password"):
         if request.endpoint in MUST_CHANGE_ALLOWED_ENDPOINTS:
             return None

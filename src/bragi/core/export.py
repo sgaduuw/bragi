@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from datetime import UTC
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -132,7 +133,7 @@ def export_site(db: Session, site: Site, output_dir: Path) -> ExportResult:
     # Aliases live in the redirects table, not in post frontmatter,
     # so the per-post `aliases:` list has to be re-derived from
     # the redirect target path.
-    aliases_by_target = _aliases_by_target(redirects)
+    aliases_by_target = _aliases_by_target(redirects, {f"/posts/{p.slug}/" for p in posts})
     # OG image storage_keys are referenced by id; the frontmatter
     # carries the key (stable across exports) rather than the FK
     # (a synthetic int that's meaningless after re-import).
@@ -164,13 +165,18 @@ def export_site(db: Session, site: Site, output_dir: Path) -> ExportResult:
     )
 
 
-def _aliases_by_target(redirects: list[Redirect]) -> dict[str, list[str]]:
-    """Group EXACT 301 redirects by target so each post can list its aliases."""
+def _aliases_by_target(redirects: list[Redirect], addresses: set[str]) -> dict[str, list[str]]:
+    """Group EXACT 301 redirects by target so each post can list its aliases.
+
+    A target is a URL, so unless it is one of the posts' `addresses` as it
+    stands, it may be the percent-encoded form of one.
+    """
     grouped: dict[str, list[str]] = {}
     for r in redirects:
         if r.status_code != 301 or r.match_type != "exact":
             continue
-        grouped.setdefault(r.target, []).append(r.source_path)
+        target = r.target if r.target in addresses else unquote(r.target)
+        grouped.setdefault(target, []).append(r.source_path)
     for paths in grouped.values():
         paths.sort()
     return grouped

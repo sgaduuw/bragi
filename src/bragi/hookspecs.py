@@ -24,6 +24,7 @@ from flask import Blueprint, Flask
 
 from bragi.api import (
     AdminNotice,
+    AdminTask,
     AnalyticsEvent,
     AuthMethodSpec,
     ContentTypeSpec,
@@ -222,9 +223,9 @@ def resolve_redirect(site: Any, path: str) -> RedirectTarget | None:
 def resolve_home(site: Any) -> Any:
     """Resolve the response for the site's `/` landing page.
 
-    Returns a fully-formed Flask `Response` (with cache validators
-    already attached), or `None` to defer to the next impl. First
-    non-None result wins.
+    Returns a fully-formed Flask `Response`, or `None` to defer to
+    the next impl. First non-None result wins. For an HTML page, the
+    delivery app adds the `ETag` and answers conditional requests.
 
     The `bragi.contrib.page` plugin's tryfirst impl returns a
     rendered static homepage when `Site.home_page_id` is set; the
@@ -313,7 +314,7 @@ def admin_notices(site: Any) -> list[AdminNotice]:
 
     Called by the admin chrome to render per-site notices on:
     - the per-site dashboard (full cards),
-    - the global admin index (aggregated counts per site),
+    - the list of sites (aggregated counts per site),
     - the sticky notice rail on per-site admin pages
       (``action_required`` + ``status`` only).
 
@@ -323,6 +324,18 @@ def admin_notices(site: Any) -> list[AdminNotice]:
     Return an empty list (NOT ``None``) when nothing's pressing.
 
     Stability: covered by bragi's two-step deprecation policy.
+    """
+    ...
+
+
+@hookspec
+def admin_tasks(site: Any, session: Any) -> list[AdminTask]:
+    """Return the work waiting on this site, for its dashboard.
+
+    Called on every view of the dashboard, uncached, so keep it to a
+    cheap count. Query through the supplied `session` and do not write.
+    A plugin that raises is logged and left out. Hook wrappers are not
+    supported: each plugin is called on its own.
     """
     ...
 
@@ -465,6 +478,9 @@ def register_site_setting() -> SiteSetting | None:
         @hookimpl(specname="register_site_setting")
         def _register_pinned_autoadvance() -> SiteSetting:
             return SiteSetting(...)
+
+    Only superusers see and change a setting, unless it is declared
+    with `site_admin_can_edit=True`.
 
     Return `None` to opt out at runtime (e.g., the plugin loads
     but the operator hasn't configured a prerequisite).

@@ -6,6 +6,104 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.56.0] - 2026-12-28
+
+### Added
+- The Posts list has filters by status and for staged edits, a search on title and slug, and pages of 50 posts. Each filter shows how many posts it holds.
+- The Pages list shows pages as a tree, in the order of the site's menu, with each page's address, and marks the home page, the blog index and pages hidden from the menu. It has the same filters and search as the Posts list.
+- The Tags, Redirects and 404s lists have a search, and Tags and Redirects have filters: unused tags, and redirects added by hand, made automatically, imported or switched off.
+- The Media, Datasets and Webmentions lists have a search. Media has filters for images, images without alt text and other files. Webmentions opens on what still needs a decision, has filters for approved, rejected and failed mentions, shows the text of each mention, and can approve or reject several at once.
+- The site dashboard shows what is unfinished and what is waiting: drafts and staged edits, with the last edited first (authors see only their own drafts), and the number of open 404s, webmentions to review and images without alt text. It has buttons for a new post and for viewing the site.
+- Plugin API: the `admin_tasks` hook and `AdminTask` add a count of waiting work to the site dashboard.
+- Site admins and owners can open **Site settings** for their own site and change the title, locale, timezone, theme, home page, default featured image, feed limit, posts per page, related posts, author bio and carousel timing. Slug, hostname, canonical URL, aliases, the tag URL segment, the IndexNow key, activating a site and rebuilding excerpts stay with superusers.
+- Plugin API: `SiteSetting.site_admin_can_edit` opens a plugin's setting to site admins. It is off by default, so existing plugin settings stay superuser-only.
+- The post and page editors link to **Revisions**, which previously could only be reached by typing the address.
+- `NavItem.permission` accepts the site roles `"author"`, `"editor"` and `"admin"`, and `AdminNotice` has a matching `cta_permission`, so plugins can hide links from people who cannot open them.
+- Posts list their tags, and the blog index links to the archive, so readers and search engines can reach the tag and archive pages.
+- Tag and archive pages have a canonical URL, a meta description and Open Graph / Twitter Card tags, and are listed in `sitemap.xml`. Tag pages and archives without published posts are marked noindex and left out. Internal tags imported from Ghost (`#name`) are not shown on posts, and their pages are noindex.
+- Themes that override `delivery/post.html` or `delivery/post_index.html` need to add these links themselves, from `tag_links` (label and address pairs) and `archive_url`.
+
+### Changed
+- Plugin API: `OAuthProviderSpec` has an optional `link_endpoint`, a POST endpoint that links an account to the signed-in user. The Connections page shows a Link button only for providers that set it, and no longer uses `login_endpoint` with `mode=link`.
+- Titles, slugs and statuses are no longer edited inside the Posts list; open the post instead. Pinning, revisions, deleting and a new "View on site" link moved to a menu on each row, and afterwards you return to the same filter, search and page. Selecting posts for deletion covers the page you are on.
+- Authors can open and pin only their own posts from the Posts list, and no longer see buttons that refuse them.
+- Titles, slugs, parents, statuses and menu positions are no longer edited inside the Pages list; open the page instead. Hiding a page from the menu, revisions, deleting and a new "View on site" link moved to a menu on each row, and afterwards you return to the same filter and search. Authors no longer see links and buttons in this list that refuse them.
+- The post and page editors have a new layout: the save buttons, the status and a menu with revisions and backlinks stay in view at the top, the text takes the wide column, and the publishing settings sit beside it. Search and sharing fields fold away with their preview until one is set. A post's publication time shows only for the status Scheduled.
+- The parent page list in the page editor shows the page tree instead of page ids. "Static page" and "Post index" are now called "Normal page" and "Blog index", as in the Pages list.
+- Tags moved to the Write section of the admin menu, below Pages.
+- The row buttons in the Tags, Redirects and 404s lists moved to a menu on each row, and afterwards you return to the same filter, search and page. In the 404s list the suggested address is a link that fills in the redirect, and **Ignore** now asks for confirmation. Its Refresh button is gone; reload the page instead. Authors no longer see links and buttons in the Redirects list that refuse them.
+- The buttons in the Media, Datasets and Webmentions lists moved to a menu on each row, and after deleting, approving or rejecting you return to the same filter, search and page. The buttons for resized images are in an **Image sizes** menu, and their counts show only when some are waiting or failed. Alt text can still be filled in from the list, under **Without alt text**. The Refresh button of Datasets is gone; reload the page instead. Authors no longer see buttons in these lists that refuse them.
+- The Webmentions list says when a mention is not about a post, because such a mention is not shown on the site.
+- The dashboards no longer repeat the menu as a grid of sections. The admin's front page is now the list of sites. If you are not a superuser and have only one site, it is that site's dashboard. The list says which sites need attention, and its buttons moved to a menu on each row with a new "View site" link. The bragi version moved to the account menu.
+- The bar with urgent notices no longer appears on the dashboard, which already shows those notices in full.
+- **Browser recovery** moved from the top to the bottom of the admin pages.
+- The admin's standard buttons are blue instead of dark, and its secondary buttons white with a border instead of grey.
+- Unlisted posts are marked noindex, so a search engine that finds the link does not list them. Making a published post Unlisted now sends an IndexNow ping, so engines that already list it notice.
+- A `#` heading in a post, page or profile biography is shown as a second-level heading, because the title is already the page's first-level one. It now also appears in the table of contents. `##` and deeper stay as they are. A migration converts existing content; the Markdown itself is not changed. A live post or page that has a working copy is converted when it is next saved in the editor or the copy is promoted.
+- The minimal and serif themes show the site owner's profile links (`rel="me"`) in the footer, like the default theme.
+- Posts per page, related posts, the carousel timing and the feed limit accept at most 1000 (0 still lists every post in the feed). Much larger numbers could make pages fail with a server error. A higher stored value keeps working, but has to be lowered the next time the settings are saved.
+- Saving Site settings from a site's own menu returns to that site instead of the list of all sites.
+- Theme overrides of delivery templates should write dates as `{{ post.published_at | utc_iso }}` instead of calling `.isoformat()`, which leaves out the timezone.
+- Plugin authors: bragi now adds the `ETag` to HTML pages itself, so plugins no longer have to. The helpers `etag_for`, `maybe_304`, `attach_validators` and `fold_site_mtime` in `bragi.core.cache`, and `author_profile_url_for` in `bragi.core.url`, are gone. They were never part of the plugin API, but a plugin that imports them when it loads stops bragi from starting. Remove those imports before upgrading.
+- Plugin API: `SearchHit` has an optional `url`, which the search view fills in from the content type. Search backends leave it unset; theme overrides of `delivery/_search_results.html` should link to `hit.url` instead of building an address from the slug.
+
+### Fixed
+- The admin menu matches the page after you leave a site through **Sites**, **All sessions** or **Audit log**, or enter one through **Sites**. It kept showing the menu of the page you came from.
+- The Snooze and dismiss buttons on dashboard notices work. They were always refused, because they did not send the form token. Authors, who cannot use them, no longer see them.
+- Security: a tag name could contain script that ran in the browser of an editor who deleted or merged that tag. Anyone who can write a post can name a tag. The name of an API token had the same flaw on its owner's own page. Names with an apostrophe also skipped the confirmation, as did email addresses with one in the Team list.
+- Security: the name of an imported image could contain script that ran in the editor when you picked that image as the featured image.
+- Approving a webmention that was rejected before works. It said "approved", but the mention did not appear under the post and could not be approved again. A mention whose link was never verified cannot be approved.
+- Posts and pages imported from WordPress with a non-ASCII slug (`caf%c3%a9`) can be opened at their own address. They gave a 404, also from the blog index, the feed and the sitemap. The importer now stores such slugs and old permalinks decoded (`café`), and a migration converts existing ones. Their feed entries get a new id, so feed readers may show them once more. The importer and the migration leave a slug encoded when its decoded form is already taken, and the importer warns about it: change the encoded slug in the editor to make that item reachable. The migration also leaves an item with a working copy alone: change the slug in the working copy and promote it.
+- `[text](post:<slug>)` and `[text](page:<slug>)` links find slugs with non-ASCII characters.
+- The Tags list and the analytics pages no longer link to the public site when the site is inactive. Analytics also no longer links to the admin's own address when a site has no canonical URL.
+- Returning to a new or edited page with the browser's Back button shows the fields of the kind you had chosen. The resume fields stayed hidden and were left out when saving.
+- Saving a page whose parent is archived no longer moves the page to the top level.
+- Notices in the editors, such as the one before replacing the blog index, stand out from the form.
+- The post and page editors refuse a status that does not exist instead of saving it.
+- Incoming webmentions are attached to posts with a non-ASCII slug.
+- **Sign in with GitHub** works. Before, the button and the **Link** button in Connections always gave a server error. Only a GitHub account that a user linked from Connections can sign in, and only while that user is active. Signing in never creates a user. bragi no longer asks GitHub for your email addresses.
+- Cancelling on GitHub, or GitHub not answering, returns to the login page or Connections with a message.
+- Signing in no longer inherits a forced password change from the user who was signed in before in the same browser.
+- After your session expires, signing in again returns you to the page you were on, with its filters, or to the dashboard when that page can't be reopened. Before, pressing a button or submitting a form ended on "Method not allowed", or on a piece of a page. The action itself is not carried out, so repeat it.
+- The Pages list no longer shows its selection checkboxes before you press **Select** when opened from the menu.
+- A post or page with a working copy now says so: its editor and its row in the list link to the copy, and the staging button reads "Replace working copy with these edits" and asks first. Before, staging again silently discarded the edits already staged.
+- The admin menu and notices no longer link people to pages that refuse them. Site settings shows only for site admins and up; Tags, 404s and Import only for editors and up; notices keep their text but drop the link.
+- Superusers see deactivated sites in the Sites list again, so a site can be reactivated.
+- Search results link to the real address of each post and page. They pointed at `/posts/<slug>/` and `/pages/<slug>/`, which returned 404 for pages, for blogs at another address, and for dated permalinks.
+- The search page shows the site's header, navigation, footer and language like every other page, and is marked noindex.
+- `sitemap.xml` leaves out posts and pages that are marked noindex or name another page as canonical, and lists the address the page itself declares. Imported posts that still name an old address as canonical therefore drop out; clear the canonical URL field to list them again. A site without a canonical URL gets an empty sitemap instead of invalid relative addresses.
+- IndexNow no longer submits posts and pages that are marked noindex or name another page as canonical. Marking a published item noindex, pointing it at another page, undoing either, or unpublishing it still sends a ping so search engines notice, unless that save skips the redirect.
+- A canonical URL override that is only another spelling of the page's own address (letter case, `:443`, a missing trailing slash, credentials) now shows as that address in the page head, instead of exactly as typed.
+- Saving a post keeps imported tags whose address differs from their name. The editor replaced them with a new tag, or dropped names without Latin letters.
+- Redirect chains and loops are recognised through addresses with encoded characters.
+- Tag addresses are percent-encoded, so tags imported from WordPress with non-Latin names no longer return 404.
+- The "Tag URL segment" setting ignores `archive` and `page`, which clash with the archive and pagination, and uses `tag` instead. A site using either will see its tag pages move to `tag`, without redirects.
+- Archive links work when the page is opened without a trailing slash.
+- IndexNow submits the home page as `/` instead of its slug address, which only redirects.
+- Dates in post and page structured data, `article:*` tags and `<time>` elements state their timezone (UTC). Without it, Google assumed its own.
+- Post structured data includes the social image, and links the author to their profile page when they have one.
+- Résumé structured data uses types that exist. Each job has its role and dates, so past employers no longer read as current ones; degrees, which were attached in an invalid place, are left out.
+- Posts no longer link the author to a profile page that is offline because a parent page is a draft. Cached posts are refreshed when the author's name, bio or profile page changes.
+- Two published top-level pages that already share a slug no longer make that address fail with a server error; the older page is shown.
+- The author link on posts goes straight to `/` when the author's profile page is the home page, instead of through a redirect.
+- Later pages of the blog index have their own title ("Writing, page 2") instead of repeating the first page's.
+- Profile pages are described to search engines as a `ProfilePage`, and the home page names the site with `WebSite` data. Theme overrides of `delivery/page.html`, `post_index.html`, `profile.html` or `resume.html` can add the latter by including `delivery/_website_jsonld.html` in their `jsonld` block. In `delivery/profile.html`, `profile_jsonld` is now the `ProfilePage`; the person is under `mainEntity`.
+- The profile links in the footer no longer carry `sameAs` markup, which had no effect there. `rel="me"` stays.
+- A slug that is already taken now gives a message instead of a server error when you create or save a post, promote a working copy, restore a revision, or move a page to another parent. Nothing is changed, and what you typed is kept. Before, promoting, restoring or moving could also leave two top-level pages with the same address, which then failed with a server error for visitors when both were published. If a site already has such a pair, change the slug of one of them.
+- Restoring a revision renders its Markdown again instead of reusing the HTML from when it was saved.
+- Unpublishing a post or page, or unlisting a post, and changing its address in the same save sends the IndexNow ping for the address search engines know, not the new one.
+- Browsers and caches that check whether their copy of a page is current now always get the right answer. The `ETag` is now computed from the rendered page, so every change to it counts. Before, a cached page could stay outdated after a post was removed from the blog index or an archive, the menu or the site owner's profile links changed, or an upgrade changed the HTML. HTML pages no longer send `Last-Modified`, and a client that only sends the date of its copy gets the full page.
+- Restoring a revision whose featured image was deleted works again. The image is left out, and a message says so. Before, it failed with a server error.
+- Restoring a revision that moves a page back to an earlier parent redirects the address the page leaves, like any other move.
+- Old addresses lead to the current one again after a change is undone, for example a slug, parent or post index changed and changed back. Redirects now stop at the first address that serves content. Before, visitors got a server error or ended up on the wrong page. This also applies to redirects that already exist.
+- Making an older page the post index while a newer page holds that role works. Before, it failed with a server error.
+- Promoting a page's working copy is refused with a message when the site already has another post index, or when the chosen parent has since moved below the page. Before, the first failed with a server error and the second made the two pages each other's parent.
+- Site settings keeps showing the site's aliases, and what you typed in plugin settings, when a save is refused. Before, the page said there were no aliases, and a taken slug or hostname reset the plugin settings.
+
+### Security
+- Require Authlib 1.9.1 or newer, which fixes several flaws in signature and token checks. bragi uses Authlib only for signing in with GitHub, which does not use the affected parts.
+- A crafted link can no longer use a redirect rule to send visitors to another site. Before, a prefix rule to `/` allowed this, for example `/blog//evil.example/`; making the post index the home page creates such a rule. So did old rules to another host without a slash after its name. These links now give a 404. Some of them also caused a server error. Active redirects now need a target that is a path starting with a single `/`, or an address starting with `http://` or `https://` in lowercase. Versions before 1.12.0 accepted other targets, such as `//host/`, `HTTPS://host/`, `mailto:` addresses, paths without a leading slash and paths with a backslash. Those redirects now give a 404; change them to a path on the site.
+
 ## [1.55.0] - 2026-12-08
 
 This release requires Pillow 13. AVIF renditions are now encoded by Pillow

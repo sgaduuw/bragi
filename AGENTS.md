@@ -146,19 +146,6 @@ view must render the whole page for htmx to select out of it.
 genuine in-page swaps. Getting this wrong returns a fragment where a
 page was needed.
 
-**Inline-edit cells come in two shapes, and the control type picks
-the shape.** A `<select>` must be always-live and save on `change`:
-it does not trigger implicit submission on Enter and the open
-dropdown swallows Escape, so an Enter-to-save select silently cannot
-save. A free-text `<input>` uses the double-click editor, and its
-`hx-trigger="dblclick, keyup[key=='Enter']"` must be wrapped in
-`{% if mode != 'edit' %}`, or Enter fires both the save and a
-re-render that races it and wins, so the cell reverts.
-
-Note that both of those bugs shipped, and neither reproduces on
-`make dev`: the dev server is single-threaded and serialises
-requests that gunicorn runs concurrently.
-
 ## Markdown extensions
 
 - **A fence-renderer override must wrap and delegate, never

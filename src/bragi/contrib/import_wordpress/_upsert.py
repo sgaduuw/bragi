@@ -16,15 +16,17 @@ plain dicts pulled from `loader.load_export`.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
+from urllib.parse import unquote
 
 from sqlalchemy import select
 
 from bragi.core.models.page import Page, PageStatus
 from bragi.core.models.post import Post, PostStatus
-from bragi.core.models.redirect import Redirect, RedirectSource
+from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.models.tag import Tag
 from bragi.core.models.user import User
 from bragi.core.render.markdown import render_markdown
@@ -177,12 +179,14 @@ def _maybe_emit_redirect(
     target: str,
 ) -> bool:
     """Insert / update a permalink redirect. Return True if a row was added."""
-    if source_path is None or source_path == target:
+    # The target is a URL; a source is matched against decoded paths.
+    if source_path is None or source_path == unquote(target):
         return False
     clash = db.execute(
         select(Redirect).where(
             Redirect.site_id == site_id,
             Redirect.source_path == source_path,
+            Redirect.match_type == MatchType.EXACT,
         )
     ).scalar_one_or_none()
     if clash is None:
@@ -201,6 +205,28 @@ def _maybe_emit_redirect(
     return False
 
 
+def _decoded_slug(db: Any, item: dict[str, Any], siblings: Any, warnings: list[str]) -> str:
+    """The slug delivery finds the item by.
+
+    WordPress stores non-ASCII slugs percent-encoded, while delivery looks up
+    the decoded path. Escapes that are ASCII (`%2f`) or not UTF-8 (cut off at
+    WordPress's length limit) stay as they are, and so does a slug whose
+    decoded form is among `siblings`, the slugs it must differ from.
+    """
+    raw: str = item["slug"]
+    try:
+        slug = re.sub(r"(?i)(?:%[89a-f][0-9a-f])+", lambda m: unquote(m[0], errors="strict"), raw)
+    except UnicodeDecodeError:
+        return raw
+    if slug != raw and slug in db.scalars(siblings).all():
+        warnings.append(
+            f"{item['post_type']} {raw!r}: {slug!r} is already in use; "
+            "change the slug of this one in the editor to make it reachable"
+        )
+        return raw
+    return slug
+
+
 def _upsert_post(
     db: Any,
     site_id: int,
@@ -209,6 +235,7 @@ def _upsert_post(
     resolved_author_id: int,
     body_md: str,
     excerpt: str,
+    warnings: list[str],
 ) -> tuple[Post, bool]:
     """Idempotent post upsert via `(site_id, source_id)`.
 
@@ -221,13 +248,17 @@ def _upsert_post(
     existing = db.execute(
         select(Post).where(Post.site_id == site_id, Post.source_id == item["post_id"])
     ).scalar_one_or_none()
-    title = item["title"] or item["slug"]
+    siblings = select(Post.slug).where(
+        Post.site_id == site_id, Post.source_id.is_distinct_from(item["post_id"])
+    )
+    slug = _decoded_slug(db, item, siblings, warnings)
+    title = item["title"] or slug
     status = _post_status(item["status"])
     published_at = _parsed_wp_date(item.get("post_date_gmt") or item.get("post_date"))
     if existing is None:
         post = Post(
             site_id=site_id,
-            slug=item["slug"],
+            slug=slug,
             title=title,
             body_markdown=body_md,
             body_html=render_markdown(body_md),
@@ -241,7 +272,7 @@ def _upsert_post(
         db.add(post)
         created = True
     else:
-        existing.slug = item["slug"]
+        existing.slug = slug
         existing.title = title
         existing.body_markdown = body_md
         existing.body_html = render_markdown(body_md)
@@ -265,6 +296,7 @@ def _upsert_page(
     resolved_author_id: int,
     body_md: str,
     excerpt: str,
+    warnings: list[str],
 ) -> tuple[Page, bool]:
     """Idempotent page upsert via `(site_id, source_id)`.
 
@@ -276,14 +308,19 @@ def _upsert_page(
     existing = db.execute(
         select(Page).where(Page.site_id == site_id, Page.source_id == item["post_id"])
     ).scalar_one_or_none()
-    title = item["title"] or item["slug"]
     status = _page_status(item["status"])
     parent_id = parents_by_wp_id.get(item["parent"]) if item.get("parent") else None
+    siblings = select(Page.slug).where(Page.site_id == site_id, Page.parent_id == parent_id)
+    if existing is not None and existing.parent_id == parent_id:
+        # Root pages can share a slug; this may be the one delivery serves.
+        siblings = siblings.where(Page.slug != existing.slug)
+    slug = _decoded_slug(db, item, siblings, warnings)
+    title = item["title"] or slug
     if existing is None:
         page = Page(
             site_id=site_id,
             parent_id=parent_id,
-            slug=item["slug"],
+            slug=slug,
             title=title,
             body_markdown=body_md,
             body_html=render_markdown(body_md),
@@ -296,7 +333,7 @@ def _upsert_page(
         db.add(page)
         created = True
     else:
-        existing.slug = item["slug"]
+        existing.slug = slug
         existing.parent_id = parent_id
         existing.title = title
         existing.body_markdown = body_md

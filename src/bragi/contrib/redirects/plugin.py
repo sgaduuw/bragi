@@ -12,6 +12,9 @@ order against the `redirects` table (all site-scoped + active):
 A bad regex (uncompilable pattern) is skipped with a warning so
 one malformed row never 500s the resolver.
 
+A match whose final target would leave the host its rule names gives
+a 404 (see `_keeps_host`).
+
 A resolved hit bumps the row's `hit_count` and updates
 `last_hit_at`. The bump is best-effort: a DB failure logs and
 the redirect is still served (a counter glitch never becomes a
@@ -23,6 +26,7 @@ from __future__ import annotations
 import logging
 import re
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 from flask import Blueprint
 from sqlalchemy import func, select
@@ -35,6 +39,7 @@ from bragi.core.models.post import Post
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.models.site import Site
 from bragi.core.redirects import upsert_redirect
+from bragi.core.safe_urls import safe_external_url, safe_relative_path
 from bragi.core.time import naive_utcnow
 from bragi.core.url import (
     invalidate_post_index_cache,
@@ -72,6 +77,24 @@ def _bump_hit(session: Any, row: Redirect) -> None:
     except Exception:
         LOG.exception("Failed to bump hit_count for redirect id=%s", row.id)
         session.rollback()
+
+
+def _keeps_host(stored: str, resolved: str) -> bool:
+    """Whether `resolved` leads to the host the rule was stored with.
+
+    Prefix and regex targets contain part of the visitor's path, which could
+    turn `/` into `//evil.example` or `https://new.example` into
+    `https://new.example.evil.example`.
+    """
+    if not stored.startswith(("http://", "https://")):
+        return safe_relative_path(resolved) is not None
+    try:
+        return (
+            safe_external_url(resolved) is not None
+            and urlsplit(resolved).netloc == urlsplit(stored).netloc
+        )
+    except ValueError:
+        return False
 
 
 def _resolve_exact(session: Any, site_id: int, path: str) -> Redirect | None:
@@ -190,6 +213,9 @@ def resolve_redirect(site: Any, path: str) -> RedirectTarget | None:
             if regex_hit is not None:
                 row, resolved_target = regex_hit
         if row is None or resolved_target is None:
+            return None
+        # A 410 never sends its target to the browser.
+        if row.status_code != 410 and not _keeps_host(row.target, resolved_target):
             return None
         result = RedirectTarget(
             target=resolved_target,

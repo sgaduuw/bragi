@@ -1,0 +1,7 @@
+{# Start of a .bulk-form: "select all" and the number of selected rows, both
+   run by list-select.js. The row checkboxes join the form through `form=`,
+   because the table holds forms of its own and forms cannot be nested.
+   Autocomplete is off here and on the rows because browser Back restores
+   ticks by position, and the rows may have moved up. #}
+<label><input type="checkbox" data-select-all autocomplete="off"> Select all on this page</label>
+<span role="status"><span data-selected>0</span> selected</span>

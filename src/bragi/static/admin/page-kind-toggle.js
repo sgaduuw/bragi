@@ -26,5 +26,7 @@
     noticeFs.hidden = !isProfile;
   }
   kind.addEventListener('change', updateKind);
+  /* Back restores the chosen kind after this script ran, without an event. */
+  window.addEventListener('pageshow', updateKind, { once: true });
   updateKind();
 })();

@@ -64,8 +64,9 @@ def test_saved_preview_clears_its_browser_recovery(editor, db_session_factory, f
                 page.route(origin + root + "/edit", change_source, times=1)
             with page.expect_navigation():
                 if flow == "rejected":
-                    form.locator('.actions button[type="submit"]').first.click()
+                    form.locator('.editor-head button[type="submit"]').first.click()
                 else:
+                    page.get_by_text("Search and sharing", exact=True).click()
                     page.get_by_role("button", name="Update previews", exact=True).click()
             form.locator('[name="_recovery_id"]').wait_for(state="attached")
             assert form.locator('[name="_recovery_id"]').input_value() != original_id
@@ -92,7 +93,7 @@ def test_saved_preview_clears_its_browser_recovery(editor, db_session_factory, f
                 "id => !!localStorage.getItem('bragi:editor-recovery:' + id)", original_id
             )
             with page.expect_navigation():
-                form.locator('.actions button[type="submit"]').first.click()
+                form.locator('.editor-head button[type="submit"]').first.click()
             with db_session_factory() as db:
                 assert db.get(model, item_id).title == "Previewed then saved"
             leftovers = page.evaluate(

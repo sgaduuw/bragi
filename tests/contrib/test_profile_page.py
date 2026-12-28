@@ -105,7 +105,7 @@ def test_profile_bio_renders_markdown(
     # JSON-LD description: plain text, markdown stripped.
     m = re.search(r'<script type="application/ld\+json">(.*?)</script>', body, re.DOTALL)
     assert m is not None
-    desc = json.loads(m.group(1))["description"]
+    desc = json.loads(m.group(1))["mainEntity"]["description"]
     assert "**" not in desc and "<strong>" not in desc
     assert "bold" in desc and "linked" in desc
 
@@ -115,6 +115,8 @@ def test_profile_emits_jsonld_person(delivery_app: Flask) -> None:
     m = re.search(r'<script type="application/ld\+json">(.*?)</script>', body, re.DOTALL)
     assert m is not None
     doc = json.loads(m.group(1))
+    assert doc["@type"] == "ProfilePage"
+    doc = doc["mainEntity"]
     assert doc["@type"] == "Person"
     assert doc["name"] == "Ada Lovelace"
     assert doc["description"] == "Mathematician and first programmer."

@@ -29,7 +29,7 @@ from flask import (
     url_for,
 )
 from flask.typing import ResponseReturnValue
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from bragi.api import Crumb, set_breadcrumbs
@@ -52,12 +52,12 @@ from bragi.core.editor_state import (
     fingerprint,
     lock_editor_write,
 )
-from bragi.core.htmx import is_htmx, wants_partial
 from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.post_revision import PostRevision
 from bragi.core.models.post_working_copy import PostWorkingCopy
 from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag
+from bragi.core.pagination import last_page, list_args, page_arg, search_arg
 from bragi.core.permissions import (
     has_role,
     require_role,
@@ -84,6 +84,8 @@ from bragi.core.seo import (
 )
 from bragi.core.text import slugify
 from bragi.core.time import naive_utcnow
+from bragi.core.url import permalink_style_for, post_url_for
+from bragi.settings import settings
 
 bp = Blueprint(
     "post_admin",
@@ -167,21 +169,12 @@ def _parse_pinned_until(raw: str) -> tuple[datetime | None, str | None]:
         return None, f"Invalid auto-unpin date: {raw!r}"
 
 
-def _parse_tag_csv(raw: str) -> list[tuple[str, str]]:
-    """Split a "Foo, bar, BAZ Q" string into [(slug, label), ...].
-
-    Labels with no sluggable characters drop out. Duplicate slugs
-    are deduplicated, keeping the first label seen.
-    """
-    seen: dict[str, str] = {}
-    for chunk in raw.split(","):
-        label = chunk.strip()
-        if not label:
-            continue
-        slug = slugify(label)
-        if slug and slug not in seen:
-            seen[slug] = label
-    return list(seen.items())
+def _slug_in_use(db: Session, site_id: int, slug: str, exclude_post_id: int | None = None) -> bool:
+    """Pre-flight for `uq_posts_site_slug`, so a clash is a message, not a 500."""
+    stmt = select(Post.id).where(Post.site_id == site_id, Post.slug == slug)
+    if exclude_post_id is not None:
+        stmt = stmt.where(Post.id != exclude_post_id)
+    return db.scalar(stmt) is not None
 
 
 def _snapshot_post(
@@ -218,26 +211,50 @@ def _resolve_tags_from_csv(
     db: Session,
     raw_tags: str,
     site_id: int,
+    current: list[Tag],
 ) -> list[Tag]:
     """Upsert Tag rows from the CSV input and return them (no junction write).
 
     Shared by `_sync_post_tags` (live post; assigns the junction) and the
     working-copy stage/save path (captures the resolved ids into
-    `tag_ids` without touching `post_tags`). New tags are created and
-    flushed so they get an id; existing tags are re-used by `(site_id,
-    slug)`.
+    `tag_ids` without touching `post_tags`).
+
+    The form carries labels only, and an imported tag's slug need not be
+    the slug of its label. So an exact label match wins, preferring the
+    item's `current` tags; otherwise the label's slug finds or creates the
+    tag. Labels matching nothing and without sluggable characters drop out.
     """
-    parsed = _parse_tag_csv(raw_tags)
     tags: list[Tag] = []
-    for slug, label in parsed:
-        existing = db.execute(
-            select(Tag).where(Tag.site_id == site_id, Tag.slug == slug)
-        ).scalar_one_or_none()
-        if existing is None:
-            existing = Tag(site_id=site_id, slug=slug, label=label)
-            db.add(existing)
+    for label in filter(None, map(str.strip, raw_tags.split(","))):
+        slug = slugify(label)
+        matches = (
+            db.execute(
+                select(Tag)
+                .where(Tag.site_id == site_id, or_(Tag.label == label, Tag.slug == slug))
+                .order_by(Tag.id)
+            )
+            .scalars()
+            .all()
+        )
+        tag = max(
+            matches,
+            key=lambda t: (
+                t.label == label,
+                # Two of the item's tags can share a label; each keeps its place.
+                t in current and t not in tags,
+                t in current,
+                t.slug == slug,
+            ),
+            default=None,
+        )
+        if tag is None:
+            if not slug:
+                continue
+            tag = Tag(site_id=site_id, slug=slug, label=label)
+            db.add(tag)
             db.flush()
-        tags.append(existing)
+        if tag not in tags:
+            tags.append(tag)
     return tags
 
 
@@ -254,7 +271,7 @@ def _sync_post_tags(
     deleted when they fall off a post (other posts may still use
     them; orphan cleanup is a later admin command).
     """
-    post.tags = _resolve_tags_from_csv(db, raw_tags, site_id)
+    post.tags = _resolve_tags_from_csv(db, raw_tags, site_id, post.tags)
 
 
 def _render_post_form(
@@ -295,11 +312,13 @@ def _render_post_form(
     metadata = None
     metadata_note = None
     if not metadata_error:
-        from bragi.core.url import permalink_style_for, post_url_for
-
         body = form.get("body_markdown", "")
         candidate = Post(
             title=form.get("title", ""),
+            # A working copy has no status of its own: promoting keeps the live one.
+            status=live.status
+            if is_working_copy and isinstance(live, Post)
+            else form.get("status"),
             featured_image_id=featured_id,
             body_excerpt=post.body_excerpt
             if request.method != "POST" and post and body == post.body_markdown
@@ -326,6 +345,7 @@ def _render_post_form(
         schedule_zone(site.timezone)
     except ValueError as exc:
         schedule_error = str(exc)
+    existing_copy = None if is_working_copy or post is None else _wc_for_post(db, site_id, post.id)
     return render_template(
         "admin/edit.html",
         post=post,
@@ -339,9 +359,11 @@ def _render_post_form(
         metadata_kind=None,
         metadata_unsaved=request.method == "POST",
         metadata_image_src=metadata_image_src(metadata.image_url) if metadata else None,
-        edit_token=editor_token(
-            post, None if is_working_copy or post is None else _wc_for_post(db, site_id, post.id)
-        ),
+        edit_token=editor_token(post, existing_copy),
+        # Every working-copy route needs the editor role; an author on
+        # their own post must not be offered them.
+        can_stage=has_role("editor", site_id),
+        has_working_copy=existing_copy is not None,
         featured_image=_load_featured_image(db, fid, site_id),
         featured_image_thumb_key=_featured_image_thumb_key(db, fid, site_id),
         is_working_copy=is_working_copy,
@@ -353,7 +375,8 @@ def _render_post_form(
 def _post_snapshot(post: Post) -> dict[str, object]:
     """The before/after field set every post mutation hands to
     `on_post_updated` (slug/title/status changes drive auto-301s and
-    the publish lifecycle). Read into a plain dict so the snapshot
+    the publish lifecycle; noindex/canonical changes drive IndexNow
+    re-crawls). Read into a plain dict so the snapshot
     survives the session close.
     """
     return {
@@ -363,6 +386,8 @@ def _post_snapshot(post: Post) -> dict[str, object]:
         "scheduled_for": post.scheduled_for.isoformat() if post.scheduled_for else None,
         "is_pinned": post.is_pinned,
         "pinned_until": post.pinned_until.isoformat() if post.pinned_until else None,
+        "noindex": post.noindex,
+        "canonical_url": post.canonical_url,
     }
 
 
@@ -488,11 +513,59 @@ def _form_from_working_copy(wc: PostWorkingCopy, tag_labels: str) -> dict[str, s
     }
 
 
+POSTS_PER_PAGE = 50
+_STATUS_TABS = {
+    PostStatus.PUBLISHED: "Published",
+    PostStatus.DRAFT: "Drafts",
+    PostStatus.SCHEDULED: "Scheduled",
+    PostStatus.UNLISTED: "Unlisted",
+    PostStatus.ARCHIVED: "Archived",
+}
+
+
 @bp.route("/", methods=["GET"])
 def list_posts(site_slug: str) -> ResponseReturnValue:
     set_breadcrumbs(Crumb("Posts", None))
+    query = search_arg()
     with SessionLocal() as db:
         site = resolve_site_or_abort(db, site_slug)
+        # Authors see every post but open only their own, like `edit_post`.
+        is_editor = has_role("editor", site.id)
+        found = [Post.site_id == site.id]
+        if query:
+            found.append(
+                or_(
+                    Post.title.contains(query, autoescape=True),
+                    Post.slug.contains(query, autoescape=True),
+                )
+            )
+        by_status = {
+            value: count
+            for value, count in db.execute(
+                select(Post.status, func.count()).where(*found).group_by(Post.status)
+            )
+        }
+        # (key, label, count); the empty key is "no filter".
+        tabs = [("", "All", sum(by_status.values()))]
+        tabs += [(key, label, by_status.get(key, 0)) for key, label in _STATUS_TABS.items()]
+        # Empty below editor: the working-copy routes would refuse the link.
+        staged_ids: set[int] = set()
+        if is_editor:
+            staged_ids = set(db.scalars(select(PostWorkingCopy.post_id).join(Post).where(*found)))
+            tabs.append(("staged", "Staged edits", len(staged_ids)))
+
+        counts = {key: count for key, _, count in tabs}
+        status = request.args.get("status", "")
+        if status not in counts:
+            status = ""
+        if status == "staged":
+            found.append(Post.id.in_(staged_ids))
+        elif status:
+            found.append(Post.status == status)
+        pages = last_page(counts[status], POSTS_PER_PAGE)
+        # Deleting the last post on the last page must not show an empty one.
+        page = min(page_arg(), pages)
+
         # `COALESCE(published_at, updated_at) DESC` surfaces newest
         # content first regardless of status: published posts sort by
         # publication date, drafts by last edit. `created_at` would
@@ -502,18 +575,39 @@ def list_posts(site_slug: str) -> ResponseReturnValue:
         # so the import case sorts correctly too. `Post.id.desc()`
         # is the tie-break for posts that share a key to the second.
         recency = func.coalesce(Post.published_at, Post.updated_at).desc()
-        posts = (
-            db.execute(
-                select(Post).where(Post.site_id == site.id).order_by(recency, Post.id.desc())
-            )
-            .scalars()
-            .all()
+        posts = db.scalars(
+            select(Post)
+            .where(*found)
+            .order_by(recency, Post.id.desc())
+            .limit(POSTS_PER_PAGE)
+            .offset((page - 1) * POSTS_PER_PAGE)
+        ).all()
+        # The admin runs on another host, so a bare path would 404 here, and
+        # delivery answers only for active sites.
+        origin = (settings.delivery_base_url or site.canonical_url or "").rstrip("/")
+        public_urls = {
+            post.id: origin + path
+            for post in posts
+            if origin
+            and site.active
+            and post.status in (PostStatus.PUBLISHED, PostStatus.UNLISTED)
+            and (path := post_url_for(site, post.slug, published_at=post.published_at, db=db))
+        }
+        return render_template(
+            "admin/list.html",
+            posts=posts,
+            site=site,
+            is_editor=is_editor,
+            staged_ids=staged_ids,
+            public_urls=public_urls,
+            # Hide empty filters, but never the one in use.
+            tabs=[t for t in tabs if t[2] or t[0] in ("", status)],
+            status=status,
+            query=query,
+            page=page,
+            pages=pages,
+            list_args=list_args(),
         )
-    # htmx dispatch: return just the table partial for hx-get
-    # refreshes; full page for cold loads (and crawlers).
-    if wants_partial():
-        return render_template("admin/_post_list_table.html", posts=posts, site=site)
-    return render_template("admin/list.html", posts=posts, site=site)
 
 
 @bp.route("/new", methods=["GET", "POST"])
@@ -563,6 +657,12 @@ def new_post(site_slug: str) -> ResponseReturnValue:
             return _render_post_form(db, site_id, None, form)
         if not form["title"] or not form["slug"]:
             flash("Title and slug are required.", "error")
+            return _render_post_form(db, site_id, None, form)
+        if form["status"] not in _STATUS_TABS:
+            flash("Unknown status. Choose one from the list.", "error")
+            return _render_post_form(db, site_id, None, form)
+        if _slug_in_use(db, site_id, form["slug"]):
+            flash(f"A post with slug {form['slug']!r} already exists on this site.", "error")
             return _render_post_form(db, site_id, None, form)
         featured_image_id, featured_image_err = _resolve_featured_image_id(
             db, form["featured_image_id"], site_id
@@ -708,6 +808,12 @@ def edit_post(site_slug: str, post_id: int) -> ResponseReturnValue:
             return _render_post_form(db, post.site_id, post, form)
         if not form["title"] or not form["slug"]:
             flash("Title and slug are required.", "error")
+            return _render_post_form(db, post.site_id, post, form)
+        if form["status"] not in _STATUS_TABS:
+            flash("Unknown status. Choose one from the list.", "error")
+            return _render_post_form(db, post.site_id, post, form)
+        if _slug_in_use(db, post.site_id, form["slug"], exclude_post_id=post.id):
+            flash(f"A post with slug {form['slug']!r} already exists on this site.", "error")
             return _render_post_form(db, post.site_id, post, form)
         featured_image_id, featured_image_err = _resolve_featured_image_id(
             db, form["featured_image_id"], post.site_id
@@ -886,7 +992,9 @@ def _resolve_tags_from_ids(db: Session, site_id: int, tag_ids: list[int] | None)
     return [by_id[tid] for tid in tag_ids if tid in by_id]
 
 
-def _capture_tag_ids(db: Session, raw_tags: str, site_id: int) -> list[int] | None:
+def _capture_tag_ids(
+    db: Session, raw_tags: str, site_id: int, current: list[Tag]
+) -> list[int] | None:
     """Resolve the form's tag CSV to a list of tag ids for the WC.
 
     Upserts Tag rows (so a newly-typed tag gets an id) via the shared
@@ -895,7 +1003,7 @@ def _capture_tag_ids(db: Session, raw_tags: str, site_id: int) -> list[int] | No
     and promote (Task 5c) reconciles the junction atomically. Empty -> None
     (matching the column default and the fork's empty-tags shape).
     """
-    tags = _resolve_tags_from_csv(db, raw_tags, site_id)
+    tags = _resolve_tags_from_csv(db, raw_tags, site_id, current)
     return [t.id for t in tags] or None
 
 
@@ -980,7 +1088,7 @@ def stage_post(site_slug: str, post_id: int) -> ResponseReturnValue:
             pinned_until=pinned_until,
         )
         # Capture the selected tags as ids on the WC; no junction write.
-        wc.tag_ids = _capture_tag_ids(db, form["tags"], site.id)
+        wc.tag_ids = _capture_tag_ids(db, form["tags"], site.id, post.tags)
         # No lifecycle hooks: nothing is live. Single commit.
         db.commit()
         editor_saved()
@@ -1140,7 +1248,9 @@ def save_post_working_copy(site_slug: str, post_id: int) -> ResponseReturnValue:
             pinned_until=pinned_until,
         )
         # Capture the selected tags as ids; still no junction write.
-        wc.tag_ids = _capture_tag_ids(db, form["tags"], site.id)
+        wc.tag_ids = _capture_tag_ids(
+            db, form["tags"], site.id, _resolve_tags_from_ids(db, site.id, wc.tag_ids)
+        )
         db.commit()
         editor_saved()
         flash("Working copy saved. The live post is unchanged.", "success")
@@ -1276,6 +1386,14 @@ def promote_post_working_copy(site_slug: str, post_id: int) -> ResponseReturnVal
                 db, site.id, wc, form, is_working_copy=True, working_copy_post_id=post.id
             ), 409
 
+        if _slug_in_use(db, site.id, wc.slug, exclude_post_id=post.id):
+            flash(
+                f"Cannot promote: another post now uses the slug {wc.slug!r}. "
+                "Change the slug here and save, then promote again.",
+                "error",
+            )
+            return redirect(url_for("post_admin.post_working_copy_editor", post_id=post.id))
+
         before = _post_snapshot(post)
         was_published = post.status == PostStatus.PUBLISHED
 
@@ -1342,327 +1460,35 @@ def promote_post_working_copy(site_slug: str, post_id: int) -> ResponseReturnVal
     return redirect(url_for("post_admin.edit_post", post_id=promoted_id))
 
 
-@bp.route("/<int:post_id>/pin-toggle", methods=["PATCH"])
+@bp.route("/<int:post_id>/pin-toggle", methods=["POST"])
 def pin_toggle(site_slug: str, post_id: int) -> ResponseReturnValue:
-    """Flip Post.is_pinned and return the updated cell partial.
+    """Flip Post.is_pinned from the list.
 
-    JS-required admin: this route is only ever hit from an htmx
-    `hx-patch` on the list-view button; the partial is what
-    `hx-swap=outerHTML` consumes. Does not touch `pinned_until`;
-    nuanced expiry timing belongs on the edit form.
+    Does not touch `pinned_until`; nuanced expiry timing belongs on
+    the edit form.
     """
     with SessionLocal() as db:
         site = resolve_site_or_abort(db, site_slug)
         post = db.get(Post, post_id)
         if post is None or post.site_id != site.id:
             abort(404)
-
-        active = current_user()
-        is_own = bool(active and active.id == post.author_id)
-        if not ((is_own and has_role("author", post.site_id)) or has_role("editor", post.site_id)):
+        if not _can_view_post(post):
             abort(403)
 
-        before_pinned = post.is_pinned
-        post.is_pinned = not before_pinned
+        pinned = not post.is_pinned
+        post.is_pinned = pinned
+        title, site_id = post.title, site.id
         db.commit()
 
-        toggled_site_id = site.id
-        # Render inside the session so any lazy SQLAlchemy
-        # relationship access in the template has a live connection.
-        cell_resp = render_template("admin/_pinned_cell.html", post=post, site=site)
-
+    flash(f"Post '{title}' {'pinned' if pinned else 'unpinned'}.", "success")
     audit(
-        AuditAction.POST_PINNED if not before_pinned else AuditAction.POST_UNPINNED,
+        AuditAction.POST_PINNED if pinned else AuditAction.POST_UNPINNED,
         target_type="post",
         target_id=post_id,
-        site_id=toggled_site_id,
-        extra={"before": before_pinned, "after": not before_pinned},
+        site_id=site_id,
+        extra={"before": not pinned, "after": pinned},
     )
-
-    return cell_resp
-
-
-@bp.route("/<int:post_id>/cell/title", methods=["GET"])
-def title_cell(site_slug: str, post_id: int) -> ResponseReturnValue:
-    """Render the title cell. ?mode=edit returns the edit-mode
-    partial (input + hx-patch form); default returns the display
-    partial (link to the full edit page). Editor role required.
-    """
-    mode = request.args.get("mode", "view")
-    with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        post = db.get(Post, post_id)
-        if post is None or post.site_id != site.id:
-            abort(404)
-        return render_template(
-            "admin/_title_cell.html",
-            site=site,
-            post=post,
-            mode=mode,
-            value=None,
-            error=None,
-        )
-
-
-@bp.route("/<int:post_id>/patch/title", methods=["PATCH"])
-def patch_title(site_slug: str, post_id: int) -> ResponseReturnValue:
-    """PATCH the post title. On success returns the display-mode
-    partial; on validation failure returns the edit-mode partial
-    with `error` + the rejected `value` pre-filled."""
-    raw = (request.form.get("title") or "").strip()
-    error: str | None = None
-    if not raw:
-        error = "Title cannot be empty."
-    elif len(raw) > 255:
-        error = "Title must be 255 characters or fewer."
-
-    with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        post = db.get(Post, post_id)
-        if post is None or post.site_id != site.id:
-            abort(404)
-
-        if error is not None:
-            return render_template(
-                "admin/_title_cell.html",
-                site=site,
-                post=post,
-                mode="edit",
-                value=raw,
-                error=error,
-            )
-
-        before = _post_snapshot(post)
-        post.title = raw
-        after = _post_snapshot(post)
-
-        pm = current_app.extensions["plugin_manager"]
-        pm.hook.on_post_updated(item=post, before=before, after=after, session=db)
-        # ONE commit AFTER the hook chain (issue #430).
-        db.commit()
-        pm.hook.on_cache_purge(scope="post", key=str(post.id))
-
-        cell_site = site
-        cell_post = post
-        cell_site_id = site.id
-
-    audit(
-        AuditAction.POST_UPDATED,
-        target_type="post",
-        target_id=post_id,
-        site_id=cell_site_id,
-        extra={"field": "title", "before": before, "after": after},
-    )
-    return render_template(
-        "admin/_title_cell.html",
-        site=cell_site,
-        post=cell_post,
-        mode="view",
-        value=None,
-        error=None,
-    )
-
-
-@bp.route("/<int:post_id>/cell/slug", methods=["GET"])
-def slug_cell(site_slug: str, post_id: int) -> ResponseReturnValue:
-    """Render the slug cell. ?mode=edit returns the edit-mode
-    partial; default returns the display partial."""
-    mode = request.args.get("mode", "view")
-    with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        post = db.get(Post, post_id)
-        if post is None or post.site_id != site.id:
-            abort(404)
-        return render_template(
-            "admin/_slug_cell.html",
-            site=site,
-            post=post,
-            mode=mode,
-            value=None,
-            error=None,
-        )
-
-
-@bp.route("/<int:post_id>/patch/slug", methods=["PATCH"])
-def patch_slug(site_slug: str, post_id: int) -> ResponseReturnValue:
-    """PATCH the post slug. Empty -> error. Duplicate -> error with
-    an alternative suggestion (`slug-2`). Otherwise persists, fires
-    on_post_updated (the redirects plugin inserts a 301 from the
-    old URL), and returns the display partial."""
-    raw = (request.form.get("slug") or "").strip()
-    error: str | None = None
-    if not raw:
-        error = "Slug cannot be empty."
-    elif len(raw) > 255:
-        error = "Slug must be 255 characters or fewer."
-
-    with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        post = db.get(Post, post_id)
-        if post is None or post.site_id != site.id:
-            abort(404)
-
-        if error is None and raw != post.slug:
-            # Sibling collision check.
-            existing = db.execute(
-                select(Post.id).where(
-                    Post.site_id == site.id,
-                    Post.slug == raw,
-                    Post.id != post.id,
-                )
-            ).scalar_one_or_none()
-            if existing is not None:
-                # Suggest a "-2" alternative; nudge upward if 2 is also taken.
-                suffix = 2
-                while True:
-                    candidate = f"{raw}-{suffix}"
-                    taken = db.execute(
-                        select(Post.id).where(
-                            Post.site_id == site.id,
-                            Post.slug == candidate,
-                        )
-                    ).scalar_one_or_none()
-                    if taken is None:
-                        break
-                    suffix += 1
-                error = f"Slug already taken: try {candidate}"
-
-        if error is not None:
-            return render_template(
-                "admin/_slug_cell.html",
-                site=site,
-                post=post,
-                mode="edit",
-                value=raw,
-                error=error,
-            )
-
-        before = _post_snapshot(post)
-        post.slug = raw
-        after = _post_snapshot(post)
-
-        pm = current_app.extensions["plugin_manager"]
-        pm.hook.on_post_updated(item=post, before=before, after=after, session=db)
-        # ONE commit AFTER the hook chain so the slug change and its
-        # auto-301 redirect land atomically (issue #430).
-        db.commit()
-        pm.hook.on_cache_purge(scope="post", key=str(post.id))
-
-        cell_site = site
-        cell_post = post
-        cell_site_id = site.id
-
-    audit(
-        AuditAction.POST_UPDATED,
-        target_type="post",
-        target_id=post_id,
-        site_id=cell_site_id,
-        extra={"field": "slug", "before": before, "after": after},
-    )
-    return render_template(
-        "admin/_slug_cell.html",
-        site=cell_site,
-        post=cell_post,
-        mode="view",
-        value=None,
-        error=None,
-    )
-
-
-_VALID_POST_STATUSES = frozenset({"draft", "published", "unlisted", "archived"})
-# "scheduled" deliberately omitted from the overview inline-edit
-# path: it requires a `scheduled_for` datetime that's not entered
-# from the table. The full edit page handles that flow.
-
-
-@bp.route("/<int:post_id>/cell/status", methods=["GET"])
-def status_cell(site_slug: str, post_id: int) -> ResponseReturnValue:
-    """Render the status cell as an always-live <select>."""
-    with SessionLocal() as db:
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        post = db.get(Post, post_id)
-        if post is None or post.site_id != site.id:
-            abort(404)
-        return render_template(
-            "admin/_status_cell.html",
-            site=site,
-            post=post,
-            error=None,
-        )
-
-
-@bp.route("/<int:post_id>/patch/status", methods=["PATCH"])
-def patch_status(site_slug: str, post_id: int) -> ResponseReturnValue:
-    """PATCH the post status. Invalid value -> error partial.
-    Scheduled transition -> error pointing at the full edit page.
-    On success, fires the first-publish hooks if applicable."""
-    raw = (request.form.get("status") or "").strip()
-    error: str | None = None
-    if raw == "scheduled":
-        error = (
-            "Cannot transition to scheduled from the overview; "
-            "use the full edit page to pick a scheduled_for date."
-        )
-    elif raw not in _VALID_POST_STATUSES:
-        error = f"Invalid status: {raw!r}"
-
-    with SessionLocal() as db:
-        if error is None:
-            db.execute(text("BEGIN IMMEDIATE"))
-        site = resolve_site_or_abort(db, site_slug)
-        require_role("editor", site.id)
-        post = db.get(Post, post_id)
-        if post is None or post.site_id != site.id:
-            abort(404)
-
-        if error is not None:
-            return render_template(
-                "admin/_status_cell.html",
-                site=site,
-                post=post,
-                error=error,
-            )
-
-        was_unpublished = post.status != PostStatus.PUBLISHED
-        becoming_published = raw == PostStatus.PUBLISHED
-        is_first_publish = was_unpublished and becoming_published
-
-        before = _post_snapshot(post)
-        _stamp_public_url_date(post, raw)
-        post.status = raw
-        post.scheduled_for = None
-        after = _post_snapshot(post)
-
-        pm = current_app.extensions["plugin_manager"]
-        pm.hook.on_post_updated(item=post, before=before, after=after, session=db)
-        if is_first_publish:
-            pm.hook.on_post_published(item=post, session=db)
-        # ONE commit AFTER the hook chain (issue #430).
-        db.commit()
-        pm.hook.on_cache_purge(scope="post", key=str(post.id))
-
-        cell_site = site
-        cell_post = post
-        cell_site_id = site.id
-
-    audit(
-        AuditAction.POST_UPDATED,
-        target_type="post",
-        target_id=post_id,
-        site_id=cell_site_id,
-        extra={"field": "status", "before": before, "after": after},
-    )
-    return render_template(
-        "admin/_status_cell.html",
-        site=cell_site,
-        post=cell_post,
-        error=None,
-    )
+    return redirect(url_for("post_admin.list_posts", **list_args()))
 
 
 def _delete_one_post(db: Session, site: Site, post: Post) -> BulkOutcome:
@@ -1711,16 +1537,15 @@ def delete_post(site_slug: str, post_id: int) -> ResponseReturnValue:
             "via": "single",
         },
     )
-    return redirect(url_for("post_admin.list_posts"))
+    return redirect(url_for("post_admin.list_posts", **list_args()))
 
 
 @bp.route("/bulk-delete", methods=["POST"])
 def bulk_delete_posts(site_slug: str) -> ResponseReturnValue:
     """Delete a batch of posts. Best-effort partial-failure.
 
-    Form-encoded POST with repeated `ids` fields. Returns the
-    refreshed list partial on htmx; redirects to the list on cold
-    POST. See _claude/specs/2026-06-08-bulk-delete-design.md.
+    Form-encoded POST with repeated `ids` fields. Redirects to the
+    list. See _claude/specs/2026-06-08-bulk-delete-design.md.
 
     The empty-ids guard sits INSIDE the session block so the auth
     check always runs first. An author-role user posting an empty
@@ -1734,7 +1559,7 @@ def bulk_delete_posts(site_slug: str) -> ResponseReturnValue:
 
         if not ids:
             flash("Select at least one post to delete.", "warning")
-            return _bulk_list_response(site_slug)
+            return redirect(url_for("post_admin.list_posts", **list_args()))
 
         try:
             result = bulk_delete(
@@ -1746,7 +1571,7 @@ def bulk_delete_posts(site_slug: str) -> ResponseReturnValue:
             )
         except BulkLimitExceeded as exc:
             flash(str(exc), "warning")
-            return _bulk_list_response(site_slug)
+            return redirect(url_for("post_admin.list_posts", **list_args()))
 
         db.commit()
         pm = current_app.extensions["plugin_manager"]
@@ -1766,14 +1591,7 @@ def bulk_delete_posts(site_slug: str) -> ResponseReturnValue:
                 "via": "bulk",
             },
         )
-    return _bulk_list_response(site_slug)
-
-
-def _bulk_list_response(site_slug: str) -> ResponseReturnValue:
-    """Shared post-bulk dispatch: list partial on htmx, redirect on cold."""
-    if is_htmx():
-        return list_posts(site_slug)
-    return redirect(url_for("post_admin.list_posts", site_slug=site_slug))
+    return redirect(url_for("post_admin.list_posts", **list_args()))
 
 
 # ============================================================
@@ -1847,6 +1665,14 @@ def restore_revision(site_slug: str, post_id: int, rev_id: int) -> ResponseRetur
     after capturing the now-current state as a fresh revision so
     the restore is itself undoable."""
     with SessionLocal() as db:
+        resolve_site_or_abort(db, site_slug)
+        # Rendering can be slow, so it happens before the lock, reading only
+        # the revision: everything else is checked under the lock. The stored
+        # HTML may date from an older renderer.
+        revision = db.get(PostRevision, rev_id)
+        body_html = ""
+        if revision is not None and revision.post_id == post_id:
+            body_html = render_markdown(revision.body_markdown)
         # Read hook state under the same writer lock as scheduled publication.
         lock_editor_write(db)
         site = resolve_site_or_abort(db, site_slug)
@@ -1859,6 +1685,22 @@ def restore_revision(site_slug: str, post_id: int, rev_id: int) -> ResponseRetur
         if revision is None or revision.post_id != post.id:
             flash("Revision not found.", "error")
             return redirect(url_for("post_admin.list_revisions", post_id=post.id))
+        # Another post may have taken the slug since this revision was
+        # captured. Refuse before the snapshot, so nothing is written.
+        if _slug_in_use(db, site.id, revision.slug, exclude_post_id=post.id):
+            flash(
+                f"Cannot restore this revision: another post now uses the slug "
+                f"{revision.slug!r}. Change that post's slug first.",
+                "error",
+            )
+            return redirect(url_for("post_admin.list_revisions", post_id=post.id))
+
+        # The attachment may be gone since the revision was captured.
+        featured_image_id, image_error = _resolve_featured_image_id(
+            db, str(revision.featured_image_id or ""), site.id
+        )
+        if image_error is not None:
+            flash("The revision's featured image no longer exists and was left out.", "warning")
 
         editor_user_id = int(session["user_id"])
         _snapshot_post(db, post, editor_user_id=editor_user_id)
@@ -1878,10 +1720,10 @@ def restore_revision(site_slug: str, post_id: int, rev_id: int) -> ResponseRetur
         post.status = PostStatus.DRAFT if restored_schedule else revision.status
         post.scheduled_for = None
         post.body_markdown = revision.body_markdown
-        post.body_html = revision.body_html
+        post.body_html = body_html
         post.body_excerpt = revision.body_excerpt
         post.meta_description = revision.meta_description
-        post.featured_image_id = revision.featured_image_id
+        post.featured_image_id = featured_image_id
         post.is_pinned = revision.is_pinned
         post.pinned_until = revision.pinned_until
         # If the restore crosses the draft->published boundary,

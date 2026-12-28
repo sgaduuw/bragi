@@ -227,8 +227,8 @@ def test_new_post_creates_row(admin_app: Flask, db_session_factory: sessionmaker
     with db_session_factory() as db:
         created = db.execute(select(Post).where(Post.slug == "brand-new")).scalar_one()
     assert created.title == "Brand New"
-    # Markdown actually rendered; the anchors transform tags h1 with an id.
-    assert '<h1 id="hi">Hi</h1>' in created.body_html
+    # Markdown actually rendered; a `#` heading becomes h2 and gets an id.
+    assert '<h2 id="hi">Hi</h2>' in created.body_html
 
 
 def test_new_requires_title_and_slug(admin_app: Flask) -> None:
@@ -680,7 +680,7 @@ def test_edit_post_form_clears_pinned_until_when_empty(
         assert reloaded.pinned_until is None
 
 
-def test_pin_toggle_htmx_returns_updated_cell(
+def test_pin_toggle_pins_and_returns_to_the_list(
     admin_app: Flask, db_session_factory: sessionmaker[Session]
 ) -> None:
     with db_session_factory() as db:
@@ -693,15 +693,12 @@ def test_pin_toggle_htmx_returns_updated_cell(
     client = admin_app.test_client()
     _login(client)
     token = csrf_token(client, path=f"/admin/sites/blog/posts/{pid}/edit")
-    resp = client.patch(
+    resp = client.post(
         f"/admin/sites/blog/posts/{pid}/pin-toggle",
         data={"_csrf_token": token},
-        headers={"HX-Request": "true"},
     )
-    assert resp.status_code == 200
-    body = resp.get_data(as_text=True)
-    assert f'id="pinned-cell-{pid}"' in body
-    assert "Unpin" in body
+    assert resp.status_code == 302
+    assert resp.location == "/admin/sites/blog/posts/"
 
     with db_session_factory() as db:
         assert db.get(Post, pid).is_pinned is True
@@ -722,10 +719,9 @@ def test_pin_toggle_writes_audit_log(
     client = admin_app.test_client()
     _login(client)
     token = csrf_token(client, path=f"/admin/sites/blog/posts/{pid}/edit")
-    client.patch(
+    client.post(
         f"/admin/sites/blog/posts/{pid}/pin-toggle",
         data={"_csrf_token": token},
-        headers={"HX-Request": "true"},
     )
 
     with db_session_factory() as db:
@@ -772,10 +768,9 @@ def test_pin_toggle_cross_site_404(
     client = admin_app.test_client()
     _login(client)
     token = csrf_token(client, path="/admin/sites/blog/posts/")
-    resp = client.patch(
+    resp = client.post(
         f"/admin/sites/blog/posts/{foreign_id}/pin-toggle",
         data={"_csrf_token": token},
-        headers={"HX-Request": "true"},
     )
     assert resp.status_code == 404
 
@@ -797,10 +792,9 @@ def test_pin_toggle_writes_unpin_audit_log(
     client = admin_app.test_client()
     _login(client)
     token = csrf_token(client, path=f"/admin/sites/blog/posts/{pid}/edit")
-    client.patch(
+    client.post(
         f"/admin/sites/blog/posts/{pid}/pin-toggle",
         data={"_csrf_token": token},
-        headers={"HX-Request": "true"},
     )
 
     with db_session_factory() as db:
@@ -853,52 +847,11 @@ def test_pin_toggle_forbidden_for_non_member(
     )
 
     token = csrf_token(client, path=f"/admin/sites/blog/posts/{pid}/edit")
-    resp = client.patch(
+    resp = client.post(
         f"/admin/sites/blog/posts/{pid}/pin-toggle",
         data={"_csrf_token": token},
-        headers={"HX-Request": "true"},
     )
     assert resp.status_code == 403
-
-
-def test_post_list_renders_pinned_column(
-    admin_app: Flask, db_session_factory: sessionmaker[Session]
-) -> None:
-    with db_session_factory() as db:
-        owner = db.execute(select(User).where(User.email == EMAIL)).scalar_one()
-        site_id = db.execute(select(Site.id).where(Site.slug == "blog")).scalar_one()
-        # Promote the seeded draft to published + pinned.
-        pinned = db.execute(select(Post).where(Post.slug == "hello")).scalar_one()
-        pinned.status = PostStatus.PUBLISHED
-        pinned.published_at = datetime(2026, 5, 1, 12, 0)
-        pinned.is_pinned = True
-        # Add a second published-but-unpinned row.
-        unpinned = Post(
-            site_id=site_id,
-            slug="b",
-            title="Unpinned B",
-            body_markdown="",
-            body_html="",
-            body_excerpt="",
-            author_id=owner.id,
-            status=PostStatus.PUBLISHED,
-            published_at=datetime(2026, 5, 2, 12, 0),
-        )
-        db.add(unpinned)
-        db.commit()
-        pinned_id, unpinned_id = pinned.id, unpinned.id
-
-    client = admin_app.test_client()
-    _login(client)
-    resp = client.get("/admin/sites/blog/posts/")
-    assert resp.status_code == 200
-    body = resp.get_data(as_text=True)
-    assert f'id="pinned-cell-{pinned_id}"' in body
-    assert f'id="pinned-cell-{unpinned_id}"' in body
-    pinned_idx = body.index(f"pinned-cell-{pinned_id}")
-    assert "Unpin" in body[pinned_idx : pinned_idx + 500]
-    unpinned_idx = body.index(f"pinned-cell-{unpinned_id}")
-    assert "Pin" in body[unpinned_idx : unpinned_idx + 500]
 
 
 def test_edit_form_shows_pin_fieldset_for_published_post(
@@ -1214,3 +1167,36 @@ def test_single_vs_bulk_audit_via_differs(
         )
         assert single_extra["via"] == "single"
         assert bulk_extra["via"] == "bulk"
+
+
+@pytest.mark.parametrize("path", ["new", "edit"])
+def test_saving_a_taken_slug_keeps_the_form_and_explains(
+    admin_app: Flask, db_session_factory: sessionmaker[Session], path: str
+) -> None:
+    with db_session_factory() as db:
+        hello = db.scalars(select(Post).where(Post.slug == "hello")).one()
+        other = Post(site_id=hello.site_id, slug="other", title="Other", author_id=hello.author_id)
+        db.add(other)
+        db.commit()
+        other_id = other.id
+        count = len(db.scalars(select(Post)).all())
+    url = "/admin/sites/blog/posts/" + ("new" if path == "new" else f"{other_id}/edit")
+    client = admin_app.test_client()
+    _login(client)
+    resp = client.post(
+        url,
+        data={
+            "title": "Typed title",
+            "slug": "hello",
+            "body_markdown": "Typed body",
+            "status": "draft",
+            "_csrf_token": csrf_token(client, path=url),
+        },
+    )
+    assert resp.status_code == 200
+    page = resp.get_data(as_text=True)
+    assert "already exists on this site" in page
+    assert "Typed title" in page and "Typed body" in page
+    with db_session_factory() as db:
+        assert len(db.scalars(select(Post)).all()) == count
+        assert db.get(Post, other_id).title == "Other"

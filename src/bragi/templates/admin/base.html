@@ -55,9 +55,12 @@
          set) when action_required or status notices are active. The
          `ignore missing` guard keeps the page renderable when the
          admin_notices plugin is disabled and the template is absent. #}
+      {% block notice_rail %}
       {% if g.current_site %}
         {% include "admin/_notice_rail.html" ignore missing %}
       {% endif %}
+      {% endblock %}
+      {% block content %}{% endblock %}
       {% if session.get('user_id') and g.current_site %}
         <details data-recovery-library hx-history="false"
                  data-recovery-user="{{ session['user_id'] }}"
@@ -68,7 +71,6 @@
           <div data-recovery-list></div>
         </details>
       {% endif %}
-      {% block content %}{% endblock %}
     </main>
   </div>
 

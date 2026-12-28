@@ -36,6 +36,7 @@ from __future__ import annotations
 import re
 from html import escape
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
 from flask import current_app, g, has_app_context
 from markupsafe import Markup
@@ -73,15 +74,20 @@ def _serialise_attrs(attrs: dict[str, str]) -> str:
     return " ".join(parts)
 
 
-def _resolve(prefix: str, key: str, site_id: int) -> InternalLinkResolution | None:
+def resolve_link(prefix: str, key: str, site_id: int) -> InternalLinkResolution | None:
     registry = current_app.extensions.get("registry")
     if registry is None:
         return None
     spec = registry.content_type_for_link_prefix(prefix)
     if spec is None or spec.resolve_internal_link is None:
         return None
-    result = spec.resolve_internal_link(key, site_id)
-    return result  # type: ignore[no-any-return]
+    # markdown-it percent-encodes the href the key came from. The key as
+    # written comes second, for slugs that are themselves stored encoded.
+    for candidate in dict.fromkeys((unquote(key), key)):
+        result: InternalLinkResolution | None = spec.resolve_internal_link(candidate, site_id)
+        if result is not None:
+            return result
+    return None
 
 
 def _rewrite_anchor(match: re.Match[str], site_id: int) -> str:
@@ -92,7 +98,7 @@ def _rewrite_anchor(match: re.Match[str], site_id: int) -> str:
         return match.group(0)
 
     prefix, _, key = marker.partition(":")
-    resolution = _resolve(prefix, key, site_id)
+    resolution = resolve_link(prefix, key, site_id)
 
     classes = {c for c in attrs.get("class", "").split() if c}
 

@@ -44,6 +44,7 @@ def test_admin_notice_dataclass_fields_stable() -> None:
         "cta_endpoint",
         "cta_endpoint_kwargs",
         "dismissible",
+        "cta_permission",
     }
 
 
@@ -85,6 +86,7 @@ def test_welcome_fallback_hookimpl_returns_notice_when_site_is_broken(
 
     class FakeSite:
         id = 7
+        slug = "blog"
         home_page_id = None
 
     monkeypatch.setattr(
@@ -97,8 +99,8 @@ def test_welcome_fallback_hookimpl_returns_notice_when_site_is_broken(
     assert n.key == "sites.welcome_fallback"
     assert n.severity == "action_required"
     assert n.dismissible is False
-    assert n.cta_endpoint == "site_admin.edit_site"
-    assert n.cta_endpoint_kwargs == {"site_id": 7}
+    assert n.cta_endpoint == "site_admin.edit_site_current"
+    assert n.cta_endpoint_kwargs == {"site_slug": "blog"}
 
 
 def test_welcome_fallback_hookimpl_returns_empty_when_site_is_configured(

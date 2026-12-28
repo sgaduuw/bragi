@@ -292,9 +292,8 @@ def test_dashboard_404_for_unknown_slug(admin_app: Flask) -> None:
 
 
 def test_dashboard_shows_site_nav_items(admin_app: Flask) -> None:
-    """The dashboard surfaces the site-scoped sections (Posts,
-    Pages, Redirects, Media, Analytics) so users have a
-    one-screen landing into the site's content surface. Team
+    """The menu beside the dashboard has the site-scoped sections
+    (Posts, Pages, Redirects, Media, Analytics). Team
     (P4 / #80) is owner-only and is asserted separately in
     `test_team_admin`."""
     client = admin_app.test_client()

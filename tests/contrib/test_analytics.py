@@ -577,6 +577,26 @@ def test_analytics_referrer_dangerous_scheme_not_linkified(
     assert "javascript:alert" in body
 
 
+@pytest.mark.parametrize("change", [{}, {"active": False}, {"canonical_url": ""}])
+def test_analytics_links_a_path_only_when_the_site_serves_it(
+    admin_app: Flask, db_session_factory: sessionmaker[Session], change: dict[str, object]
+) -> None:
+    """Without an address the path would resolve against the admin host."""
+    blog_id = _id_of(db_session_factory, Site, slug="blog")
+    _seed_pathed(db_session_factory, blog_id, path="/deep/", count=3)
+    with db_session_factory() as db:
+        site = db.get_one(Site, blog_id)
+        for name, value in change.items():
+            setattr(site, name, value)
+        db.commit()
+    client = admin_app.test_client()
+    _login(client)
+    for url in ("/admin/sites/blog/analytics/", "/admin/sites/blog/analytics/page?path=/deep/"):
+        body = client.get(url).text
+        assert "<code>/deep/</code>" in body
+        assert ('/deep/" target="_blank"' in body) is (not change)
+
+
 def test_analytics_page_detail_partial_vs_full(
     admin_app: Flask, db_session_factory: sessionmaker[Session]
 ) -> None:

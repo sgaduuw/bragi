@@ -1,6 +1,6 @@
 """Schema.org JSON-LD builder for resume pages.
 
-Composes a Person block with nested Organization (worksFor),
+Composes a Person block with an EmployeeRole per job (worksFor),
 EducationalOrganization (alumniOf), EducationalOccupationalCredential
 (hasCredential), and knowsLanguage entries from a validated
 ResumeData. The builder is a pure function -- no Flask context, no
@@ -48,17 +48,13 @@ def build_jsonld(*, page_title: str, resume: ResumeData) -> dict[str, Any]:
         jsonld["sameAs"] = [str(link.url) for link in resume.header.profile_links]
 
     if resume.experience:
-        jsonld["worksFor"] = [_position_to_org(p) for p in resume.experience]
+        jsonld["worksFor"] = [_position_to_role(p) for p in resume.experience]
 
     if resume.education:
         jsonld["alumniOf"] = [
             {
                 "@type": "EducationalOrganization",
                 "name": e.institution,
-                "alumni": {
-                    "@type": "EducationalOccupationalCredential",
-                    "name": e.degree,
-                },
             }
             for e in resume.education
         ]
@@ -81,24 +77,18 @@ def build_jsonld(*, page_title: str, resume: ResumeData) -> dict[str, Any]:
     return jsonld
 
 
-def _position_to_org(p: Position) -> dict[str, Any]:
-    """Render one Position as a schema.org Organization with a nested
-    OccupationalRole holding role / dates. End date omitted for
-    'Present' (None) roles."""
-    member: dict[str, Any] = {
-        "@type": "OccupationalRole",
-        "roleName": p.role,
-    }
-    if p.start_date:
-        member["startDate"] = p.start_date
-    if p.end_date:
-        member["endDate"] = p.end_date
+def _position_to_role(p: Position) -> dict[str, Any]:
+    """Render one Position as a schema.org EmployeeRole around its employer.
 
-    org: dict[str, Any] = {
-        "@type": "Organization",
-        "name": p.company,
-        "member": member,
-    }
+    The role repeats `worksFor`, which is how schema.org attaches dates to
+    a relationship. Without an end date the job reads as current.
+    """
+    org = {"@type": "Organization", "name": p.company}
     if p.location:
         org["location"] = p.location
-    return org
+    role: dict[str, Any] = {"@type": "EmployeeRole", "roleName": p.role, "worksFor": org}
+    if p.start_date:
+        role["startDate"] = p.start_date
+    if p.end_date:
+        role["endDate"] = p.end_date
+    return role

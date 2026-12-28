@@ -5,7 +5,7 @@
      - site: the current Site (for CTA url_for resolution + dismiss/snooze URLs)
 #}
 {% set cta_href = url_for(notice.cta_endpoint, **notice.cta_endpoint_kwargs)
-                   if notice.cta_endpoint else None %}
+                   if notice.cta_endpoint and permission_allows(notice.cta_permission, site) else None %}
 <article class="notice-card notice-card--{{ notice.severity | replace('_', '-') }}"
          id="notice-{{ notice.key | replace('.', '-') }}">
   <div class="notice-card__header">
@@ -14,18 +14,20 @@
       {% if cta_href %}<a href="{{ cta_href }}">{{ notice.title }}</a>
       {% else %}{{ notice.title }}{% endif %}
     </h3>
-    {% if notice.dismissible %}
+    {# Matches what the dismiss and snooze routes enforce. #}
+    {% if notice.dismissible and permission_allows('editor', site) %}
       <div class="notice-card__actions">
         <button type="button"
                 class="notice-card__snooze"
                 hx-post="{{ url_for('admin_notices.snooze_notice', site_slug=site.slug, notice_key=notice.key) }}"
-                hx-vals='{"hours": 24}'
+                hx-vals='{{ {"hours": 24, "_csrf_token": csrf_token()} | tojson }}'
                 hx-target="closest .notice-card"
                 hx-swap="delete">Snooze 24h</button>
         <button type="button"
                 class="notice-card__dismiss"
                 aria-label="Dismiss notice"
                 hx-post="{{ url_for('admin_notices.dismiss_notice', site_slug=site.slug, notice_key=notice.key) }}"
+                hx-vals='{{ {"_csrf_token": csrf_token()} | tojson }}'
                 hx-target="closest .notice-card"
                 hx-swap="delete">&times;</button>
       </div>

@@ -9,19 +9,28 @@
       action="{{ form_action }}">
   <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
 
+  {% if not is_edit or 'slug' in editable %}
   <fieldset>
     <label for="slug">Slug</label>
     <input type="text" name="slug" id="slug" required pattern="[a-z0-9-]+"
            value="{{ form.get('slug', '') }}">
     <small>Short identifier; used as a stable handle in imports and CLI.</small>
   </fieldset>
+  {% endif %}
 
+  {% if not is_edit or 'hostname' in editable %}
   <fieldset>
     <label for="hostname">Hostname</label>
     <input type="text" name="hostname" id="hostname" required
            value="{{ form.get('hostname', '') }}">
     <small>Public hostname the Host header must match (e.g. blog.example.com).</small>
   </fieldset>
+  {% else %}
+  <p>
+    This site's address is <code>{{ site.canonical_url or 'https://' ~ site.hostname }}</code>
+    (hostname <code>{{ site.hostname }}</code>). Only a superuser can change it.
+  </p>
+  {% endif %}
 
   <fieldset>
     <label for="title">Title</label>
@@ -43,12 +52,14 @@
     <small>IANA timezone name; defaults to UTC.</small>
   </fieldset>
 
+  {% if not is_edit or 'canonical_url' in editable %}
   <fieldset>
     <label for="canonical_url">Canonical URL</label>
     <input type="text" name="canonical_url" id="canonical_url"
            value="{{ form.get('canonical_url', '') }}">
     <small>Defaults to <code>https://&lt;hostname&gt;</code> when blank.</small>
   </fieldset>
+  {% endif %}
 
   <fieldset>
     <label for="theme">Theme</label>
@@ -163,11 +174,11 @@
 
   <div class="actions">
     <button type="submit">{{ 'Save' if is_edit else 'Create' }}</button>
-    <a href="{{ url_for('site_admin.list_sites') }}" class="btn secondary">Cancel</a>
+    <a href="{{ url_for('site_admin.site_dashboard', site_slug=site.slug) if is_edit and current_site else url_for('site_admin.list_sites') }}" class="btn secondary">Cancel</a>
   </div>
 </form>
 
-{% if is_edit %}
+{% if is_edit and permission_allows('superuser', site) %}
 <section class="maintenance">
   <h2>Maintenance</h2>
   <p style="color: #666; font-size: 0.9em;">

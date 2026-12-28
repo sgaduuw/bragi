@@ -32,18 +32,30 @@ from bragi.api import SiteSetting, hookimpl
 from bragi.contrib.indexnow.cli import indexnow_group
 from bragi.contrib.indexnow.views import bp as indexnow_bp
 from bragi.core.models.indexnow_ping import IndexNowPing
+from bragi.core.models.page import Page
+from bragi.core.models.post import Post
 from bragi.core.models.site import Site
+from bragi.core.seo import indexable_url
 from bragi.core.time import naive_utcnow
+from bragi.core.url import page_path_preview, post_url_for
 from bragi.settings import settings
 
 LOG = logging.getLogger(__name__)
 
 
-def _push_url_for_item(item: Any, session: Any) -> None:
+def _push_url_for_item(
+    item: Any, session: Any, *, recrawl: bool = False, before: dict[str, Any] | None = None
+) -> None:
     """Resolve site + URL + key, then enqueue a debounced ping on
-    the supplied session. Quiet on every miss path so a missing key,
-    a missing site, or a missing content-type spec never raises into
-    the calling lifecycle hook."""
+    the supplied session.
+
+    Only indexable URLs are pushed, unless `recrawl` says the engine
+    may hold a copy that just went stale (unpublished, or newly
+    noindex / canonical elsewhere) and must fetch it again to
+    find out. `before` pushes the address the item had at that
+    snapshot instead of its current one. Quiet on every miss path so
+    a missing key, a missing site, or a missing content-type spec
+    never raises into the calling lifecycle hook."""
     site_id = getattr(item, "site_id", None)
     if not isinstance(site_id, int):
         return
@@ -70,13 +82,28 @@ def _push_url_for_item(item: Any, session: Any) -> None:
     except Exception as exc:  # noqa: BLE001 -- url_for is plugin-defined
         LOG.warning("IndexNow: url_for failed for %r: %s", item, exc)
         return
+    if before and isinstance(item, Post):
+        slug = before.get("slug", item.slug)
+        path = post_url_for(site, slug, published_at=item.published_at, db=session)
+    elif before and isinstance(item, Page):
+        # Snapshots of edits that cannot move a page have no parent.
+        path = page_path_preview(
+            session,
+            site=site,
+            parent_id=before.get("parent_id", item.parent_id),
+            slug=before.get("slug", item.slug),
+            page_id=item.id,
+        )
     if path is None:
         # No public URL on this site (e.g. a post when the site
         # has no POST_INDEX page). Nothing to enqueue.
         return
 
-    canonical = site.base_url
-    url = f"{canonical}{path}"
+    url = indexable_url(item=item, site=site, public_path=path)
+    if url is None:
+        if not recrawl:
+            return
+        url = f"{site.base_url}{path}"
 
     # Enqueue a debounced ping on the SUPPLIED session (#430): no
     # fresh SessionLocal(), no inline HTTP, and no separate commit;
@@ -111,47 +138,60 @@ def _is_published(state: Any) -> bool:
     return status == "published"
 
 
+def _declared(state: dict[str, Any]) -> str | None:
+    """What a snapshot's page tells engines: None for noindex, else its override.
+
+    Snapshots from writers that cannot touch these fields omit them, so
+    both sides compare equal and read as "unchanged".
+    """
+    if state.get("noindex"):
+        return None
+    # A blog index ignores its stored override.
+    return "" if state.get("kind") == "post_index" else state.get("canonical_url") or ""
+
+
 @hookimpl
 def on_post_published(item: Any, session: Any) -> None:
-    # Fires only on transition-to-published, so a ping is always
-    # the right move.
+    # Fires only on transition-to-published, so any indexable item
+    # wants a ping.
     _push_url_for_item(item, session)
 
 
 @hookimpl
 def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], session: Any) -> None:
-    # Ping in two cases:
-    # 1) The item is currently published (any edit on a published
-    #    post wants the search engine to re-crawl).
+    # Ping in three cases:
+    # 1) The item is currently published and indexable (any edit
+    #    wants the search engine to re-crawl).
     # 2) The item *was* published and just got unpublished (so the
     #    search engine re-crawls and updates its index with the new
     #    404 / 410, instead of keeping a stale snapshot live).
+    # 3) The item *was* published and its noindex, canonical
+    #    override or page kind changed: the engine only learns that by fetching
+    #    the page again. Later edits of a noindex item stay silent.
     # A draft→draft edit (typo fix on a never-published post) is
     # silent: pinging IndexNow with a URL that 404s in delivery
     # wastes quota and trains the engine to downweight the host.
-    #
-    # An UNLISTED target is never pinged: unlisted means "hidden from
-    # discovery", so asking a search engine to (re-)crawl it is exactly
-    # backwards. It stays reachable and not-noindex, so any prior
-    # published snapshot persists regardless; we just don't re-promote it.
-    after_status = (
-        after.get("status") if isinstance(after, dict) else getattr(after, "status", None)
-    )
-    if after_status == "unlisted":
-        return
+    # Unlisting is case 2: the page stays up but turns noindex, and only
+    # a re-crawl drops it from an index that already lists it.
     if not _is_published(after) and not _is_published(before):
         return
-    _push_url_for_item(item, session)
+    recrawl = _is_published(before) and (
+        _declared(before) != _declared(after) or not _is_published(after)
+    )
+    # Engines know the address the item had while published, not one it got
+    # in the same save as it was taken down.
+    left = None if _is_published(after) else before
+    _push_url_for_item(item, session, recrawl=recrawl, before=left)
 
 
 @hookimpl
 def on_post_deleted(item: Any, session: Any) -> None:
     # Fires BEFORE the row is deleted, so url_for still works.
-    # No status filter: a deletion of any status wants the search
-    # engine to recrawl-and-confirm-404. (Draft deletions are
-    # almost no-ops because the URL was never crawled in the first
-    # place, but pinging is harmless and avoids a stale-cache edge
-    # case if a draft was ever briefly published.)
+    # Only indexable items are pinged; there is no other status filter,
+    # because a deletion wants the search engine to recrawl and confirm
+    # the 404. (Draft deletions are almost no-ops because the URL was
+    # never crawled in the first place, but pinging is harmless and
+    # avoids a stale-cache edge case if a draft was ever published.)
     _push_url_for_item(item, session)
 
 

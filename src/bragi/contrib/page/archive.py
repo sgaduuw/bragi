@@ -11,29 +11,24 @@ sites with many years of posts):
 Splits a separate module from `delivery.py` so the dispatcher
 stays a thin router and the archive queries live next to each
 other. Tests cover the queries here; the dispatcher just calls
-into `render_archive_*` and attaches the same cache validators
-as the rest of the post-index URL space.
+into `render_archive_*`.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+from calendar import month_name
+from functools import partial
 from typing import cast
 
-from flask import abort, make_response, render_template, request
+from flask import abort, make_response, render_template
 from sqlalchemy import Select, extract, func, select
 from werkzeug.wrappers import Response
 
-from bragi.core.cache import attach_validators, etag_for, fold_site_mtime, maybe_304
+from bragi.contrib.page.listing import listing_head
 from bragi.core.db import SessionLocal
 from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.site import Site
-
-# Sentinel for ETag versioning: when the markup shape changes,
-# bump this so caches don't serve a stale render. Per-row
-# updated_at folds into the last-modified value for invalidation
-# of the actual data.
-ARCHIVE_ETAG_VERSION = "v1"
+from bragi.core.url import archive_url_for
 
 
 def _post_archive_base_query(site_id: int) -> Select[Post]:
@@ -52,7 +47,6 @@ def render_archive_index(site: Site) -> Response:
             select(
                 extract("year", Post.published_at).label("year"),
                 func.count().label("count"),
-                func.max(Post.updated_at).label("last_modified"),
             )
             .where(
                 Post.site_id == site.id,
@@ -66,24 +60,20 @@ def render_archive_index(site: Site) -> Response:
     # mypy types them as callables for some Row variants. The
     # int() cast is correct at runtime.
     years = [(int(r.year), int(r.count)) for r in rows]  # type: ignore[call-overload]
-    last_modified = fold_site_mtime(
-        max(
-            (r.last_modified for r in rows if r.last_modified is not None),
-            default=datetime(1970, 1, 1),
-        )
-    )
-    etag = etag_for("archive-years", f"{ARCHIVE_ETAG_VERSION}|{site.id}", last_modified)
-    not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
-    if not_modified is not None:
-        return not_modified
     body = render_template(
         "delivery/archive_years.html",
         site=site,
         years=years,
+        url_for_archive=partial(archive_url_for, site),
+        **listing_head(
+            site,
+            title="Archive",
+            description=f"All posts on {site.title}, by year.",
+            path=archive_url_for(site),
+            noindex=not years,
+        ),
     )
-    response = make_response(body)
-    attach_validators(response, etag=etag, last_modified=last_modified)
-    return cast(Response, response)
+    return cast(Response, make_response(body))
 
 
 def render_archive_year(site: Site, year: int) -> Response:
@@ -96,7 +86,6 @@ def render_archive_year(site: Site, year: int) -> Response:
             select(
                 extract("month", Post.published_at).label("month"),
                 func.count().label("count"),
-                func.max(Post.updated_at).label("last_modified"),
             )
             .where(
                 Post.site_id == site.id,
@@ -111,29 +100,20 @@ def render_archive_year(site: Site, year: int) -> Response:
         abort(404)
     # See comment in render_archive_index re: the int() cast.
     months = [(int(r.month), int(r.count)) for r in rows]  # type: ignore[call-overload]
-    last_modified = fold_site_mtime(
-        max(
-            (r.last_modified for r in rows if r.last_modified is not None),
-            default=datetime(1970, 1, 1),
-        )
-    )
-    etag = etag_for(
-        "archive-year",
-        f"{ARCHIVE_ETAG_VERSION}|{site.id}|{year}",
-        last_modified,
-    )
-    not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
-    if not_modified is not None:
-        return not_modified
     body = render_template(
         "delivery/archive_year.html",
         site=site,
         year=year,
         months=months,
+        url_for_archive=partial(archive_url_for, site),
+        **listing_head(
+            site,
+            title=f"Archive {year}",
+            description=f"Posts published on {site.title} in {year}, by month.",
+            path=archive_url_for(site, year),
+        ),
     )
-    response = make_response(body)
-    attach_validators(response, etag=etag, last_modified=last_modified)
-    return cast(Response, response)
+    return cast(Response, make_response(body))
 
 
 def render_archive_month(site: Site, year: int, month: int) -> Response:
@@ -158,22 +138,18 @@ def render_archive_month(site: Site, year: int, month: int) -> Response:
         )
     if not posts:
         abort(404)
-    last_modified = fold_site_mtime(max(p.updated_at for p in posts))
-    etag = etag_for(
-        "archive-month",
-        f"{ARCHIVE_ETAG_VERSION}|{site.id}|{year}|{month}",
-        last_modified,
-    )
-    not_modified = maybe_304(request, etag=etag, last_modified=last_modified)
-    if not_modified is not None:
-        return not_modified
     body = render_template(
         "delivery/archive_month.html",
         site=site,
         year=year,
         month=month,
         posts=posts,
+        url_for_archive=partial(archive_url_for, site),
+        **listing_head(
+            site,
+            title=f"Archive {year}-{month:02d}",
+            description=f"Posts published on {site.title} in {month_name[month]} {year}.",
+            path=archive_url_for(site, year, month),
+        ),
     )
-    response = make_response(body)
-    attach_validators(response, etag=etag, last_modified=last_modified)
-    return cast(Response, response)
+    return cast(Response, make_response(body))

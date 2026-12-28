@@ -13,7 +13,8 @@ from pathlib import Path
 
 import click
 import jinja2
-from flask import Blueprint, Flask, g, render_template, session
+from flask import Blueprint, Flask, g, redirect, session, url_for
+from flask.typing import ResponseReturnValue
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from bragi import __version__
@@ -24,11 +25,11 @@ from bragi.core.middleware.csrf import register_csrf
 from bragi.core.middleware.form_limits import register_form_limits
 from bragi.core.middleware.sessions import register_server_sessions
 from bragi.core.middleware.site_resolver import register_site_resolver
-from bragi.core.permissions import accessible_sites_for
+from bragi.core.permissions import accessible_sites_for, permission_allows
 from bragi.core.registry import Registry
 from bragi.core.render.markdown import install_app_renderer
 from bragi.core.render.transforms import TransformRegistry
-from bragi.core.security import current_user, is_superuser
+from bragi.core.security import current_user
 from bragi.plugins import create_plugin_manager
 from bragi.settings import assert_secret_key_safe, settings
 
@@ -43,8 +44,8 @@ CACHE_POLICIES_ADMIN = CACHE_POLICIES["admin"]
 # - `https://esm.sh`: the TipTap editor module imports from it. (Its per-page
 #   config rides a non-executable `application/json` island, not restricted by
 #   script-src.)
-# - `'unsafe-eval'`: htmx evaluates `hx-trigger` filter expressions (e.g.
-#   `keyup[key=='Enter']`, which the inline-edit cells use) via `Function()`.
+# - `'unsafe-eval'`: htmx evaluates `hx-on` handlers (the page editor's
+#   "Recompute slug" button uses one) via `Function()`.
 #   There is no htmx 1.x config to avoid this without dropping those features;
 #   the eval sinks are author-controlled `hx-*` attribute values, not
 #   user-injected, so the residual risk is low.
@@ -345,33 +346,20 @@ def create_admin_app() -> Flask:
     # an app context.
     install_app_renderer(app, pm.hook.register_markdown_extension())
 
+    app.jinja_env.globals["permission_allows"] = permission_allows
+
     # Expose registry-derived bits to every template (admin chrome,
     # logged-in user). Plugins that need additional template
     # variables register them via `register_template_globals`.
     @app.context_processor
     def _inject_admin_context() -> dict[str, object]:
-        # NavItem.permission gates visibility. None = always show;
-        # 'superuser' = current user must have is_superuser=True;
-        # 'site_owner' = current user owns the site in scope (P4
-        # / #80; superusers also pass). Unknown permission
-        # strings hide by default.
-        def _visible(item: object) -> bool:
-            perm = getattr(item, "permission", None)
-            if perm is None:
-                return True
-            if perm == "superuser":
-                return is_superuser()
-            if perm == "site_owner":
-                if is_superuser():
-                    return True
-                cur_site = getattr(g, "current_site", None)
-                cur_user = current_user()
-                if cur_site is None or cur_user is None:
-                    return False
-                return getattr(cur_site, "owner_user_id", None) == cur_user.id
-            return False
-
-        visible_nav = [i for i in registry.admin_nav if _visible(i)]
+        site = getattr(g, "current_site", None)
+        # Resolved once per distinct permission: each role check costs two
+        # queries, and this runs for every render including htmx cells.
+        allowed = {
+            p: permission_allows(p, site) for p in {i.permission for i in registry.admin_nav}
+        }
+        visible_nav = [i for i in registry.admin_nav if allowed[i.permission]]
         sorted_nav = sorted(visible_nav, key=lambda i: (i.section, i.weight))
         # P2: nav items split by scope. `global_nav_items` always
         # show in the chrome (Sites, Sessions, Audit, Account, ...).
@@ -388,17 +376,15 @@ def create_admin_app() -> Flask:
         account_menu_items = [i for i in global_nav_items if i.section == "account"]
         global_nav_groups = _group_nav_by_section(global_row_items)
         site_nav_groups = _group_nav_by_section(site_nav_items)
-        # Sites this user can access, for the in-row site switcher.
-        # The same helper backs the global Sites list, so the two
-        # surfaces never disagree about reachability.
+        # Active sites this user can access, for the in-row site
+        # switcher. The global Sites list also shows superusers the
+        # deactivated ones, to reactivate them.
         user_visible_sites = accessible_sites_for(current_user())
         return {
             # Back-compat alias: a couple of older templates still
             # iterate `nav_items` as the full ordered list. New
             # chrome iterates the split lists.
             "nav_items": sorted_nav,
-            "global_nav_items": global_nav_items,
-            "site_nav_items": site_nav_items,
             "global_nav_groups": global_nav_groups,
             "site_nav_groups": site_nav_groups,
             "account_menu_items": account_menu_items,
@@ -408,6 +394,7 @@ def create_admin_app() -> Flask:
             "current_site_slug": getattr(g, "site_slug", None),
             "current_user_email": session.get("user_email"),
             "current_user_display_name": session.get("user_display_name"),
+            "bragi_version": __version__,
         }
 
     # Inject collect_notices into every per-site admin render so the
@@ -448,27 +435,11 @@ def create_admin_app() -> Flask:
 
         return {"notices": notices, "notices_css_url": notices_css_url}
 
-    # Index renders through the admin base template so the nav,
-    # logout button, and flash slot show up. The page itself is a
-    # sections grid derived from `nav_items`, so it self-updates
-    # when plugins add new admin surfaces.
-    #
-    # notice_summaries: per-site NoticeSummary for the dot indicators
-    # shown in each site card. Skipped when no user is logged in (the
-    # login redirect fires before this runs in practice, but the guard
-    # is defensive).
+    # The sites list is the landing page; it sends a user with one site on
+    # to that site's dashboard.
     @app.route("/")
-    def index() -> str:
-        from bragi.core.admin_notices import collect_notices_for_index
-
-        user = current_user()
-        sites = accessible_sites_for(user)
-        notice_summaries = collect_notices_for_index(sites, user) if user is not None else {}
-        return render_template(
-            "admin/index.html",
-            version=__version__,
-            notice_summaries=notice_summaries,
-        )
+    def index() -> ResponseReturnValue:
+        return redirect(url_for("site_admin.list_sites"))
 
     return app
 

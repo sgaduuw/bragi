@@ -34,7 +34,7 @@
       <td>
         <form method="post"
               action="{{ url_for('team_admin.revoke', user_id=user.id) }}"
-              onsubmit="return confirm('Revoke {{ user.email }}\'s role on this site?');"
+              onsubmit='return confirm({{ ("Revoke the role of " ~ user.email ~ " on this site?") | tojson }});'
               style="display: inline; margin: 0;">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="danger">Revoke</button>

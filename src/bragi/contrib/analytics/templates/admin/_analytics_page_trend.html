@@ -1,7 +1,7 @@
 {# Per-path daily pageview trend. Rendered standalone (htmx swap into
    #page-trend) or included by analytics_page_detail.html (full page). #}
 <h3>{{ title or path }} <small>({{ total }} pageviews / {{ window }}d)</small></h3>
-<p><a href="{{ site_base }}{{ path }}" target="_blank" rel="noopener"><code>{{ path }}</code></a></p>
+<p>{% if site_base %}<a href="{{ site_base }}{{ path }}" target="_blank" rel="noopener"><code>{{ path }}</code></a>{% else %}<code>{{ path }}</code>{% endif %}</p>
 {% if trend %}
 <table>
   <thead><tr><th>Day</th><th>Pageviews</th></tr></thead>

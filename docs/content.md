@@ -12,7 +12,7 @@ including resume sections. When you reopen the same editor, choose **Restore** t
 recover a copy or **Discard** to remove it. Copies belong to your account, site and
 editor; each tab keeps its own copy. Live editors and working copies are separate.
 If the original post, page or working copy no longer exists, open **Browser recovery**
-on the site's dashboard or another site admin page. The read-only copies let you
+at the bottom of the site's dashboard or another site admin page. The read-only copies let you
 select and copy your writing, including resume fields, without publishing anything.
 A stale Discard action refuses to remove a copy changed in another tab.
 
@@ -29,6 +29,9 @@ its original version check. Working-copy promotion also checks whether the live
 content changed since staging. Working copies created before this protection
 cannot be promoted until restaged.
 
+When a post or page has a working copy, its live editor and its row in the list
+link to it. Staging again from the live editor replaces that copy, after asking.
+
 To recover a legacy or conflicting working copy:
 
 1. Copy all your changed fields somewhere safe **before restaging**. Restaging
@@ -40,8 +43,9 @@ To recover a legacy or conflicting working copy:
 
 ## Search and social previews
 
-Post and page editors show illustrative search and social cards using the same
-metadata rules as the public site. After changing fields, choose **Update previews**
+The **Search and sharing** section of the post and page editors shows illustrative
+search and social cards using the same metadata rules as the public site. It is
+folded until one of its fields is set. After changing fields, choose **Update previews**
 to refresh the cards. This reads the submitted form without saving or publishing;
 choose the normal save action when ready. Further typing requires another preview
 update. Search engines and sharing services may choose a different presentation.
@@ -67,15 +71,14 @@ absolute addresses and local social-image URLs are unavailable.
 
 ## Scheduling posts
 
-In the post editor, choose **Scheduled**, enter a future **Publication time**,
-and save. The time uses the site's displayed timezone, not the browser's timezone.
+In the post editor, choose the status **Scheduled**, enter a future
+**Publication time**, which appears with that status, and save. The time uses the site's displayed timezone, not the browser's timezone.
 The saved schedule shows its UTC offset. Bragi stores the instant in UTC, so a later
 site-timezone change only changes its display. Reload an editor opened before such
 a change before saving a schedule.
 
-Reopen the post to inspect or change its time. To cancel, choose **Draft** and save;
-the inline status control can also cancel by selecting Draft. Scheduling does not
-publish immediately. A post already public must be unpublished before scheduling;
+Reopen the post to inspect or change its time. To cancel, choose **Draft** and save.
+Scheduling does not publish immediately. A post already public must be unpublished before scheduling;
 working-copy promotion remains immediate.
 
 New schedules cannot use a local time skipped by a daylight-saving change, or one
@@ -132,18 +135,22 @@ posts without a time need a time entered, or cancellation to Draft.
   pronouns, bio, rel="me" links) surfaces as an h-card "About the
   author" aside below the body (per-site optional), and enriches the
   post's JSON-LD author. A table of contents auto-renders for multi-section posts
-  (h2 / h3 headings).
+  (h2 / h3 headings). A `#` heading in the body renders as h2, because
+  the title is the page's h1.
 - **Related posts at end of article.** Tag-overlap ranks
   same-site published posts ("more shared tags wins, recency
   ties"); rendered as a "You may also like" aside under the body.
-  Per-site count override via `/admin/sites/<slug>/settings/`
+  Per-site count override via **Site settings**
   (`related_posts_count`, default 3); zero-tag posts render no aside.
-- **Chronological archive.** `<post_index>/archive/` lists years
-  with counts (newest first); drilling in shows months for that
+- **Tag pages.** Each post links its tags under the body.
+  `<post_index>/<tag_segment>/<slug>/` lists a tag's published posts,
+  newest first; a tag without any is marked noindex. Internal tags
+  from a Ghost import (`#name`) are not shown, and are noindex too.
+- **Chronological archive.** Linked from the blog index,
+  `<post_index>/archive/` lists years with counts (newest first); drilling in shows months for that
   year, then posts in that month (oldest first, journal-style).
   Drafts are excluded; out-of-range or empty buckets 404. Each
-  level carries the standard `ETag` + `Last-Modified` validators
-  so feed readers and crawlers get cheap 304s.
+  level carries an `ETag`, so crawlers get cheap 304s.
 - **Auto-navigation from the page tree.** Published pages
   appear in the public-site header nav by default, ordered by
   a per-page `menu_order`. Direct children become a native
@@ -159,7 +166,8 @@ posts without a time need a time entered, or cancellation to Draft.
   Card meta on every post and page (with a per-post / per-page
   attachment override and a per-site default OG image), so
   social shares render rich previews. Per-site `sitemap.xml`,
-  `robots.txt`, `security.txt`. Atom 1.0 feeds at `/feed.xml`
+  tag and archive pages included (without noindex content or content whose canonical URL points
+  elsewhere), `robots.txt`, `security.txt`. Atom 1.0 feeds at `/feed.xml`
   (whole site, newest 50 by default; the per-site `feed_entry_limit`
   setting changes that, 0 for all) and
   `<post_index>/<tag_segment>/<slug>/feed.xml` (per tag).
@@ -177,14 +185,18 @@ posts without a time need a time entered, or cancellation to Draft.
   revision so it stays reversible).
 - **HTTP caching baked in.** Delivery 2xx HTML carries
   `Cache-Control` (short browser cache, longer shared cache),
-  weak `ETag`, and `Last-Modified`; `If-None-Match` /
-  `If-Modified-Since` short-circuit to 304. Admin forces
+  and a weak `ETag` of the rendered page; a matching `If-None-Match`
+  gets a 304. There is no `Last-Modified`, because no single date
+  covers everything a page shows. Admin forces
   `private, no-store`. The `on_cache_purge` plugin hookspec
   fires on every content commit so a CDN invalidator has
   something to subscribe to.
 - **Push-crawl via IndexNow.** Post / page publish, update, and
   delete enqueue a debounced ping so participating search engines
-  (Bing, Yandex, Seznam, Naver, ...) hear about the change. The POST
+  (Bing, Yandex, Seznam, Naver, ...) hear about the change. Content that
+  is noindex or canonical elsewhere is skipped, apart from a ping when
+  it starts or stops being so, or is unpublished or made Unlisted. Saves
+  that skip the redirect send no update ping. The POST
   is off the request path: the lifecycle hook records the URL and the
   `bragi-tasks` worker (`bragi indexnow send-pending`) sends it once
   the hold-off window (`BRAGI_INDEXNOW_DEBOUNCE_SECONDS`, default
@@ -288,7 +300,9 @@ in place rather than duplicating them.
   the first user. Permalinks captured at export time become 301
   redirects to the bragi canonical (posts resolve through the
   site's `post_index` page; pages resolve through the static-page
-  chain). Idempotency keys on `(site_id, source_id)` via
+  chain). Percent-encoded post and page slugs (`caf%c3%a9`) are
+  stored decoded (`café`), unless another post or sibling page already
+  has that slug. Idempotency keys on `(site_id, source_id)` via
   `wp:post_id`. CLI: `bragi import wordpress --site <slug> [--author <email>] [--dry-run] <wxr.xml>`.
 - **LinkedIn** (`bragi.contrib.import_linkedin`). Reads the
   seven resume-relevant CSVs in LinkedIn's "Download your data"

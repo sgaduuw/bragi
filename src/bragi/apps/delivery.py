@@ -11,12 +11,12 @@ from typing import cast
 
 import click
 import jinja2
-from flask import Flask, abort, g
+from flask import Flask, abort, g, request
 from flask.typing import ResponseReturnValue
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.wrappers import Response
 
-from bragi.core.cache import apply_cache_policy
+from bragi.core.cache import apply_cache_policy, revalidate_by_content
 from bragi.core.errors import register_error_handlers
 from bragi.core.healthz import register_healthz
 from bragi.core.middleware.form_limits import register_form_limits
@@ -26,6 +26,7 @@ from bragi.core.registry import Registry
 from bragi.core.render.markdown import install_app_renderer
 from bragi.core.render.transforms import TransformRegistry
 from bragi.core.themes import ThemeAwareLoader
+from bragi.core.time import utc_iso
 from bragi.plugins import create_plugin_manager
 from bragi.settings import assert_secret_key_safe, settings
 
@@ -124,11 +125,13 @@ def create_delivery_app() -> Flask:
     # existing header. 3xx and 4xx responses skip the header: a
     # 301 should not be cached as aggressively as a successful
     # GET, and a 404 served by the redirect chain may still mutate.
+    # Registered before the plugins' hooks, so it runs after them and
+    # they see the page rather than a 304.
     @app.after_request
     def _add_default_cache_headers(response):  # type: ignore[no-untyped-def]
         if 200 <= response.status_code < 300:
             apply_cache_policy(response, "default-html")
-        return response
+        return revalidate_by_content(response, request)
 
     pm.hook.on_app_init(app=app, registry=registry)
 
@@ -149,6 +152,7 @@ def create_delivery_app() -> Flask:
     for bp in pm.hook.register_delivery_blueprint():
         app.register_blueprint(bp)
 
+    app.jinja_env.filters["utc_iso"] = utc_iso
     pm.hook.register_template_globals(env=app.jinja_env)
     pm.hook.register_markdown_transform(registry=md_transforms)
     pm.hook.register_html_transform(registry=html_transforms)

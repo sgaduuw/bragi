@@ -12,7 +12,10 @@ DB, not `:memory:`):
 
 from __future__ import annotations
 
+from urllib.parse import unquote
+
 import pytest
+from bs4 import BeautifulSoup
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import select
@@ -99,6 +102,12 @@ def _login(client: FlaskClient) -> None:
         headers={"Host": HOST_A},
     )
     assert resp.status_code == 302, f"login failed: {resp.status_code}"
+
+
+def _listed(html: bytes) -> list[str]:
+    """The addresses in the list's rows."""
+    rows = BeautifulSoup(html, "html.parser").select("#notfound-list .bulk-row-title")
+    return [row.get_text(strip=True) for row in rows]
 
 
 def _rows(factory: sessionmaker[Session]) -> list[NotFound]:
@@ -344,8 +353,7 @@ def test_bulk_gone_creates_410_redirects_and_hides_rows(
         assert all(r.match_type == MatchType.EXACT and r.active for r in reds)
     # The rows auto-hide (an active exact redirect now covers each path).
     body = client.get("/admin/sites/blog/not-found/", headers={"Host": HOST_A}).data
-    assert b"<code>/bulk-a/</code>" not in body
-    assert b"<code>/bulk-b/</code>" not in body
+    assert _listed(body) == []
 
 
 def test_bulk_gone_is_idempotent(
@@ -407,29 +415,26 @@ def test_bulk_is_site_scoped(
             assert db.get(NotFound, i).status == NotFoundStatus.OPEN  # type: ignore[union-attr]
 
 
-def test_row_actions_render_as_dropdown_plus_standalone_ignore(
+def test_row_menu_holds_every_action(
     admin_app_file_db: Flask,
     delivery_app_file_db: Flask,
     file_db_session_factory: sessionmaker[Session],
 ) -> None:
-    """The resolving actions collapse into a `row-actions` dropdown; the
-    permanent Ignore stays a standalone button. Guards the markup so the
-    dismiss/ignore/redirect endpoints stay wired after the UI tidy-up."""
     _seed(file_db_session_factory)
     _record_404(delivery_app_file_db, "/tidy/", HOST_A)
-
     client = admin_app_file_db.test_client()
     _login(client)
-    body = client.get("/admin/sites/blog/not-found/", headers={"Host": HOST_A}).data.decode()
-    assert 'class="row-actions"' in body
-    assert "Actions" in body
-    # The five folded actions + the standalone Ignore are all present.
-    assert "notfound_admin.dismiss" not in body  # url_for resolved to a path
-    assert "/dismiss" in body
-    assert "/ignore" in body
-    assert "New page" in body and "New post" in body
-    assert "Create redirect" in body and "Mark Gone" in body
-    assert ">Ignore</button>" in body
+    body = client.get("/admin/sites/blog/not-found/", headers={"Host": HOST_A}).data
+    menu = BeautifulSoup(body, "html.parser").select_one("#notfound-list .row-actions")
+    assert menu is not None
+    assert [el.get_text(strip=True) for el in menu.select("a, button")] == [
+        "Create redirect",
+        "Mark as gone (410)",
+        "New page",
+        "New post",
+        "Dismiss",
+        "Ignore for good",
+    ]
 
 
 def test_open_row_hidden_when_exact_redirect_covers_it(
@@ -485,9 +490,8 @@ def test_dismiss_marks_dismissed_and_drops_from_list(
     with file_db_session_factory() as db:
         assert db.get(NotFound, nf_id).status == NotFoundStatus.DISMISSED  # type: ignore[union-attr]
     listing = client.get("/admin/sites/blog/not-found/", headers={"Host": HOST_A})
-    # Assert against the table cell, not the whole page: the "Dismissed
-    # /spam/." flash banner also renders the path as plain text.
-    assert b"<code>/spam/</code>" not in listing.data
+    assert b"Dismissed /spam/." in listing.data  # The message names it too.
+    assert _listed(listing.data) == []
 
 
 def test_dismissed_row_reopens_on_rehit(
@@ -519,7 +523,7 @@ def test_dismissed_row_reopens_on_rehit(
         assert row.status == NotFoundStatus.OPEN  # type: ignore[union-attr]
         assert row.count == 2  # type: ignore[union-attr]
     listing = client.get("/admin/sites/blog/not-found/", headers={"Host": HOST_A})
-    assert b"<code>/recurring/</code>" in listing.data
+    assert _listed(listing.data) == ["/recurring/"]
 
 
 def test_ignore_is_permanent_and_never_reopens(
@@ -586,32 +590,6 @@ def test_suggestion_renders_for_a_near_miss(
     _login(client)
     resp = client.get("/admin/sites/blog/not-found/", headers={"Host": HOST_A})
     assert resp.status_code == 200
-    # The fuzzy match surfaces /introduction/ as the suggested target.
-    assert b"/introduction/" in resp.data
-
-
-def test_list_dispatch_full_partial_boosted(
-    admin_app_file_db: Flask,
-    delivery_app_file_db: Flask,
-    file_db_session_factory: sessionmaker[Session],
-) -> None:
-    _seed(file_db_session_factory)
-    _record_404(delivery_app_file_db, "/dead/", HOST_A)
-
-    client = admin_app_file_db.test_client()
-    _login(client)
-    url = "/admin/sites/blog/not-found/"
-
-    # Cold load: full page (admin chrome present).
-    full = client.get(url, headers={"Host": HOST_A})
-    assert b"notfound-list-table" in full.data
-    assert b"admin-content" in full.data
-
-    # htmx in-page swap: bare partial (no chrome).
-    partial = client.get(url, headers={"Host": HOST_A, "HX-Request": "true"})
-    assert b"notfound-list-table" in partial.data
-    assert b"admin-content" not in partial.data
-
-    # Boosted rail nav sends HX-Request AND HX-Boosted: must be full page.
-    boosted = client.get(url, headers={"Host": HOST_A, "HX-Request": "true", "HX-Boosted": "true"})
-    assert b"admin-content" in boosted.data
+    link = BeautifulSoup(resp.data, "html.parser").select_one("#notfound-list .row-sub a")
+    assert link is not None and link.get_text(strip=True) == "redirect to /introduction/"
+    assert "target=/introduction/" in unquote(link["href"])

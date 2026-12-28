@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
+from bs4 import BeautifulSoup
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import func, select
@@ -137,8 +138,11 @@ def test_list_shows_tags_with_counts_and_is_site_scoped(
     _login(client)
     body = client.get("/admin/sites/blog/tags/", headers={"Host": HOST_A}).data.decode()
     assert "Python" in body and "ML" in body
-    # python is on 2 posts, ml on 2 posts.
-    assert body.count("<td>2</td>") >= 2
+    rows = BeautifulSoup(body, "html.parser").select("#tag-list tbody tr")
+    counts = {
+        row.select_one(".bulk-row-title").text: row.select_one(".col-num").text for row in rows
+    }
+    assert counts == {"ML": "2", "Python": "2"}
     # Site B's tag ("Python (B)") must not leak into site A's list.
     assert "Python (B)" not in body
 
@@ -184,6 +188,23 @@ def test_list_public_tag_link_uses_delivery_base_url_in_dev(
     _login(client)
     body = client.get("/admin/sites/blog/tags/", headers={"Host": HOST_A}).data.decode()
     assert 'href="http://localhost:8002/posts/tag/python/"' in body
+
+
+def test_list_has_no_public_link_for_an_inactive_site(
+    admin_app_file_db: Flask, file_db_session_factory: sessionmaker[Session]
+) -> None:
+    """Delivery answers only for active sites, so the link would be a 404."""
+    _seed(file_db_session_factory)
+    client = admin_app_file_db.test_client()
+    _login(client)
+    url = "/admin/sites/blog/tags/"
+    assert "/posts/tag/python/" in client.get(url, headers={"Host": HOST_A}).text
+    with file_db_session_factory() as db:
+        db.execute(select(Site).where(Site.slug == "blog")).scalar_one().active = False
+        db.commit()
+    page = client.get(url, headers={"Host": HOST_A})
+    assert page.status_code == 200 and "Python" in page.text
+    assert "/posts/tag/python/" not in page.text
 
 
 # --------------------------------------------------------------------------

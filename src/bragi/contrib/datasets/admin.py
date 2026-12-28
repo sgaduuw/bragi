@@ -17,7 +17,7 @@ from pathlib import Path
 
 from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 from flask.typing import ResponseReturnValue
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from bragi.api import Crumb, set_breadcrumbs
@@ -31,11 +31,12 @@ from bragi.contrib.datasets.render import render_table
 from bragi.contrib.datasets.rerender import rerender_for_dataset
 from bragi.core.audit import audit
 from bragi.core.db import SessionLocal
-from bragi.core.htmx import is_htmx, wants_partial
+from bragi.core.htmx import is_htmx
 from bragi.core.models import Attachment, AttachmentRendition, Dataset, DatasetQuery
 from bragi.core.models.dataset import DATASET_FORMATS, DATASET_SOURCE_TYPES
 from bragi.core.models.site import Site
-from bragi.core.permissions import require_role, resolve_site_or_abort
+from bragi.core.pagination import list_args, search_arg
+from bragi.core.permissions import has_role, require_role, resolve_site_or_abort
 from bragi.core.storage import resolve as resolve_storage
 from bragi.settings import settings
 
@@ -101,17 +102,29 @@ def _storage_key_shared(db: Session, key: str, *, exclude_dataset_id: int | None
 
 @bp.route("/", methods=["GET"])
 def list_datasets(site_slug: str) -> ResponseReturnValue:
+    set_breadcrumbs(Crumb("Datasets", None))
+    query = search_arg()
     with SessionLocal() as db:
         site = resolve_site_or_abort(db, site_slug)
-        rows = (
-            db.execute(select(Dataset).where(Dataset.site_id == site.id).order_by(Dataset.name))
-            .scalars()
-            .all()
-        )
-    set_breadcrumbs(Crumb("Datasets", None))
-    if wants_partial():
-        return render_template("admin/datasets/_list_table.html", rows=rows)
-    return render_template("admin/datasets/list.html", rows=rows)
+        found = select(Dataset).where(Dataset.site_id == site.id).order_by(Dataset.name)
+        if query:
+            found = found.where(
+                or_(
+                    Dataset.name.contains(query, autoescape=True),
+                    Dataset.slug.contains(query, autoescape=True),
+                    Dataset.description.contains(query, autoescape=True),
+                )
+            )
+        # ponytail: no paging; datasets are uploaded by hand, a few per site.
+        rows = db.scalars(found).all()
+        is_editor = has_role("editor", site.id)
+    return render_template(
+        "admin/datasets/list.html",
+        rows=rows,
+        is_editor=is_editor,
+        query=query,
+        list_args=list_args(),
+    )
 
 
 @bp.route("/new", methods=["GET", "POST"])
@@ -222,9 +235,12 @@ def detail(site_slug: str, dataset_slug: str) -> ResponseReturnValue:
         db.expunge(row)
         for q in queries:
             db.expunge(q)
+        is_editor = has_role("editor", site.id)
 
     set_breadcrumbs(Crumb("Datasets", "dataset_admin.list_datasets"), Crumb(row.name, None))
-    return render_template("admin/datasets/detail.html", row=row, queries=queries)
+    return render_template(
+        "admin/datasets/detail.html", row=row, queries=queries, is_editor=is_editor
+    )
 
 
 @bp.route("/<dataset_slug>/reupload", methods=["POST"])
@@ -308,7 +324,7 @@ def delete(site_slug: str, dataset_slug: str) -> ResponseReturnValue:
         extra={"slug": dataset_slug, "rerendered_rows": stats.rows_updated},
     )
     flash(f"Dataset {dataset_slug} deleted.", "success")
-    return redirect(url_for("dataset_admin.list_datasets"))
+    return redirect(url_for("dataset_admin.list_datasets", **list_args()))
 
 
 # ---------------------------------------------------------------------------

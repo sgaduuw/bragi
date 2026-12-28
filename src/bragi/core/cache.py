@@ -9,9 +9,8 @@ Three small surfaces live here:
   Flask response unless one is already present (so a view that
   needs a one-off policy can override without being clobbered by
   a later `after_request` hook).
-- `etag_for(...)` + `maybe_304(request, ...)`: compute a weak
-  ETag and serve a 304 when the client's `If-None-Match` /
-  `If-Modified-Since` matches.
+- `revalidate_by_content(response, request)`: ETag and 304 for
+  every HTML page of the delivery app.
 
 `on_cache_purge(scope, key)` is the corresponding plugin
 hookspec (defined in `bragi.hookspecs`). The admin views fire it
@@ -22,44 +21,11 @@ zero-cost pass-through until somebody wires it.
 
 from __future__ import annotations
 
-import hashlib
-from datetime import UTC, datetime
-from email.utils import format_datetime, parsedate_to_datetime
 from typing import TYPE_CHECKING
-
-from flask import g
 
 if TYPE_CHECKING:
     from flask import Request
     from werkzeug.wrappers import Response
-
-
-def fold_site_mtime(last_modified: datetime | None) -> datetime | None:
-    """Fold the active site's ``updated_at`` into a content page's last-modified.
-
-    A delivery content page renders site-level state (site settings like
-    ``show_author_bio``, plus the title, theme, and nav), so a site edit must
-    bust the page's conditional-GET validator even when the content row itself
-    is untouched. Without this, a browser/proxy ``If-None-Match`` gets a 304 and
-    keeps the stale render until the content is next saved (the 1.53.0
-    show_author_bio toggle hit exactly this). Reads ``g.site`` (set by the
-    site-resolver middleware on every delivery request). Returns the later of
-    the content and site timestamps, or whichever is non-None.
-    """
-    site = g.get("site")
-    site_mtime: datetime | None = getattr(site, "updated_at", None) if site is not None else None
-    if site_mtime is None:
-        return last_modified
-    if last_modified is None:
-        return site_mtime
-    return max(last_modified, site_mtime)
-
-
-def _as_utc(dt: datetime) -> datetime:
-    """SQLite drops tzinfo on round-trip; the project convention is
-    that every stored timestamp is UTC, so naive datetimes get the
-    timezone reattached here rather than at every caller."""
-    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 # Named policies. Short browser cache + longer shared cache by
@@ -90,78 +56,21 @@ def apply_cache_policy(response: Response, name: str) -> Response:
     return response
 
 
-def etag_for(scope: str, identifier: object, updated_at: datetime | None) -> str:
-    """Build a deterministic weak ETag for a content row.
+def revalidate_by_content(response: Response, request: Request) -> Response:
+    """Give an HTML page an ETag of its bytes; answer a matching GET with a 304.
 
-    `scope` is the content-type name (`post`, `page`, `feed`, ...);
-    `identifier` is the per-scope key (post id, site id, ...);
-    `updated_at` is the row's last-mutation timestamp. Weak ETags
-    are appropriate here: the byte representation can vary on
-    template tweaks while the semantic content is unchanged, and
-    the browser-cache use case doesn't need byte equality.
+    A page shows far more than its own row: navigation, footer links, tags,
+    the author, other posts. Hashing what was rendered covers all of it, at
+    the price of rendering before every 304. There is no `Last-Modified`,
+    because no single date covers all of that, so `If-Modified-Since` on
+    its own gets the full page.
     """
-    parts = f"{scope}|{identifier}|{updated_at.isoformat() if updated_at else ''}"
-    digest = hashlib.sha256(parts.encode("utf-8")).hexdigest()[:16]
-    return f'W/"{digest}"'
-
-
-def _http_date(dt: datetime) -> str:
-    """Format `dt` as an HTTP-date (RFC 7231)."""
-    return format_datetime(_as_utc(dt), usegmt=True)
-
-
-def maybe_304(
-    request: Request,
-    *,
-    etag: str,
-    last_modified: datetime | None,
-) -> Response | None:
-    """Return a 304 response when the client's preconditions match.
-
-    Honours both `If-None-Match` (preferred when present) and
-    `If-Modified-Since` (consulted only when no ETag was sent).
-    HTTP-date precision is per-second; we floor `last_modified`
-    accordingly before comparing.
-    """
-    from flask import make_response
-
-    inm = request.headers.get("If-None-Match")
-    if inm:
-        # Browsers may send multiple ETags as a comma-separated
-        # list. Strip surrounding quotes/whitespace before compare.
-        candidates = {tag.strip() for tag in inm.split(",")}
-        if etag in candidates or "*" in candidates:
-            resp = make_response("", 304)
-            resp.headers["ETag"] = etag
-            if last_modified is not None:
-                resp.headers["Last-Modified"] = _http_date(last_modified)
-            return resp
-        return None
-
-    ims = request.headers.get("If-Modified-Since")
-    if ims and last_modified is not None:
-        try:
-            since = parsedate_to_datetime(ims)
-        except TypeError, ValueError:
-            return None
-        # Both sides at second precision for a meaningful compare.
-        lm = _as_utc(last_modified).replace(microsecond=0)
-        if lm <= since.replace(microsecond=0):
-            resp = make_response("", 304)
-            resp.headers["ETag"] = etag
-            resp.headers["Last-Modified"] = _http_date(last_modified)
-            return resp
-    return None
-
-
-def attach_validators(
-    response: Response,
-    *,
-    etag: str,
-    last_modified: datetime | None,
-) -> Response:
-    """Set `ETag` and `Last-Modified` on a 200 response."""
-    response.headers["ETag"] = etag
-    if last_modified is not None:
-        response.headers["Last-Modified"] = _http_date(last_modified)
+    if response.status_code == 200 and response.mimetype == "text/html":
+        # Weak, because a proxy may compress the body.
+        response.add_etag(weak=True)
+        etag = response.get_etag()[0]
+        # Not `make_conditional`: it also honours `If-Match`, which a weak
+        # ETag never satisfies, so anyone could get a 412 into a shared cache.
+        if etag and request.method in {"GET", "HEAD"} and request.if_none_match.contains_weak(etag):
+            response.status_code = 304
     return response
