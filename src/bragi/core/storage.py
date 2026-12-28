@@ -51,6 +51,29 @@ def storage_path_for(site_slug: str, storage_key: str) -> Path:
     return _root() / site_slug / storage_key[:2] / storage_key
 
 
+def write_atomic(path: Path, data: bytes) -> None:
+    """Write to a temp name and rename, so a concurrent reader never
+    sees a partial file."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def site_files(site_slug: str) -> list[tuple[str, Path]]:
+    """Every stored file of a site as `(storage_key, path)`, including
+    files no database row points at."""
+    root = _root() / site_slug
+    found = []
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        # <sha[:2]>/<sha>, <sha[:2]>/<sha>/original.<ext> or
+        # <sha[:2]>/<sha>/<width>/<format>
+        parts = path.relative_to(root).parts[1:]
+        if len(parts) == 2 and path.stem == "original":
+            parts = parts[:1]
+        found.append(("/".join(parts), path))
+    return found
+
+
 def store_bytes(site_slug: str, data: bytes) -> tuple[str, int]:
     """Write `data` to local disk and return `(storage_key, size)`.
 
@@ -62,11 +85,7 @@ def store_bytes(site_slug: str, data: bytes) -> tuple[str, int]:
     path = storage_path_for(site_slug, digest)
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        # Write to a temp name and rename so a concurrent reader
-        # never sees a partial file.
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_bytes(data)
-        os.replace(tmp, path)
+        write_atomic(path, data)
     return digest, len(data)
 
 
@@ -155,11 +174,7 @@ def store_original(site_slug: str, *, content_type: str | None, data: bytes) -> 
     path = _original_path(site_slug, digest, content_type)
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        # Write to a temp name and rename so a concurrent reader
-        # never sees a partial file.
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_bytes(data)
-        os.replace(tmp, path)
+        write_atomic(path, data)
     return digest, len(data)
 
 

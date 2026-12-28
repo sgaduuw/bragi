@@ -482,18 +482,22 @@ def upload_attachment(site_slug: str) -> ResponseReturnValue:
 
     actor_id = session.get("user_id")
     with SessionLocal() as db:
-        result = create_attachment_from_bytes(
-            db,
-            site_id=site_id,
-            site_slug=site_slug_for_storage,
-            site_theme_slug=site_theme_slug,
-            filename=filename,
-            content_type=content_type,
-            data=data,
-            width=width,
-            height=height,
-            uploaded_by=actor_id if isinstance(actor_id, int) else None,
-        )
+        try:
+            result = create_attachment_from_bytes(
+                db,
+                site_id=site_id,
+                site_slug=site_slug_for_storage,
+                site_theme_slug=site_theme_slug,
+                filename=filename,
+                content_type=content_type,
+                data=data,
+                width=width,
+                height=height,
+                uploaded_by=actor_id if isinstance(actor_id, int) else None,
+            )
+        except ValueError as exc:
+            flash(f"Upload rejected: {exc}.", "error")
+            return render_template("admin/attachments_new.html")
         if result.deduped:
             # Same site + same bytes: nothing to add. Surface as
             # success and link the existing row.
@@ -501,6 +505,7 @@ def upload_attachment(site_slug: str) -> ResponseReturnValue:
             return redirect(url_for("attachment_admin.list_attachments"))
         new_id = result.attachment.id
         rendition_count = result.rendition_count
+        stored_size = result.attachment.size_bytes
         db.commit()
 
     audit(
@@ -510,7 +515,7 @@ def upload_attachment(site_slug: str) -> ResponseReturnValue:
         site_id=site_id,
         extra={
             "filename": filename,
-            "size_bytes": len(data),
+            "size_bytes": stored_size,
             "renditions": rendition_count,
         },
     )

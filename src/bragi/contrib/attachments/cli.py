@@ -26,6 +26,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from bragi.core.db import SessionLocal
+from bragi.core.image_metadata import strip_metadata
 from bragi.core.image_processor import resize_and_encode
 from bragi.core.media_usage import media_usage
 from bragi.core.models.attachment import Attachment
@@ -33,7 +34,7 @@ from bragi.core.models.attachment_rendition import AttachmentRendition
 from bragi.core.models.site import Site
 from bragi.core.storage import read_bytes as storage_read_bytes
 from bragi.core.storage import resolve as resolve_storage
-from bragi.core.storage import store_rendition
+from bragi.core.storage import site_files, store_rendition, write_atomic
 from bragi.core.themes import rendition_target_content_type, resolved_widths
 from bragi.core.time import naive_utcnow
 from bragi.settings import settings
@@ -436,6 +437,73 @@ def regenerate_all(site_slug: str, yes: bool) -> None:
         added = _enqueue_missing_renditions(db, site, current_app)
         db.commit()
     click.echo(f"Enqueued {added} pending rendition(s) for site {site_slug!r}.")
+
+
+@media_group.command("strip-metadata")
+@click.option("--site", "site_slug", default=None, help="Limit to one site slug.")
+@click.option("--dry-run", is_flag=True, help="Report what would change without writing.")
+@with_appcontext
+def strip_stored_metadata(site_slug: str | None, dry_run: bool) -> None:
+    """Remove location and other metadata from images already stored.
+
+    New uploads are cleaned on arrival; this is for images from before
+    that, and for a restored older backup. Files keep their address, so
+    content needs no changes. Safe to run again.
+    """
+    if resolve_storage(current_app).name != "local":
+        raise click.ClickException("Only the local storage backend is supported.")
+    cleaned = 0
+    unreadable = 0
+    urls = []
+    with SessionLocal() as db:
+        query = select(Site).order_by(Site.slug)
+        if site_slug is not None:
+            query = query.where(Site.slug == site_slug)
+        sites = list(db.scalars(query))
+        if site_slug is not None and not sites:
+            raise click.ClickException(f"No site with slug {site_slug!r}.")
+        for site in sites:
+            for key, path in site_files(site.slug):
+                data = path.read_bytes()
+                try:
+                    clean = strip_metadata(data)
+                except ValueError as exc:
+                    unreadable += 1
+                    click.echo(f"not cleaned: {path}: {exc}", err=True)
+                    continue
+                if clean == data:
+                    continue
+                cleaned += 1
+                click.echo(f"{'would clean' if dry_run else 'cleaned'}: {path}")
+                attachment = db.scalar(
+                    select(Attachment).where(
+                        Attachment.site_id == site.id, Attachment.storage_key == key
+                    )
+                )
+                renditions = db.scalars(
+                    select(AttachmentRendition)
+                    .join(Attachment, AttachmentRendition.attachment_id == Attachment.id)
+                    .where(Attachment.site_id == site.id, AttachmentRendition.storage_key == key)
+                ).all()
+                if attachment is not None or renditions:
+                    urls.append(f"{site.base_url}/attachments/{key}")
+                if dry_run:
+                    continue
+                write_atomic(path, clean)
+                if attachment is not None:
+                    attachment.size_bytes = len(clean)
+                for rendition in renditions:
+                    rendition.bytes_size = len(clean)
+                db.commit()
+    click.echo(
+        f"{cleaned} file(s) {'to clean' if dry_run else 'cleaned'}; {unreadable} unreadable."
+    )
+    if urls:
+        click.echo("Browsers and CDNs keep attachments for a year. Purge these from your CDN:")
+        for url in urls:
+            click.echo(f"  {url}")
+    if unreadable:
+        raise click.exceptions.Exit(1)
 
 
 @media_group.command("check")

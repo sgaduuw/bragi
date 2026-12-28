@@ -25,7 +25,7 @@ from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag
-from bragi.core.storage import storage_path_for
+from bragi.core.storage import storage_path_for, store_original
 from tests.conftest import make_test_user
 
 
@@ -152,6 +152,33 @@ def test_export_writes_posts_pages_attachments_redirects(
     assert (site_root / "static/attachments/attachments.csv").is_file()
     assert (site_root / "static/attachments" / ("a" * 64)).is_file()
     assert (site_root / "redirects.csv").is_file()
+
+
+def test_export_copies_attachments_in_both_storage_layouts(
+    populated: Session, tmp_path: Path
+) -> None:
+    """Uploads live in `<key>/original.<ext>`, older ones in a flat `<key>`."""
+    site = populated.execute(select(Site)).scalar_one()
+    key, size = store_original("blog", content_type="image/jpeg", data=b"new layout")
+    populated.add(
+        Attachment(
+            site_id=site.id,
+            filename="new.jpg",
+            content_type="image/jpeg",
+            size_bytes=size,
+            storage_key=key,
+        )
+    )
+    populated.commit()
+    out = tmp_path / "export"
+
+    result = CliRunner().invoke(cms, ["export", "--output", str(out)])
+
+    assert result.exit_code == 0, result.output
+    assert "missing from" not in result.output
+    files = out / "blog/static/attachments"
+    assert (files / key).read_bytes() == b"new layout"
+    assert (files / ("a" * 64)).read_bytes() == b"\xff\xd8\xff\xe0"
 
 
 def test_export_post_frontmatter_includes_tags_date_aliases(
