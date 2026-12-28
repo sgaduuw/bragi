@@ -26,10 +26,11 @@
 
 {% if entries %}
 {# The row checkboxes join this form through `form=`, because the table holds
-   forms of its own and forms cannot be nested. #}
+   forms of its own and forms cannot be nested. Autocomplete is off because
+   browser Back restores ticks by position, and the rows may have moved up. #}
 <form method="post" id="notfound-bulk" class="bulk-form" action="{{ url_for('notfound_admin.bulk_dismiss', **list_args) }}">
   <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-  <label><input type="checkbox" id="notfound-select-all"> Select all on this page</label>
+  <label><input type="checkbox" id="notfound-select-all" autocomplete="off"> Select all on this page</label>
   <span role="status"><span id="notfound-selected">0</span> selected</span>
   <button type="submit" class="secondary">Dismiss</button>
   <button type="submit" class="secondary" formaction="{{ url_for('notfound_admin.bulk_gone', **list_args) }}"
@@ -52,7 +53,7 @@
     {% set nf = e.nf %}
     {% set target = e.suggestion.candidate.url if e.suggestion and e.suggestion.kind == 'redirect' else '' %}
     <tr>
-      <td class="col-check"><input type="checkbox" name="ids" value="{{ nf.id }}" form="notfound-bulk" aria-label="Select {{ nf.path }}"></td>
+      <td class="col-check"><input type="checkbox" name="ids" value="{{ nf.id }}" form="notfound-bulk" autocomplete="off" aria-label="Select {{ nf.path }}"></td>
       <td>
         <span class="bulk-row-title">{{ nf.path }}</span>
         {% if target %}

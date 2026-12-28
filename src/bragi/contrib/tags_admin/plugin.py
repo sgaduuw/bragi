@@ -1,7 +1,7 @@
 """Tags-admin plugin hook implementations.
 
 Mounts a site-scoped Tags management page (list / rename / merge / delete)
-under the admin app's "manage" section. Tags are still created via posts'
+in the admin app's "write" section. Tags are still created via posts'
 tag field; this surface manages the resulting Tag rows.
 
 Plugin boundary (see `_claude/CLAUDE.md`): imports from `bragi.api`,

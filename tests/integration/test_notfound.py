@@ -12,6 +12,8 @@ DB, not `:memory:`):
 
 from __future__ import annotations
 
+from urllib.parse import unquote
+
 import pytest
 from bs4 import BeautifulSoup
 from flask import Flask
@@ -588,5 +590,6 @@ def test_suggestion_renders_for_a_near_miss(
     _login(client)
     resp = client.get("/admin/sites/blog/not-found/", headers={"Host": HOST_A})
     assert resp.status_code == 200
-    # The fuzzy match surfaces /introduction/ as the suggested target.
-    assert b"/introduction/" in resp.data
+    link = BeautifulSoup(resp.data, "html.parser").select_one("#notfound-list .row-sub a")
+    assert link is not None and link.get_text(strip=True) == "redirect to /introduction/"
+    assert "target=/introduction/" in unquote(link["href"])

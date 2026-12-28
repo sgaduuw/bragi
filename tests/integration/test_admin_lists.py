@@ -22,6 +22,7 @@ from bragi.core.models.redirect import MatchType, Redirect
 from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag
 from bragi.core.models.user import User
+from bragi.core.models.user_site_role import UserSiteRole
 from tests.conftest import csrf_token
 from tests.integration import test_admin_link_permissions as permissions
 
@@ -268,3 +269,53 @@ def test_a_token_name_cannot_run_as_script(client, ids, db_session_factory) -> N
     literal = re.fullmatch(r"return confirm\((\".*\")\);", script)
     assert literal is not None, script
     assert label in json.loads(literal[1])
+
+
+@pytest.mark.parametrize("action", ["rename", "merge"])
+def test_a_tag_change_that_succeeds_returns_to_the_same_view(client, add, action) -> None:
+    source, target = add("tags", "Find me"), add("tags", "Other")
+    data = {"label": "Found", "slug": "found", "target_tag_id": target}
+    response = client.post(
+        f"{ROOT}/tags/{source}/{action}?status=unused&q=find&page=1",
+        data=data | {"_csrf_token": csrf_token(client)},
+    )
+    with client.session_transaction() as sess:
+        assert sess["_flashes"][0][0] == "success"
+    query = parse_qs(urlsplit(response.location).query)
+    assert query == {"status": ["unused"], "q": ["find"], "page": ["1"]}
+
+
+def test_lasting_actions_ask_first(client, add) -> None:
+    add("not-found", "/dead/")
+    add("redirects", "/old/")
+    soup = _page(client, "not-found")
+    gone, ignore = soup.select("#notfound-bulk button[formaction]")
+    row = soup.select_one('#notfound-list form[action*="/ignore"]')
+    delete = _page(client, "redirects").select_one("tbody form")
+    for script in (gone["onclick"], ignore["onclick"], row["onsubmit"], delete["onsubmit"]):
+        assert script.startswith("return confirm(")
+
+
+def test_empty_redirects_list_offers_a_new_one_to_editors_only(admin_app, ids, client) -> None:
+    link = f'main a[href="{ROOT}/redirects/new"]'
+    assert len(_page(client, "redirects").select(link)) == 2
+    assert _page(_as(admin_app, ids["author"]), "redirects").select(link) == []
+
+
+def test_an_apostrophe_in_an_email_keeps_the_confirmation(
+    admin_app, ids, db_session_factory
+) -> None:
+    with db_session_factory() as db:
+        user = User(email="o'neil@example.com", display_name="O", is_active=True)
+        db.add(user)
+        db.flush()
+        db.add(UserSiteRole(user_id=user.id, site_id=ids["site"], role="author"))
+        db.commit()
+    scripts = [
+        form["onsubmit"]
+        for form in _page(_as(admin_app, ids["owner"]), "team").select("form[onsubmit]")
+    ]
+    script = next(script for script in scripts if "neil" in script)
+    literal = re.fullmatch(r"return confirm\((\".*\")\);", script)
+    assert literal is not None, script
+    assert "o'neil@example.com" in json.loads(literal[1])

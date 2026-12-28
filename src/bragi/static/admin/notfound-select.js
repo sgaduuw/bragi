@@ -17,7 +17,10 @@
     update();
   });
   rows.forEach(function (row) { row.addEventListener('change', update); });
-  /* Back restores the ticks after this script ran, without an event. */
-  window.addEventListener('pageshow', update, { once: true });
-  update();
+  /* Enter on a checkbox would press the form's first button, Dismiss. */
+  rows.concat(all).forEach(function (box) {
+    box.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') event.preventDefault();
+    });
+  });
 })();

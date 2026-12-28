@@ -55,3 +55,32 @@ def test_a_tag_name_is_shown_not_run(client, add) -> None:
         page.get_by_role("button", name="Delete").click()
         assert page.evaluate("window.ran") is None
         assert len(asked) == 1 and label in asked[0]
+
+
+def test_enter_on_a_checkbox_does_nothing(client, add, db_session_factory) -> None:
+    """Enter would otherwise press the form's first button, Dismiss."""
+    add("not-found", "/a/", count=2)
+    add("not-found", "/b/")
+    with browser.open_page(client, lists.ROOT + "/not-found/") as page:
+        page.get_by_label("Select /a/").check()
+        for box in ("Select /b/", "Select all on this page"):
+            page.get_by_label(box).press("Enter")
+        page.wait_for_timeout(500)
+    assert _statuses(db_session_factory) == {"/a/": "open", "/b/": "open"}
+
+
+def test_back_does_not_tick_another_row(client, add) -> None:
+    """The browser restores ticks by position, and the list has changed."""
+    add("not-found", "/a/", count=2)
+    add("not-found", "/b/")
+    with browser.open_page(client, lists.ROOT + "/not-found/") as page:
+        page.locator("#notfound-select-all").check()
+        with page.expect_navigation():
+            page.locator("#notfound-bulk").get_by_role("button", name="Dismiss").click()
+        add("not-found", "/new/")
+        page.go_back()
+        page.wait_for_timeout(500)
+        assert page.locator("[name=ids]").count() == 1
+        assert not page.get_by_label("Select /new/").is_checked()
+        assert not page.locator("#notfound-select-all").is_checked()
+        assert page.locator("#notfound-selected").inner_text() == "0"
