@@ -127,8 +127,9 @@ def test_files_stay_online_when_the_slug_changes(
     assert upload("datasets", file=(io.BytesIO(csv), "d.csv"), **dataset).status_code == 302
     page = admin.get("/admin/sites/eelco/datasets/d/explore").get_data(as_text=True)
     assert "BIGINT" in page
-    newer = {"_csrf_token": csrf_token(admin), "file": (io.BytesIO(b"a\nsecond\n"), "d.csv")}
-    assert admin.post("/admin/sites/eelco/datasets/d/reupload", data=newer).status_code == 302
+    for data in (b"a\nfirst\n", b"a\nsecond\n"):
+        newer = {"_csrf_token": csrf_token(admin), "file": (io.BytesIO(data), "d.csv")}
+        assert admin.post("/admin/sites/eelco/datasets/d/reupload", data=newer).status_code == 302
     preview = admin.post(
         "/admin/sites/eelco/datasets/d/explore/run",
         data={"_csrf_token": csrf_token(admin), "sql": "SELECT a FROM data"},
