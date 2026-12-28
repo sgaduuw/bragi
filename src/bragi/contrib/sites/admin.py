@@ -44,8 +44,7 @@ from bragi.core.renditions import (
     load_featured_image as _load_default_featured_image,
 )
 from bragi.core.security import current_user, is_superuser
-from bragi.core.storage import remove_rendition, rename_site_folder
-from bragi.core.storage import resolve as resolve_storage
+from bragi.core.storage import remove_rendition
 from bragi.core.themes import rendition_target_content_type, resolved_widths
 from bragi.core.url import page_url_for
 from bragi.settings import settings
@@ -336,7 +335,7 @@ def _sync_renditions_for_theme(
                         width_int = 0
                     if width_int:
                         remove_rendition(
-                            site.slug,
+                            site.upload_folder,
                             attachment.storage_key,
                             width=width_int,
                             format_slug=row.format,
@@ -668,50 +667,32 @@ def _render_edit_form(site: Site, db: Session, form_action: str) -> ResponseRetu
         return render(form, submitted_setting_raws, setting_errors)
 
     old_home_page_id = site.home_page_id
-    old_slug, slug = site.slug, form["slug"]
-    moved = False
-    if slug != old_slug:
-        # Files are stored in a folder named after the slug.
-        try:
-            if resolve_storage(current_app).name != "local":
-                raise OSError("the storage backend can't move files")
-            moved = rename_site_folder(old_slug, slug)
-        except OSError as exc:
-            flash(f"Slug not changed: the site's files could not be moved ({exc}).", "error")
-            return render(form, submitted_setting_raws, setting_errors)
-        site.slug = slug
-    try:
-        # Theme-switch hook: enqueue pending renditions for any
-        # (width, format) the new theme wants but doesn't have, and
-        # delete rendition rows + files for widths the new theme
-        # no longer wants. Original is untouched.
-        if theme_value != site.theme:
-            _sync_renditions_for_theme(
-                db, site_id=site.id, new_theme_slug=theme_value, app=current_app
-            )
-        values = form | {
-            "canonical_url": form["canonical_url"] or f"https://{form['hostname']}",
-            "theme": theme_value,
-            "home_page_id": home_page_value,
-            "default_featured_image_id": default_featured_image_value,
-        }
-        for name in editable:
-            setattr(site, name, values[name])
-        # Sync the page-slug → / redirect inside the same
-        # transaction so a half-applied state (site updated but
-        # redirect stale) can never be observed.
-        _sync_home_page_redirect(db, site.id, old_home_page_id, home_page_value)
+    # Theme-switch hook: enqueue pending renditions for any
+    # (width, format) the new theme wants but doesn't have, and
+    # delete rendition rows + files for widths the new theme
+    # no longer wants. Original is untouched.
+    if theme_value != site.theme:
+        _sync_renditions_for_theme(db, site_id=site.id, new_theme_slug=theme_value, app=current_app)
+    values = form | {
+        "canonical_url": form["canonical_url"] or f"https://{form['hostname']}",
+        "theme": theme_value,
+        "home_page_id": home_page_value,
+        "default_featured_image_id": default_featured_image_value,
+    }
+    for name in editable:
+        setattr(site, name, values[name])
+    # Sync the page-slug → / redirect inside the same
+    # transaction so a half-applied state (site updated but
+    # redirect stale) can never be observed.
+    _sync_home_page_redirect(db, site.id, old_home_page_id, home_page_value)
 
-        # Apply validated plugin-settings changes (diff-only: only mutate
-        # keys that actually changed, leave the other keys alone).
-        if submitted_settings:
-            site.extra_settings = dict(site.extra_settings or {}) | submitted_settings
+    # Apply validated plugin-settings changes (diff-only: only mutate
+    # keys that actually changed, leave the other keys alone).
+    if submitted_settings:
+        site.extra_settings = dict(site.extra_settings or {}) | submitted_settings
 
-        db.commit()
-    except Exception:
-        if moved:
-            rename_site_folder(slug, old_slug)
-        raise
+    slug = site.slug
+    db.commit()
     # A home page chosen here resolves the welcome notice.
     invalidate_admin_notices(site)
     flash(f"Site '{slug}' updated.", "success")

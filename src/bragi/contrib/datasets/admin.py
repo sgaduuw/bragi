@@ -133,7 +133,7 @@ def new_dataset(site_slug: str) -> ResponseReturnValue:
         site = resolve_site_or_abort(db, site_slug)
         require_role("author", site.id)
         site_id = site.id
-        storage_slug = site.slug
+        folder = site.upload_folder
     set_breadcrumbs(Crumb("Datasets", "dataset_admin.list_datasets"), Crumb("New", None))
     if request.method == "GET":
         return render_template("admin/datasets/new.html", source_types=DATASET_SOURCE_TYPES)
@@ -168,7 +168,7 @@ def new_dataset(site_slug: str) -> ResponseReturnValue:
         if existing is not None:
             return _again(f"A dataset with slug {slug!r} already exists.")
         backend = resolve_storage(current_app)
-        storage_key, size = backend.store(storage_slug, data)
+        storage_key, size = backend.store(folder, data)
         row = Dataset(
             site_id=site_id,
             slug=slug,
@@ -266,12 +266,12 @@ def reupload(site_slug: str, dataset_slug: str) -> ResponseReturnValue:
 
         backend = resolve_storage(current_app)
         old_key = row.storage_key
-        new_key, size = backend.store(site.slug, data)
+        new_key, size = backend.store(site.upload_folder, data)
         row.storage_key = new_key
         row.size_bytes = size
         row.content_sha = hashlib.sha256(data).hexdigest()
         if old_key != new_key and not _storage_key_shared(db, old_key, exclude_dataset_id=row.id):
-            backend.remove(site.slug, old_key)
+            backend.remove(site.upload_folder, old_key)
         site_id = site.id
         row_id = row.id
         db.commit()
@@ -310,7 +310,7 @@ def delete(site_slug: str, dataset_slug: str) -> ResponseReturnValue:
         db.delete(row)
         if not _storage_key_shared(db, key, exclude_dataset_id=row_id):
             backend = resolve_storage(current_app)
-            backend.remove(site.slug, key)
+            backend.remove(site.upload_folder, key)
         db.commit()
 
     # Referencing content now bakes the error card on rerender,
@@ -347,7 +347,7 @@ def explore(site_slug: str, dataset_slug: str) -> ResponseReturnValue:
         if row is None:
             flash("No such dataset.", "error")
             return redirect(url_for("dataset_admin.list_datasets"))
-        storage_slug = site.slug
+        folder = site.upload_folder
         # Expunge so all loaded column attributes remain readable after
         # the session context exits (detached instance).
         db.expunge(row)
@@ -355,7 +355,7 @@ def explore(site_slug: str, dataset_slug: str) -> ResponseReturnValue:
     # The engine call opens DuckDB after the DB session is closed so we
     # don't hold a database transaction while a DuckDB connection is live.
     try:
-        tables = dataset_schema(storage_slug, row)
+        tables = dataset_schema(folder, row)
         schema_error = None
     except DatasetError as exc:
         tables, schema_error = [], str(exc)
@@ -402,7 +402,7 @@ def explore_run(site_slug: str, dataset_slug: str) -> ResponseReturnValue:
                 table_html=None,
                 truncated=False,
             )
-        storage_slug = site.slug
+        folder = site.upload_folder
         db.expunge(row)
     if not sql:
         return render_template(
@@ -412,7 +412,7 @@ def explore_run(site_slug: str, dataset_slug: str) -> ResponseReturnValue:
             truncated=False,
         )
     try:
-        result = run_dataset_query(storage_slug, row, sql)
+        result = run_dataset_query(folder, row, sql)
     except DatasetError as exc:
         return render_template(
             "admin/datasets/_explore_result.html",

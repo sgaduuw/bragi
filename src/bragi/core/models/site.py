@@ -8,9 +8,10 @@ migrations as the features that need them ship.
 
 from __future__ import annotations
 
+from secrets import token_hex
 from typing import Any
 
-from sqlalchemy import JSON, ForeignKey, String
+from sqlalchemy import JSON, ForeignKey, String, select
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -18,10 +19,22 @@ from bragi.core.models._base import Base
 from bragi.core.models._mixins import IdMixin, TimestampsMixin
 
 
+def _new_upload_folder(context: Any) -> str:
+    """The slug, unless a site that has since changed its slug uses it."""
+    slug: str = context.get_current_parameters()["slug"]
+    taken = context.connection.scalar(select(Site.id).where(Site.upload_folder == slug))
+    return f"{slug}-{token_hex(4)}" if taken else slug
+
+
 class Site(IdMixin, TimestampsMixin, Base):
     __tablename__ = "sites"
 
     slug: Mapped[str] = mapped_column(String(64), unique=True)
+    # Where the site's files are stored. Set once: files don't move when
+    # the slug changes, so an upload in progress can't miss them.
+    upload_folder: Mapped[str] = mapped_column(
+        String(80), unique=True, index=True, default=_new_upload_folder, server_default=""
+    )
     hostname: Mapped[str] = mapped_column(String(255), unique=True)
     title: Mapped[str] = mapped_column(String(255))
     locale: Mapped[str] = mapped_column(String(16), default="en")

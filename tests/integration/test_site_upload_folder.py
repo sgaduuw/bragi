@@ -1,0 +1,232 @@
+"""A site's files stay where they are when its slug changes."""
+
+from __future__ import annotations
+
+import io
+import subprocess
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from flask.testing import FlaskClient
+from PIL import Image
+from sqlalchemy import create_engine, select, text
+from sqlalchemy.orm import Session, sessionmaker
+from werkzeug.test import TestResponse
+
+from bragi.apps.admin import create_admin_app
+from bragi.apps.delivery import create_delivery_app
+from bragi.contrib.attachments.cli import media_group
+from bragi.contrib.attachments.service import create_attachment_from_bytes
+from bragi.contrib.auth_local.passwords import hash_password
+from bragi.contrib.sites.admin import _sync_renditions_for_theme
+from bragi.core import storage
+from bragi.core.models.attachment import Attachment
+from bragi.core.models.attachment_rendition import AttachmentRendition
+from bragi.core.models.local_credential import LocalCredential
+from bragi.core.models.site import Site
+from bragi.core.models.user import User
+from tests.conftest import csrf_token, make_test_site
+
+EMAIL = "ada@example.com"
+PASSWORD = "folder-test-password"
+
+
+@pytest.fixture
+def uploads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr("bragi.settings.settings.attachments_root", str(tmp_path))
+    return tmp_path
+
+
+@pytest.fixture
+def site_id(
+    db_session: Session, patched_session_locals: sessionmaker[Session], uploads: Path
+) -> int:
+    user = User(email=EMAIL, display_name="Ada", is_active=True, is_superuser=True)
+    db_session.add(user)
+    db_session.flush()
+    db_session.add(LocalCredential(user_id=user.id, password_hash=hash_password(PASSWORD)))
+    site = make_test_site(db_session, slug="new", hostname="blog.test", title="Blog")
+    db_session.commit()
+    return site.id
+
+
+@pytest.fixture
+def photo(db_session: Session, site_id: int) -> str:
+    """The public address of an uploaded photo."""
+    out = io.BytesIO()
+    Image.new("RGB", (1000, 600), "red").save(out, "JPEG")
+    with create_delivery_app().app_context():
+        row = create_attachment_from_bytes(
+            db_session,
+            site_id=site_id,
+            folder="new",
+            site_theme_slug=None,
+            filename="photo.jpg",
+            content_type="image/jpeg",
+            data=out.getvalue(),
+        ).attachment
+        db_session.commit()
+    return f"/attachments/{row.storage_key}"
+
+
+@pytest.fixture
+def admin(site_id: int) -> FlaskClient:
+    client = create_admin_app().test_client()
+    client.post(
+        "/auth/login",
+        data={"email": EMAIL, "password": PASSWORD, "_csrf_token": csrf_token(client)},
+    )
+    return client
+
+
+def _save(client: FlaskClient, site_id: int, slug: str) -> TestResponse:
+    return client.post(
+        f"/admin/sites/{site_id}/edit",
+        data={
+            "_csrf_token": csrf_token(client),
+            "slug": slug,
+            "hostname": "blog.test",
+            "title": "Blog",
+            "locale": "en",
+            "timezone": "UTC",
+        },
+    )
+
+
+def _served(address: str) -> int:
+    client = create_delivery_app().test_client()
+    return client.get(address, base_url="http://blog.test").status_code
+
+
+def _slug(db: Session, site_id: int) -> str:
+    db.expire_all()
+    return db.get_one(Site, site_id).slug
+
+
+def test_files_stay_online_when_the_slug_changes(
+    admin: FlaskClient, db_session: Session, site_id: int, photo: str, uploads: Path
+) -> None:
+    assert _served(photo) == 200
+    assert _save(admin, site_id, "eelco").status_code == 302
+    assert _slug(db_session, site_id) == "eelco"
+    assert _served(photo) == 200
+
+    def upload(kind: str, **data: object) -> TestResponse:
+        return admin.post(
+            f"/admin/sites/eelco/{kind}/new", data={"_csrf_token": csrf_token(admin), **data}
+        )
+
+    csv = b"a,b\n1,2\n"
+    assert upload("attachments", file=(io.BytesIO(csv), "a.txt", "text/plain")).status_code == 302
+    dataset = {"name": "d", "slug": "d", "source_type": "csv"}
+    assert upload("datasets", file=(io.BytesIO(csv), "d.csv"), **dataset).status_code == 302
+    page = admin.get("/admin/sites/eelco/datasets/d/explore").get_data(as_text=True)
+    assert "BIGINT" in page
+    for key in db_session.scalars(select(Attachment.storage_key)):
+        assert _served(f"/attachments/{key}") == 200
+        assert admin.get(f"/admin/sites/eelco/attachments/file/{key}").status_code == 200
+    assert [p.name for p in uploads.iterdir()] == ["new"]
+
+
+def test_a_new_site_with_a_slug_used_before_gets_its_own_folder(
+    admin: FlaskClient, db_session: Session, site_id: int
+) -> None:
+    assert _save(admin, site_id, "eelco").status_code == 302
+    second = make_test_site(db_session, slug="new", hostname="two.test", title="Two")
+    assert second.upload_folder.startswith("new-")
+    assert make_test_site(db_session, slug="x", hostname="x.test", title="X").upload_folder == "x"
+
+
+def test_a_theme_switch_removes_renditions_of_a_renamed_site(
+    admin: FlaskClient, db_session: Session, site_id: int, photo: str, uploads: Path
+) -> None:
+    key = photo.rsplit("/", 1)[1]
+    row = db_session.scalars(select(Attachment)).one()
+    row.width, row.height = 1000, 600
+    storage.store_rendition("new", key, width=21, format_slug="webp", data=b"small")
+    db_session.add(
+        AttachmentRendition(
+            attachment_id=row.id,
+            size_label="21w",
+            format="webp",
+            content_type="image/webp",
+            status="done",
+            storage_key=f"{key}/21/webp",
+        )
+    )
+    db_session.get_one(Site, site_id).slug = "eelco"
+    db_session.commit()
+    _sync_renditions_for_theme(
+        db_session, site_id=site_id, new_theme_slug=None, app=admin.application
+    )
+    assert not list(uploads.rglob("21/webp"))
+
+
+def test_the_documented_repair_brings_files_back(
+    admin: FlaskClient, db_session: Session, site_id: int, photo: str, uploads: Path
+) -> None:
+    """docs/recovery.md: the slug changed in an earlier version, then a new upload."""
+    row = db_session.scalars(select(Attachment)).one()
+    row.width, row.height = 1000, 600
+    site = db_session.get_one(Site, site_id)
+    site.slug = site.upload_folder = "eelco"
+    db_session.add(
+        AttachmentRendition(
+            attachment_id=row.id,
+            size_label="20w",
+            format="webp",
+            content_type="image/webp",
+            status="pending",
+        )
+    )
+    db_session.commit()
+    storage.store_bytes("eelco", b"uploaded later")
+    media = admin.application.test_cli_runner()
+
+    def run(*args: str) -> str:
+        return media.invoke(media_group, list(args)).output
+
+    for _ in range(3):
+        run("process-renditions")
+    db_session.expire_all()
+    assert {r.status for r in db_session.scalars(select(AttachmentRendition))} == {"failed"}
+    assert _served(photo) == 404
+
+    # `cp -n` may report files it skipped as a failure.
+    subprocess.run(["cp", "-Rn", f"{uploads}/new/.", f"{uploads}/eelco/"], check=False)
+    run("regenerate-all", "--site", "eelco", "--yes")
+    run("process-renditions")
+
+    assert _served(photo) == 200
+    db_session.expire_all()
+    rows = db_session.scalars(select(AttachmentRendition)).all()
+    assert rows and {r.status for r in rows} == {"done"}
+    assert {_served(f"/attachments/{r.storage_key}") for r in rows} == {200}
+
+
+def test_migration_keeps_the_folder_in_use(migrated_db_url: str) -> None:
+    config = Config("alembic.ini")
+    config.set_main_option("sqlalchemy.url", migrated_db_url)
+    engine = create_engine(migrated_db_url)
+    command.downgrade(config, "8d1f0b6c5e27")
+    with Session(engine) as db:
+        db.add(User(email=EMAIL, display_name="Ada", is_active=True))
+        db.commit()
+    with engine.begin() as db:
+        for slug in ("one", "two"):
+            db.execute(
+                text(
+                    "INSERT INTO sites (slug, hostname, title, locale, timezone, canonical_url,"
+                    " active, owner_user_id, extra_settings, created_at, updated_at)"
+                    " VALUES (:slug, :slug, 'T', 'en', 'UTC', '', 1, 1, '{}',"
+                    " '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+                ),
+                {"slug": slug},
+            )
+    command.upgrade(config, "head")
+    with engine.connect() as db:
+        folders = db.execute(text("SELECT slug, upload_folder FROM sites ORDER BY slug")).all()
+    engine.dispose()
+    assert [tuple(row) for row in folders] == [("one", "one"), ("two", "two")]

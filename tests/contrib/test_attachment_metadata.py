@@ -65,7 +65,7 @@ def test_a_new_image_is_served_without_its_location(db_session: Session, site: S
         row = create_attachment_from_bytes(
             db_session,
             site_id=site.id,
-            site_slug="blog",
+            folder="blog",
             site_theme_slug=None,
             filename="photo.jpg",
             content_type="image/jpeg",
@@ -297,7 +297,7 @@ def test_uploading_the_same_photo_again_reuses_a_flat_original(
         result = create_attachment_from_bytes(
             db_session,
             site_id=site.id,
-            site_slug="blog",
+            folder="blog",
             site_theme_slug=None,
             filename="again.jpg",
             content_type="image/jpeg",
@@ -309,18 +309,28 @@ def test_uploading_the_same_photo_again_reuses_a_flat_original(
 
 def test_a_flat_original_gets_renditions(uploads: Path) -> None:
     key = "ab" + "2" * 62
-    _store(uploads, "blog", f"ab/{key}", b"photo")
+    original = _store(uploads, "blog", f"ab/{key}", b"photo")
+    storage.remove_rendition("blog", key, width=20, format_slug="webp")
     for width in (20, 40):
         storage.store_rendition("blog", key, width=width, format_slug="webp", data=b"small")
         assert storage.read_bytes("blog", f"{key}/{width}/webp") == b"small"
-    assert storage.read_bytes("blog", key) == b"photo"
-    storage.remove("blog", key)
-    with pytest.raises(FileNotFoundError):
-        storage.read_bytes("blog", key)
+    assert original.read_bytes() == b"photo"
+    keys = {key, f"{key}/20/webp", f"{key}/40/webp"}
+    assert {k for k, _ in storage.site_files("blog")} == keys
+    for k in sorted(keys):  # The original first: its renditions must still be found.
+        storage.remove("blog", k)
+    assert storage.site_files("blog") == []
 
 
 def test_a_dataset_opens_when_a_media_file_has_the_same_bytes(uploads: Path) -> None:
     """Media are stored in a folder per file, datasets as a flat file."""
     key, _ = storage.store_original("blog", content_type="text/csv", data=b"a,b\n1,2\n")
     assert storage.store_bytes("blog", b"a,b\n1,2\n")[0] == key
+    assert local_path_for("blog", key).read_bytes() == b"a,b\n1,2\n"
+
+
+def test_a_dataset_can_be_stored_after_the_same_media_file_was_deleted(uploads: Path) -> None:
+    key, _ = storage.store_original("blog", content_type="text/plain", data=b"a,b\n1,2\n")
+    storage.remove("blog", key)
+    storage.store_bytes("blog", b"a,b\n1,2\n")
     assert local_path_for("blog", key).read_bytes() == b"a,b\n1,2\n"

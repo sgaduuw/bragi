@@ -280,7 +280,7 @@ def _write_attachments(
     count = 0
     for a in attachments:
         try:
-            (out_dir / a.storage_key).write_bytes(backend.read(site.slug, a.storage_key))
+            (out_dir / a.storage_key).write_bytes(backend.read(site.upload_folder, a.storage_key))
         except FileNotFoundError:
             warnings.append(f"attachment {a.storage_key} missing from storage; manifest only")
         count += 1

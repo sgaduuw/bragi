@@ -132,7 +132,7 @@ def reindex(site_slug: str | None, dry_run: bool) -> None:
                     continue
                 if data is None:
                     try:
-                        data = backend.read(site.slug, att.storage_key)
+                        data = backend.read(site.upload_folder, att.storage_key)
                     except FileNotFoundError:
                         counts["skipped_storage_read_failed"] += 1
                         break
@@ -144,7 +144,7 @@ def reindex(site_slug: str | None, dry_run: bool) -> None:
                 if resized_meta is None:
                     counts["skipped_decode_failed"] += 1
                     continue
-                resized_key, resized_size = backend.store(site.slug, resized)
+                resized_key, resized_size = backend.store(site.upload_folder, resized)
                 db.add(
                     AttachmentRendition(
                         attachment_id=att.id,
@@ -270,7 +270,7 @@ def process_renditions(limit: int | None) -> None:
                 site = db.get(Site, attachment.site_id)
                 if site is None:
                     raise RuntimeError("parent site missing")
-                original = storage_read_bytes(site.slug, attachment.storage_key)
+                original = storage_read_bytes(site.upload_folder, attachment.storage_key)
                 width = int(row.size_label.rstrip("w"))
                 rendition_bytes = resize_and_encode(
                     original,
@@ -283,7 +283,7 @@ def process_renditions(limit: int | None) -> None:
                 with Image.open(io.BytesIO(rendition_bytes)) as img:
                     actual_width, actual_height = img.width, img.height
                 store_rendition(
-                    site.slug,
+                    site.upload_folder,
                     attachment.storage_key,
                     width=width,
                     format_slug=row.format,
@@ -462,7 +462,7 @@ def strip_stored_metadata(site_slug: str | None, dry_run: bool) -> None:
         if site_slug is not None and not sites:
             raise click.ClickException(f"No site with slug {site_slug!r}.")
         for site in sites:
-            for key, path in site_files(site.slug):
+            for key, path in site_files(site.upload_folder):
                 try:
                     data = path.read_bytes()
                     clean = strip_metadata(data)
@@ -547,7 +547,7 @@ def check_media(site_slug: str) -> None:
                 reason = "missing record"
             else:
                 try:
-                    backend.read(site.slug, ref.storage_key)
+                    backend.read(site.upload_folder, ref.storage_key)
                 except FileNotFoundError:
                     reason = "missing bytes"
             if reason:

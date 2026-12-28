@@ -263,6 +263,8 @@ before deciding to replace the current deployment.
    safe extraction procedure above. Keep it separate from the running site.
 2. Locate the exact original file under
    `attachments/<site>/<first-two-hash-characters>/<hash>/original.<extension>`.
+   `<site>` is the slug the site had when it was created, or when Bragi was
+   upgraded past 1.56.1.
    Older backups can use a flat hash file. Check its SHA-256 against the hash
    in the broken `/attachments/<hash>` URL (`shasum -a 256 <file>`).
 3. Upload those exact bytes to the same site's Media library. Bragi derives
@@ -281,6 +283,26 @@ before deciding to replace the current deployment.
    backup recovery when those exact URLs must be preserved. Copying files
    alone is insufficient because delivery also needs their database records.
 6. Run the check below and inspect the affected public pages and social cards.
+
+### Files missing after changing a site's slug
+
+Up to version 1.56.1, files were looked up in a folder named after the site's
+current slug, so a slug change lost them. Later versions never change the
+folder of a site. To bring files back, upgrade first, then copy the old folder
+into the new one as the user Bragi runs as. `cp -n` keeps files that are
+already there and may report those as a failure:
+
+```sh
+cp -Rn /data/uploads/<old-slug>/. /data/uploads/<current-slug>/
+bragi media strip-metadata --site <current-slug>
+bragi media regenerate-all --site <current-slug> --yes
+bragi media check --site <current-slug>
+```
+
+`media check` covers media used in content, not datasets: open those in the
+admin. If another site uses the old slug now, both copies are needed. If not,
+delete the old folder once everything works: its photos can still contain the
+location where they were taken.
 
 ### Remove image metadata after restoring an older backup
 

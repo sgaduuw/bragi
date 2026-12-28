@@ -248,7 +248,7 @@ def _resolve_feature_image(
         result = create_attachment_from_bytes(
             db,
             site_id=site.id,
-            site_slug=site.slug,
+            folder=site.upload_folder,
             site_theme_slug=site.theme,
             filename=filename,
             content_type=content_type,

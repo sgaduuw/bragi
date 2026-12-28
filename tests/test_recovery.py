@@ -402,7 +402,7 @@ def test_deleted_media_recovery_preserves_public_urls(tmp_path: Path) -> None:
             "import sys; app = create_admin_app(); "
             "ctx = app.app_context(); ctx.push(); db = SessionLocal(); "
             "site = db.scalar(select(Site)); "
-            "result = create_attachment_from_bytes(db, site_id=site.id, site_slug=site.slug, "
+            "result = create_attachment_from_bytes(db, site_id=site.id, folder=site.upload_folder, "
             "site_theme_slug=None, filename='recovered.png', content_type='image/png', "
             "data=Path(sys.argv[1]).read_bytes(), width=2, height=2); "
             "assert result.attachment.storage_key == sys.argv[2]; db.commit(); db.close(); "

@@ -77,7 +77,7 @@ class TableInfo:
     columns: list[tuple[str, str]]
 
 
-def local_path_for(site_slug: str, storage_key: str, app: Flask | None = None) -> Path:
+def local_path_for(folder: str, storage_key: str, app: Flask | None = None) -> Path:
     """Resolve a stored dataset blob to a local filesystem path.
 
     Only the local backend is supported: DuckDB needs a real path
@@ -97,9 +97,9 @@ def local_path_for(site_slug: str, storage_key: str, app: Flask | None = None) -
         )
     # find_original knows the local backend's on-disk layout; the
     # backend.name == "local" check above is what authorises calling it.
-    path = find_original(site_slug, storage_key)
+    path = find_original(folder, storage_key)
     if path is None:
-        raise DatasetStorageError(f"dataset bytes missing for {site_slug}/{storage_key}")
+        raise DatasetStorageError(f"dataset bytes missing for {folder}/{storage_key}")
     return path
 
 
@@ -292,7 +292,7 @@ def schema(conn: duckdb.DuckDBPyConnection) -> list[TableInfo]:
 
 
 def run_dataset_query(
-    site_slug: str,
+    folder: str,
     dataset: Any,
     sql: str,
     *,
@@ -300,7 +300,7 @@ def run_dataset_query(
     max_rows: int | None = None,
 ) -> QueryResult:
     """Open `dataset` (a Dataset row), run `sql`, close. One-shot."""
-    path = local_path_for(site_slug, dataset.storage_key)
+    path = local_path_for(folder, dataset.storage_key)
     conn = open_dataset(path, dataset.source_type)
     try:
         return execute(conn, sql, timeout=timeout, max_rows=max_rows)
@@ -308,9 +308,9 @@ def run_dataset_query(
         conn.close()
 
 
-def dataset_schema(site_slug: str, dataset: Any) -> list[TableInfo]:
+def dataset_schema(folder: str, dataset: Any) -> list[TableInfo]:
     """Schema of `dataset` (a Dataset row). One-shot open/close."""
-    path = local_path_for(site_slug, dataset.storage_key)
+    path = local_path_for(folder, dataset.storage_key)
     conn = open_dataset(path, dataset.source_type)
     try:
         return schema(conn)
