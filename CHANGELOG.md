@@ -6,7 +6,12 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+- Uploaded and imported images are stored without their metadata. Originals were served unchanged, so a phone photo gave away where it was taken. The orientation, the colour profile and the picture itself stay the same; only a TIFF with 16-bit colour becomes 8-bit. Closes #565.
+- `bragi media strip-metadata` does the same for images already stored. **Run it once after upgrading**, then purge the addresses it prints from your CDN. Backups made earlier still contain the metadata.
+
 ### Fixed
+- `bragi export` copies images uploaded since the storage layout changed. It listed them in the manifest but left out the files. Closes #568.
 - Picking a photo in the Unsplash tab works again; every pick was refused with a CSRF error.
 - The image picker for the text and the one for the featured image work after each other. The tabs and page buttons of the second one did nothing, or changed the first.
 - Pinning or unpinning a post from the Posts list no longer blocks promoting its staged edits. The staged edits take over the new pin. Edits that were already blocked this way need staging again.

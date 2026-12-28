@@ -45,7 +45,7 @@ from bragi.core.models.page import Page, PageStatus
 from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.redirect import Redirect
 from bragi.core.models.site import Site
-from bragi.core.storage import storage_path_for
+from bragi.core.storage import resolve as resolve_storage
 
 # Frontmatter key order. Anything not listed is dropped; anything
 # listed but empty / default is omitted on emit. Hugo accepts any
@@ -276,14 +276,13 @@ def _write_attachments(
     """Copy bytes to `static/attachments/<storage_key>` and write a manifest."""
     out_dir = site_root / "static" / "attachments"
     out_dir.mkdir(parents=True, exist_ok=True)
+    backend = resolve_storage()
     count = 0
     for a in attachments:
-        src = storage_path_for(site.slug, a.storage_key)
-        dst = out_dir / a.storage_key
-        if not src.is_file():
-            warnings.append(f"attachment {a.storage_key} missing from disk; manifest only")
-        else:
-            shutil.copy2(src, dst)
+        try:
+            (out_dir / a.storage_key).write_bytes(backend.read(site.slug, a.storage_key))
+        except FileNotFoundError:
+            warnings.append(f"attachment {a.storage_key} missing from storage; manifest only")
         count += 1
     _write_attachment_manifest(out_dir, attachments)
     return count

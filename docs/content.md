@@ -335,6 +335,28 @@ cancel) that mirrors LinkedIn's. The CLI invocations above
 continue to work; the admin route is an alternative surface for
 operators who prefer the browser. Hugo and WordPress are CLI-only.
 
+## Image metadata
+
+Bragi serves the original of an uploaded image to anyone, so it removes
+the metadata first: location, camera details, XMP, IPTC, comments, and the
+thumbnails and extra pictures that phones add. This also drops the HDR
+layer of some phone photos. The colour profile and the orientation stay.
+The picture itself does not change, except that a TIFF with 16-bit colour
+becomes 8-bit. GIF, BMP and PDF files are stored as they are.
+
+Images stored before version 1.56.1 are cleaned with a command:
+
+```sh
+bragi media strip-metadata --dry-run
+bragi media strip-metadata
+```
+
+It covers every site unless you pass `--site <slug>`. Addresses stay the
+same, so content needs no changes, but browsers and CDNs keep attachments
+for a year: purge the addresses it prints from your CDN. Backups made
+earlier still contain the metadata. Uploading the same photo again gives it a
+second entry in the Media library.
+
 ## Export (portability)
 
 `bragi export [--site <slug>] [--output <dir>]`
