@@ -13,7 +13,8 @@ from pathlib import Path
 
 import click
 import jinja2
-from flask import Blueprint, Flask, g, render_template, session
+from flask import Blueprint, Flask, g, redirect, session, url_for
+from flask.typing import ResponseReturnValue
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from bragi import __version__
@@ -384,8 +385,6 @@ def create_admin_app() -> Flask:
             # iterate `nav_items` as the full ordered list. New
             # chrome iterates the split lists.
             "nav_items": sorted_nav,
-            "global_nav_items": global_nav_items,
-            "site_nav_items": site_nav_items,
             "global_nav_groups": global_nav_groups,
             "site_nav_groups": site_nav_groups,
             "account_menu_items": account_menu_items,
@@ -395,6 +394,7 @@ def create_admin_app() -> Flask:
             "current_site_slug": getattr(g, "site_slug", None),
             "current_user_email": session.get("user_email"),
             "current_user_display_name": session.get("user_display_name"),
+            "bragi_version": __version__,
         }
 
     # Inject collect_notices into every per-site admin render so the
@@ -435,27 +435,11 @@ def create_admin_app() -> Flask:
 
         return {"notices": notices, "notices_css_url": notices_css_url}
 
-    # Index renders through the admin base template so the nav,
-    # logout button, and flash slot show up. The page itself is a
-    # sections grid derived from `nav_items`, so it self-updates
-    # when plugins add new admin surfaces.
-    #
-    # notice_summaries: per-site NoticeSummary for the dot indicators
-    # shown in each site card. Skipped when no user is logged in (the
-    # login redirect fires before this runs in practice, but the guard
-    # is defensive).
+    # The sites list is the landing page; it sends a user with one site on
+    # to that site's dashboard.
     @app.route("/")
-    def index() -> str:
-        from bragi.core.admin_notices import collect_notices_for_index
-
-        user = current_user()
-        sites = accessible_sites_for(user)
-        notice_summaries = collect_notices_for_index(sites, user) if user is not None else {}
-        return render_template(
-            "admin/index.html",
-            version=__version__,
-            notice_summaries=notice_summaries,
-        )
+    def index() -> ResponseReturnValue:
+        return redirect(url_for("site_admin.list_sites"))
 
     return app
 

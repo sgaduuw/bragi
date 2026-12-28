@@ -33,6 +33,7 @@ DAY_ONE_HOOKS: frozenset[str] = frozenset(
         "claims_root_route",
         # Admin UI
         "admin_notices",
+        "admin_tasks",
         "register_admin_blueprint",
         "register_delivery_blueprint",
         "register_admin_nav",

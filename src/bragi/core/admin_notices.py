@@ -4,7 +4,7 @@ Public API:
 - ``collect_notices(site, user)`` returns the filtered notice list for
   a per-site admin render.
 - ``collect_notices_for_index(sites, user)`` returns per-site notice
-  summaries (counts by severity) for the global admin index.
+  summaries (counts by severity) for the list of sites.
 - ``invalidate_admin_notices(site)`` busts the per-worker cache for
   one site immediately. Re-exported from ``bragi.api``.
 
@@ -39,7 +39,7 @@ _NOTICE_CACHE_TTL = 30
 
 @dataclass(frozen=True)
 class NoticeSummary:
-    """Per-site notice counts used by the global admin index dots."""
+    """Per-site notice counts shown in the list of sites."""
 
     action_required_count: int
     warn_count: int
@@ -267,10 +267,10 @@ def collect_notices_for_index(
     pm: Any | None = None,
     session: Any | None = None,
 ) -> dict[int, NoticeSummary]:
-    """Per-site notice summaries for the global admin index.
+    """Per-site notice summaries for the list of sites.
 
     Returns a ``dict[site_id, NoticeSummary]``. Each summary respects
-    the current user's dismissals -- what the index dots show matches
+    the current user's dismissals -- what the list shows matches
     what the operator will actually see on the per-site dashboard.
     """
     out: dict[int, NoticeSummary] = {}

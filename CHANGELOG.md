@@ -11,6 +11,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Pages list shows pages as a tree, in the order of the site's menu, with each page's address, and marks the home page, the blog index and pages hidden from the menu. It has the same filters and search as the Posts list.
 - The Tags, Redirects and 404s lists have a search, and Tags and Redirects have filters: unused tags, and redirects added by hand, made automatically, imported or switched off.
 - The Media, Datasets and Webmentions lists have a search. Media has filters for images, images without alt text and other files. Webmentions opens on what still needs a decision, has filters for approved, rejected and failed mentions, shows the text of each mention, and can approve or reject several at once.
+- The site dashboard shows what is unfinished and what is waiting: your drafts and staged edits, with the last edited first, and the number of open 404s, webmentions to review and images without alt text. It has buttons for a new post and for viewing the site.
+- Plugin API: the `admin_tasks` hook and `AdminTask` add a count of waiting work to the site dashboard.
 - Site admins and owners can open **Site settings** for their own site and change the title, locale, timezone, theme, home page, default featured image, feed limit, posts per page, related posts, author bio and carousel timing. Slug, hostname, canonical URL, aliases, the tag URL segment, the IndexNow key, activating a site and rebuilding excerpts stay with superusers.
 - Plugin API: `SiteSetting.site_admin_can_edit` opens a plugin's setting to site admins. It is off by default, so existing plugin settings stay superuser-only.
 - The post and page editors link to **Revisions**, which previously could only be reached by typing the address.
@@ -30,6 +32,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The row buttons in the Tags, Redirects and 404s lists moved to a menu on each row, and afterwards you return to the same filter, search and page. In the 404s list the suggested address is a link that fills in the redirect, and **Ignore** now asks for confirmation. Its Refresh button is gone; reload the page instead. Authors no longer see links and buttons in the Redirects list that refuse them.
 - The buttons in the Media, Datasets and Webmentions lists moved to a menu on each row, and after deleting, approving or rejecting you return to the same filter, search and page. The buttons for resized images are in an **Image sizes** menu, and their counts show only when some are waiting or failed. Alt text can still be filled in from the list, under **Without alt text**. The Refresh button of Datasets is gone; reload the page instead. Authors no longer see buttons in these lists that refuse them.
 - The Webmentions list says when a mention is not about a post, because such a mention is not shown on the site.
+- The dashboards no longer repeat the menu as a grid of sections. The admin's front page is now the list of sites, or your site's dashboard if you have only one. The list says which sites need attention, and its buttons moved to a menu on each row with a new "View site" link. The bragi version moved to the account menu.
+- The bar with urgent notices no longer appears on the dashboard, which already shows those notices in full.
 - **Browser recovery** moved from the top to the bottom of the admin pages.
 - The admin's standard buttons are blue instead of dark, and its secondary buttons white with a border instead of grey.
 - Unlisted posts are marked noindex, so a search engine that finds the link does not list them. Making a published post Unlisted now sends an IndexNow ping, so engines that already list it notice.
@@ -41,6 +45,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Plugin API: `SearchHit` has an optional `url`, which the search view fills in from the content type. Search backends leave it unset; theme overrides of `delivery/_search_results.html` should link to `hit.url` instead of building an address from the slug.
 
 ### Fixed
+- The Snooze and dismiss buttons on dashboard notices work. They were always refused, because they did not send the form token. Authors, who cannot use them, no longer see them.
 - Security: a tag name could contain script that ran in the browser of an editor who deleted or merged that tag. Anyone who can write a post can name a tag. The name of an API token had the same flaw on its owner's own page. Names with an apostrophe also skipped the confirmation, as did email addresses with one in the Team list.
 - Security: the name of an imported image could contain script that ran in the editor when you picked that image as the featured image.
 - Approving a webmention that was rejected before works. It said "approved", but the mention did not appear under the post and could not be approved again. A mention whose link was never verified cannot be approved.

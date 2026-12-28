@@ -555,7 +555,7 @@ def test_non_superuser_post_deactivate_blocked(
         site_id = site.id
         assert site.active is True
 
-    token = csrf_token(client, path="/")
+    token = csrf_token(client, path="/admin/sites/blog/")
     resp = client.post(
         f"/admin/sites/{site_id}/deactivate",
         data={"_csrf_token": token},

@@ -24,6 +24,7 @@ from flask import Blueprint, Flask
 
 from bragi.api import (
     AdminNotice,
+    AdminTask,
     AnalyticsEvent,
     AuthMethodSpec,
     ContentTypeSpec,
@@ -313,7 +314,7 @@ def admin_notices(site: Any) -> list[AdminNotice]:
 
     Called by the admin chrome to render per-site notices on:
     - the per-site dashboard (full cards),
-    - the global admin index (aggregated counts per site),
+    - the list of sites (aggregated counts per site),
     - the sticky notice rail on per-site admin pages
       (``action_required`` + ``status`` only).
 
@@ -323,6 +324,16 @@ def admin_notices(site: Any) -> list[AdminNotice]:
     Return an empty list (NOT ``None``) when nothing's pressing.
 
     Stability: covered by bragi's two-step deprecation policy.
+    """
+    ...
+
+
+@hookspec
+def admin_tasks(site: Any, session: Any) -> list[AdminTask]:
+    """Return the work waiting on this site, for its dashboard.
+
+    Called on every view of the dashboard, uncached, so keep it to a
+    cheap count. Query through the supplied `session` and do not write.
     """
     ...
 

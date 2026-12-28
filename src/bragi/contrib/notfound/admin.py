@@ -32,7 +32,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from bragi.api import Crumb, set_breadcrumbs
-from bragi.contrib.notfound.queries import covered_by_exact_redirect
+from bragi.contrib.notfound.queries import needs_triage
 from bragi.contrib.notfound.suggestions import Candidate, suggest
 from bragi.core.db import SessionLocal
 from bragi.core.models.not_found import NotFound, NotFoundStatus
@@ -170,17 +170,7 @@ def list_notfound(site_slug: str) -> ResponseReturnValue:
             select(func.count()).select_from(NotFound).where(NotFound.site_id == site.id)
         )
 
-        # Hide open rows an active EXACT redirect now covers: that is how
-        # a row drops off the list after you deep-link-create its redirect
-        # (no state threaded back through the deep-link). Correlated
-        # NOT EXISTS keeps pagination correct. Prefix/regex redirects are
-        # deliberately not consulted here (exact membership only).
-        covered = covered_by_exact_redirect(site.id)
-        found = [
-            NotFound.site_id == site.id,
-            NotFound.status == NotFoundStatus.OPEN,
-            ~covered,
-        ]
+        found = [needs_triage(site.id)]
         if query:
             found.append(
                 or_(

@@ -18,9 +18,18 @@ from __future__ import annotations
 import click
 import jinja2
 from flask import Blueprint, current_app, url_for
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
-from bragi.api import ImagePickerTab, ImageProcessorSpec, NavItem, StorageBackendSpec, hookimpl
+from bragi.api import (
+    AdminTask,
+    ImagePickerTab,
+    ImageProcessorSpec,
+    NavItem,
+    StorageBackendSpec,
+    hookimpl,
+)
+from bragi.contrib.attachments.admin import MISSING_ALT
 from bragi.contrib.attachments.admin import bp as attachment_admin_bp
 from bragi.contrib.attachments.cli import media_group
 from bragi.contrib.attachments.delivery import bp as attachment_delivery_bp
@@ -125,6 +134,23 @@ def register_admin_nav() -> list[NavItem]:
             weight=30,
             scope="site",
         ),
+    ]
+
+
+@hookimpl
+def admin_tasks(site: Site, session: Session) -> list[AdminTask]:
+    """Report the images that still lack alt text."""
+    count = session.scalar(
+        select(func.count(Attachment.id)).where(Attachment.site_id == site.id, MISSING_ALT)
+    )
+    return [
+        AdminTask(
+            label="Images without alt text",
+            count=count or 0,
+            endpoint="attachment_admin.list_attachments",
+            endpoint_kwargs={"status": "missing-alt"},
+            permission="author",
+        )
     ]
 
 

@@ -19,10 +19,11 @@ from urllib.parse import urlparse
 import click
 import jinja2
 from flask import Blueprint, g, has_request_context, request
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 
-from bragi.api import NavItem, hookimpl
+from bragi.api import AdminTask, NavItem, hookimpl
+from bragi.contrib.webmentions.admin import TO_REVIEW
 from bragi.contrib.webmentions.admin import bp as admin_bp
 from bragi.contrib.webmentions.cli import webmentions_group
 from bragi.contrib.webmentions.parse import extract_links, is_external
@@ -244,6 +245,21 @@ def register_delivery_blueprint() -> Blueprint:
 @hookimpl
 def register_admin_blueprint() -> Blueprint:
     return admin_bp
+
+
+@hookimpl
+def admin_tasks(site: Site, session: Any) -> list[AdminTask]:
+    """Report the mentions waiting to be approved or rejected."""
+    return [
+        AdminTask(
+            label="Webmentions to review",
+            count=session.scalar(
+                select(func.count(Webmention.id)).where(Webmention.site_id == site.id, TO_REVIEW)
+            ),
+            endpoint="webmentions_admin.list_webmentions",
+            permission="editor",
+        )
+    ]
 
 
 @hookimpl

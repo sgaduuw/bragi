@@ -167,8 +167,8 @@ def test_dashboard_offers_site_settings_to_those_who_can_open_it(
         'a[href="/admin/sites/blog/current/edit"]'
     )
     labels = {a.get_text(strip=True).lstrip("!") for a in links}
-    # The link beside the title, and the welcome notice.
-    expected = {"Settings", "Visitors are seeing the default welcome page"}
+    # The menu, and the welcome notice.
+    expected = {"Site settings", "Visitors are seeing the default welcome page"}
     assert labels & expected == (expected if linked else set())
 
 

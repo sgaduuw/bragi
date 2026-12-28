@@ -27,14 +27,12 @@ PAGE_SIZE = 50
 # The same test as the public post page: both must hold for a mention to show.
 _APPROVED = and_(Webmention.approved.is_(True), Webmention.status == WebmentionStatus.VERIFIED)
 
+TO_REVIEW = and_(
+    Webmention.status.in_([WebmentionStatus.PENDING, WebmentionStatus.VERIFIED]), ~_APPROVED
+)
+
 _FILTERS: Filters = {
-    "": (
-        "To review",
-        and_(
-            Webmention.status.in_([WebmentionStatus.PENDING, WebmentionStatus.VERIFIED]),
-            ~_APPROVED,
-        ),
-    ),
+    "": ("To review", TO_REVIEW),
     "approved": ("Approved", _APPROVED),
     "rejected": ("Rejected", Webmention.status == WebmentionStatus.REJECTED),
     "failed": ("Failed", Webmention.status == WebmentionStatus.FAILED),

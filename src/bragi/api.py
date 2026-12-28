@@ -17,7 +17,7 @@ What's covered:
   `bragi/hookspecs.py`. Hook names, parameter names, and
   parameter types are stable. Internal call-ordering and
   bracketing helpers are not.
-- The spec types defined below: `AdminNotice`, `FieldSpec`,
+- The spec types defined below: `AdminNotice`, `AdminTask`, `FieldSpec`,
   `ContentTypeSpec`, `ImporterSpec`, `NavItem`,
   `OAuthProviderSpec`, `AuthMethodSpec`, `RedirectTarget`,
   `TransformRegistry`, `SearchBackendSpec`, `ThemeSpec`,
@@ -27,7 +27,7 @@ What's covered:
   `Education`, `SiteSetting`, `SkillGroup`, `Certification`, `Language`,
   `ProfileLink`, `ChangeProposal`, `ImportPlan`,
   `ImportResult`.
-- The `admin_notices` and `claims_root_route` hookspecs (see
+- The `admin_notices`, `admin_tasks` and `claims_root_route` hookspecs (see
   `bragi/hookspecs.py`).
 - The `invalidate_admin_notices(site) -> None` helper,
   re-exported from `bragi.core.admin_notices` as the public
@@ -372,6 +372,24 @@ class AdminNotice:
     """Who gets the link, with the same values as
     ``NavItem.permission``. Everyone else sees the notice as plain
     text. Set it to what ``cta_endpoint`` enforces."""
+
+
+@dataclass(frozen=True)
+class AdminTask:
+    """A number of things waiting on a site, shown on its dashboard.
+
+    For routine work, such as webmentions to review. Something that is
+    wrong with the site is an ``AdminNotice``.
+    """
+
+    label: str  # e.g. "Webmentions to review"
+    # Count with the same condition as the list behind `endpoint`, so both
+    # agree. A task with nothing waiting is left out.
+    count: int
+    endpoint: str  # a site-scoped Flask endpoint
+    endpoint_kwargs: dict[str, Any] = field(default_factory=dict)
+    # Who can do the work, with the same values as `NavItem.permission`.
+    permission: str | None = None
 
 
 class ImagePickerTab(BaseModel):
@@ -853,6 +871,7 @@ class ResumeData(BaseModel):
 __all__ = [
     "hookimpl",
     "AdminNotice",
+    "AdminTask",
     "AnalyticsEvent",
     "AuthMethodSpec",
     "Certification",
