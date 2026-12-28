@@ -22,11 +22,13 @@ from bragi.contrib.attachments.service import create_attachment_from_bytes
 from bragi.contrib.auth_local.passwords import hash_password
 from bragi.contrib.sites.admin import _sync_renditions_for_theme
 from bragi.core import storage
+from bragi.core.export import export_site
 from bragi.core.models.attachment import Attachment
 from bragi.core.models.attachment_rendition import AttachmentRendition
 from bragi.core.models.local_credential import LocalCredential
 from bragi.core.models.site import Site
 from bragi.core.models.user import User
+from bragi.core.render.markdown import render_markdown
 from tests.conftest import csrf_token, make_test_site
 
 EMAIL = "ada@example.com"
@@ -61,7 +63,6 @@ def photo(db_session: Session, site_id: int) -> str:
         row = create_attachment_from_bytes(
             db_session,
             site_id=site_id,
-            folder="new",
             site_theme_slug=None,
             filename="photo.jpg",
             content_type="image/jpeg",
@@ -124,10 +125,52 @@ def test_files_stay_online_when_the_slug_changes(
     assert upload("datasets", file=(io.BytesIO(csv), "d.csv"), **dataset).status_code == 302
     page = admin.get("/admin/sites/eelco/datasets/d/explore").get_data(as_text=True)
     assert "BIGINT" in page
+    newer = {"_csrf_token": csrf_token(admin), "file": (io.BytesIO(b"a\nsecond\n"), "d.csv")}
+    assert admin.post("/admin/sites/eelco/datasets/d/reupload", data=newer).status_code == 302
+    preview = admin.post(
+        "/admin/sites/eelco/datasets/d/explore/run",
+        data={"_csrf_token": csrf_token(admin), "sql": "SELECT a FROM data"},
+        headers={"HX-Request": "true"},
+    )
+    assert "second" in preview.get_data(as_text=True)
+    directive = '::: dataset slug=d sql="SELECT a FROM data" format=table\n:::\n'
+    with admin.application.app_context():
+        html = render_markdown(directive, {"bragi_site_id": site_id})
+    assert "second" in html
     for key in db_session.scalars(select(Attachment.storage_key)):
         assert _served(f"/attachments/{key}") == 200
         assert admin.get(f"/admin/sites/eelco/attachments/file/{key}").status_code == 200
     assert [p.name for p in uploads.iterdir()] == ["new"]
+
+
+def test_the_commands_work_on_a_renamed_site(
+    admin: FlaskClient, db_session: Session, site_id: int, photo: str, uploads: Path, tmp_path: Path
+) -> None:
+    row = db_session.scalars(select(Attachment)).one()
+    original = uploads / "new" / row.storage_key[:2] / row.storage_key / "original.jpg"
+    size = row.size_bytes
+    row.size_bytes = 1
+    rendition = AttachmentRendition(
+        attachment_id=row.id,
+        size_label="20w",
+        format="webp",
+        content_type="image/webp",
+        status="pending",
+    )
+    db_session.add(rendition)
+    db_session.get_one(Site, site_id).slug = "eelco"
+    db_session.commit()
+
+    runner = admin.application.test_cli_runner()
+    assert runner.invoke(media_group, ["process-renditions"]).exit_code == 0
+    assert runner.invoke(media_group, ["strip-metadata", "--site", "eelco"]).exit_code == 0
+    db_session.expire_all()
+    assert _served(f"/attachments/{rendition.storage_key}") == 200
+    assert row.size_bytes == size
+    out = tmp_path / "export"
+    export_site(db_session, db_session.get_one(Site, site_id), out)
+    exported = out / "eelco" / "static" / "attachments" / row.storage_key
+    assert exported.read_bytes() == original.read_bytes()
 
 
 def test_a_new_site_with_a_slug_used_before_gets_its_own_folder(

@@ -65,7 +65,6 @@ def test_a_new_image_is_served_without_its_location(db_session: Session, site: S
         row = create_attachment_from_bytes(
             db_session,
             site_id=site.id,
-            folder="blog",
             site_theme_slug=None,
             filename="photo.jpg",
             content_type="image/jpeg",
@@ -297,7 +296,6 @@ def test_uploading_the_same_photo_again_reuses_a_flat_original(
         result = create_attachment_from_bytes(
             db_session,
             site_id=site.id,
-            folder="blog",
             site_theme_slug=None,
             filename="again.jpg",
             content_type="image/jpeg",

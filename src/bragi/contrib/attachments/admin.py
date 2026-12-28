@@ -414,7 +414,6 @@ def upload_attachment(site_slug: str) -> ResponseReturnValue:
         site = resolve_site_or_abort(db, site_slug)
         require_role("author", site.id)
         site_id = site.id
-        folder = site.upload_folder
         # Carry the theme slug across the session boundary so the
         # enqueue block below doesn't have to re-load the Site row.
         site_theme_slug = site.theme
@@ -493,7 +492,6 @@ def upload_attachment(site_slug: str) -> ResponseReturnValue:
         result = create_attachment_from_bytes(
             db,
             site_id=site_id,
-            folder=folder,
             site_theme_slug=site_theme_slug,
             filename=filename,
             content_type=content_type,
