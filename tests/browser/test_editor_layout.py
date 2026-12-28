@@ -120,5 +120,15 @@ def test_back_keeps_page_kind_and_its_fields_in_step(editor) -> None:
         page.locator('[name="_recovery_id"]').wait_for(state="attached")
         page.wait_for_timeout(500)
         assert page.input_value("#kind") == "resume"
-        assert page.locator("#resume-fieldset").is_enabled()
+        assert not page.locator("#resume-fieldset").evaluate("el => el.disabled")
         assert page.locator("#page-resume-fieldset").is_visible()
+
+
+def test_hidden_publication_time_survives_a_rerender(page) -> None:
+    page.select_option("#status", "scheduled")
+    page.fill("#scheduled_for", "2999-01-02T03:04:05")
+    page.select_option("#status", "draft")
+    page.locator("#search-sharing > summary").click()
+    with page.expect_navigation():
+        page.get_by_role("button", name="Update previews").click()
+    assert page.input_value("#scheduled_for") == "2999-01-02T03:04:05"
