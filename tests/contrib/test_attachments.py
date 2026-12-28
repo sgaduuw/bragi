@@ -656,6 +656,27 @@ def test_upload_malformed_image_bytes_is_rejected(
     assert rows == []
 
 
+def test_upload_records_the_size_of_the_image_as_stored(
+    admin_app: Flask, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Pillow obeys an orientation in XMP; it is gone from the stored file."""
+    out = io.BytesIO()
+    Image.new("RGB", (60, 40)).save(out, "JPEG", xmp=b'<x:xmpmeta tiff:Orientation="6"/>')
+    client = admin_app.test_client()
+    _login(client)
+    client.post(
+        "/admin/sites/blog/attachments/new",
+        data={
+            "file": (io.BytesIO(out.getvalue()), "photo.jpg"),
+            "_csrf_token": csrf_token(client, path="/admin/sites/blog/attachments/new"),
+        },
+        content_type="multipart/form-data",
+    )
+    with db_session_factory() as db:
+        row = db.execute(select(Attachment)).scalar_one()
+    assert (row.width, row.height) == (60, 40)
+
+
 @pytest.mark.parametrize("kind", ["other-format", "cannot-be-cleaned"])
 def test_upload_refuses_an_image_whose_metadata_it_cannot_remove(
     admin_app: Flask,
@@ -673,7 +694,7 @@ def test_upload_refuses_an_image_whose_metadata_it_cannot_remove(
         def refuse(data: bytes) -> bytes:
             raise ValueError("image can't be read: test")
 
-        monkeypatch.setattr("bragi.contrib.attachments.service.strip_metadata", refuse)
+        monkeypatch.setattr("bragi.contrib.attachments.admin.strip_metadata", refuse)
     client = admin_app.test_client()
     _login(client)
     resp = client.post(

@@ -4,8 +4,8 @@ A phone photo carries the place it was taken, and bragi serves the
 original file to anyone. JPEG, PNG and WebP are rewritten without
 their metadata parts. AVIF finds its parts by file offset, so there the
 metadata is overwritten in place. All four keep their picture data byte
-for byte. TIFF is encoded again, without loss, and only when it
-contains metadata.
+for byte. TIFF is saved again, only when it contains metadata; Pillow
+reads 16-bit colour as 8-bit, so that is lost.
 
 Kept: the colour profile, and the orientation, which is written back
 as an EXIF block with that single tag. Turning the pixels instead
@@ -29,6 +29,10 @@ _TIFF_SIGNATURES = (b"II*\x00", b"MM\x00*", b"II\x00*", b"MM*\x00", b"II+\x00", 
 # A valid EXIF block without tags.
 _EMPTY_EXIF = b"MM\x00*\x00\x00\x00\x08" + b"\x00" * 6
 _AVIF_SIGNATURES = (b"ftypavif", b"ftypavis", b"ftypmif1", b"ftypmsf1")
+_AFTER_JPEG_SCAN = frozenset(
+    bytes([marker])
+    for marker in (0xC4, 0xD8, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD, *range(0xE0, 0xF0), 0xFE)
+)
 # Chunks that affect how the picture looks. Everything else goes, also
 # types invented later; unknown ones may hold anything.
 _PNG_KEEP = frozenset(
@@ -113,14 +117,12 @@ def _strip_jpeg(data: bytes) -> bytes:
         end = pos + 2 + struct.unpack_from(">H", data, pos + 2)[0]
         payload = data[pos + 4 : end]
         if marker == 0xDA:
-            # Compressed picture data runs to the next real marker;
-            # FF00 is an escaped FF and FFD0 to FFD7 are part of it.
+            # Compressed picture data runs to a marker that can follow it.
+            # Any other FF is part of it: escaped, a restart, or stray.
             while (end := data.find(b"\xff", end)) != -1:
-                if end + 1 < len(data) and not (
-                    data[end + 1] == 0 or 0xD0 <= data[end + 1] <= 0xD7
-                ):
+                if data[end + 1 : end + 2] in _AFTER_JPEG_SCAN:
                     break
-                end += 2
+                end += 1
             if end == -1:
                 end = len(data)  # truncated upload, browsers show what is there
             out += data[pos:end]
@@ -186,7 +188,7 @@ def _strip_webp(data: bytes) -> bytes:
             flags_at = len(out) + 8
         if kind in _WEBP_KEEP:
             out += data[pos:end]
-        elif kind == b"EXIF":
+        elif kind == b"EXIF" and flags_at and out[flags_at] & 0x08:
             exif = _orientation_only(data[pos + 8 : pos + 8 + length])
         pos = end
     if flags_at:
@@ -215,6 +217,16 @@ def _strip_avif(data: bytes) -> bytes:
         if len(blank) != len(stored) or stored not in data:
             raise ValueError("its metadata can't be removed")
         data = data.replace(stored, blank)
+    # Boxes of other vendors, such as Content Credentials.
+    pos = 0
+    while pos + 8 <= len(data):
+        size, kind = struct.unpack_from(">I4s", data, pos)
+        if size < 8:  # runs to the end, or has a 64-bit size (over 4 GB)
+            break
+        if kind == b"uuid":
+            box = data[pos : pos + size]
+            data = data[:pos] + box[:4] + b"free" + bytes(len(box) - 8) + data[pos + size :]
+        pos += size
     return data
 
 

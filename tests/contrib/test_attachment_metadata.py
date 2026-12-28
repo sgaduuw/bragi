@@ -153,6 +153,7 @@ def test_stored_images_are_cleaned_in_place(db_session: Session, site: Site, upl
     assert dry.exit_code == 0, dry.output
     assert "4 file(s) to clean; 0 unreadable." in dry.output.splitlines()
     assert original.read_bytes() == photo
+    assert "purge" not in dry.output
 
     result = _run()
     assert result.exit_code == 0, result.output

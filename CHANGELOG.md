@@ -7,7 +7,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Security
-- Uploaded and imported images are stored without their metadata. Originals were served unchanged, so a phone photo gave away where it was taken. The orientation and colour profile stay, and no picture quality is lost. Closes #565.
+- Uploaded and imported images are stored without their metadata. Originals were served unchanged, so a phone photo gave away where it was taken. The orientation, the colour profile and the picture itself stay the same; only a TIFF with 16-bit colour becomes 8-bit. Closes #565.
 - `bragi media strip-metadata` does the same for images already stored. **Run it once after upgrading**, then purge the addresses it prints from your CDN. Backups made earlier still contain the metadata.
 
 ### Fixed

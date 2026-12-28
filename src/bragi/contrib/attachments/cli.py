@@ -486,7 +486,7 @@ def strip_stored_metadata(site_slug: str | None, dry_run: bool) -> None:
                     .join(Attachment, AttachmentRendition.attachment_id == Attachment.id)
                     .where(Attachment.site_id == site.id, AttachmentRendition.storage_key == key)
                 ).all()
-                if attachment is not None or renditions:
+                if not dry_run and (attachment is not None or renditions):
                     click.echo(f"  purge from your CDN: {site.base_url}/attachments/{key}")
                 if dry_run:
                     continue

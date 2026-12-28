@@ -245,7 +245,7 @@ def test_a_png_cut_off_after_its_picture_is_accepted() -> None:
     "data",
     [
         _plain("JPEG", Image.new("CMYK", (60, 40), (200, 10, 30, 0))),
-        _plain("JPEG", restart_marker_blocks=1),
+        _plain("JPEG", Image.effect_noise((200, 200), 90), restart_marker_blocks=1),
         _plain("PNG", _picture().quantize(8), transparency=0),
         _plain("WEBP", Image.new("RGBA", (60, 40), (200, 10, 30, 90)), quality=50),
         _plain("AVIF", Image.new("RGBA", (60, 40), (200, 10, 30, 90))),
@@ -274,3 +274,37 @@ def test_any_decoder_failure_is_a_value_error(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr("bragi.core.image_metadata.Image.open", fail)
     with pytest.raises(ValueError):
         strip_metadata(data)
+
+
+def test_the_first_exif_block_in_a_jpeg_decides_the_orientation() -> None:
+    data = _plain("JPEG", exif=_exif(6).tobytes())
+    other = _plain("JPEG", exif=_exif(3).tobytes())
+    at = other.index(b"\xff\xe1")
+    second = other[at : at + 2 + struct.unpack_from(">H", other, at + 2)[0]]
+    end = data.index(b"\xff\xe1")
+    end += 2 + struct.unpack_from(">H", data, end + 2)[0]
+    with Image.open(io.BytesIO(strip_metadata(data[:end] + second + data[end:]))) as img:
+        assert dict(img.getexif()) == {0x0112: 6}
+
+
+def test_a_fill_byte_inside_jpeg_picture_data_loses_nothing() -> None:
+    data = _plain("JPEG", Image.effect_noise((200, 200), 90))
+    at = data.index(b"\xff\x00", data.index(b"\xff\xda") + 10)
+    odd = data[:at] + b"\xff" + data[at:]
+    assert strip_metadata(odd) == odd
+
+
+def test_avif_extension_boxes_are_blanked() -> None:
+    payload = bytes(16) + SECRET
+    data = _plain("AVIF") + struct.pack(">I", len(payload) + 8) + b"uuid" + payload
+    clean = strip_metadata(data)
+    assert SECRET not in clean and len(clean) == len(data)
+    assert ImageChops.difference(_shown(clean), _shown(data)).getbbox() is None
+
+
+def test_webp_exif_that_the_header_does_not_announce_stays_off() -> None:
+    data = bytearray(_plain("WEBP", exif=_exif(6).tobytes(), icc_profile=ICC))
+    data[20] &= ~0x08
+    clean = strip_metadata(bytes(data))
+    assert clean[20] & 0x08 == 0
+    assert b"EXIF" not in clean

@@ -62,6 +62,7 @@ from bragi.core.bulk_action import (
 from bragi.core.db import SessionLocal
 from bragi.core.editor_state import fingerprint, lock_editor_write
 from bragi.core.htmx import is_htmx
+from bragi.core.image_metadata import strip_metadata
 from bragi.core.list_filters import Filters, filter_tabs
 from bragi.core.media_usage import attachment_usage, media_usage_inputs
 from bragi.core.models.attachment import Attachment
@@ -451,6 +452,13 @@ def upload_attachment(site_slug: str) -> ResponseReturnValue:
         )
         return render_template("admin/attachments_new.html")
 
+    # Before the probe, so the recorded size is that of the stored file.
+    try:
+        data = strip_metadata(data)
+    except ValueError as exc:
+        flash(f"Upload rejected: {exc}.", "error")
+        return render_template("admin/attachments_new.html")
+
     # Image probe: ask the registered processor for dimensions.
     # For declared image/* types this is REQUIRED; magic-byte
     # mismatch (e.g. a `.html` renamed to `.png` uploaded with
@@ -482,22 +490,18 @@ def upload_attachment(site_slug: str) -> ResponseReturnValue:
 
     actor_id = session.get("user_id")
     with SessionLocal() as db:
-        try:
-            result = create_attachment_from_bytes(
-                db,
-                site_id=site_id,
-                site_slug=site_slug_for_storage,
-                site_theme_slug=site_theme_slug,
-                filename=filename,
-                content_type=content_type,
-                data=data,
-                width=width,
-                height=height,
-                uploaded_by=actor_id if isinstance(actor_id, int) else None,
-            )
-        except ValueError as exc:
-            flash(f"Upload rejected: {exc}.", "error")
-            return render_template("admin/attachments_new.html")
+        result = create_attachment_from_bytes(
+            db,
+            site_id=site_id,
+            site_slug=site_slug_for_storage,
+            site_theme_slug=site_theme_slug,
+            filename=filename,
+            content_type=content_type,
+            data=data,
+            width=width,
+            height=height,
+            uploaded_by=actor_id if isinstance(actor_id, int) else None,
+        )
         if result.deduped:
             # Same site + same bytes: nothing to add. Surface as
             # success and link the existing row.
