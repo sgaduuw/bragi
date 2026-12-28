@@ -28,8 +28,7 @@ def admin_notices(site: Any) -> list[AdminNotice]:
                 severity="action_required",
                 title="Visitors are seeing the default welcome page",
                 body=(
-                    "Choose a home page in Site settings, or publish a page of the "
-                    "kind Blog index."
+                    "Choose a home page in Site settings, or publish a page of the kind Blog index."
                 ),
                 cta_label="Site settings",
                 cta_endpoint="site_admin.edit_site_current",

@@ -110,6 +110,7 @@ def test_continue_writing_lists_unfinished_work_last_edited_first(client, write)
     write("post", "Done", 9, status=PostStatus.PUBLISHED)
     write("page", "Done page", 9, status=PageStatus.PUBLISHED)
     write("post", "Elsewhere", 9, site="other")
+    write("post", "Staged elsewhere", 9, staged=9, site="other")
     write("page", "Elsewhere page", 9, staged=9, site="other")
     assert _writing(_soup(client)) == [
         ("Live post", "Post", "Staged edits"),
