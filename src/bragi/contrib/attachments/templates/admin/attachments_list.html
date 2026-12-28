@@ -57,6 +57,7 @@
   </thead>
   <tbody>
     {% for r in rows %}
+    {% set is_image = r.content_type.startswith("image/") %}
     <tr>
       {% if is_editor %}
       <td class="col-check"><input type="checkbox" name="ids" value="{{ r.id }}" form="media-delete-selection" autocomplete="off" aria-label="Select {{ r.filename }}"></td>
@@ -64,7 +65,7 @@
       <td class="col-thumb">
         {% if thumbs[r.id] %}
         <img src="{{ url_for('attachment_admin.serve_attachment_bytes', storage_key=thumbs[r.id]) }}" alt="" loading="lazy">
-        {% elif r.width %}
+        {% elif is_image %}
         <div></div>{# Its small copy is not made yet. #}
         {% endif %}
       </td>
@@ -74,13 +75,13 @@
         {% if status == 'missing-alt' %}
         <form class="row-form" hx-patch="{{ url_for('attachment_admin.save_alt_text', attachment_id=r.id) }}" hx-target="find [role=status]">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-          <input type="text" name="alt_text" maxlength="512" aria-label="Alt text for {{ r.filename }}" placeholder="Describe this image">
+          <input type="text" name="alt_text" autocomplete="off" maxlength="512" aria-label="Alt text for {{ r.filename }}" placeholder="Describe this image">
           <button type="submit" class="secondary">Save</button>
           <span role="status"></span>
         </form>
         {% elif r.alt_text %}
         <small class="row-sub">{{ r.alt_text }}</small>
-        {% elif r.width %}
+        {% elif is_image %}
         <span class="badge badge--staged">No alt text</span>
         {% endif %}
       </td>

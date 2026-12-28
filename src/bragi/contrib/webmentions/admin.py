@@ -98,15 +98,16 @@ def _moderate(site_slug: str, ids: list[int], *, approve: bool) -> int:
 
     Editors only: what appears under a post is a decision about the site,
     also when an author wrote that post. A rejected mention stays in the
-    list and can still be approved. A failed one cannot: its source was
-    never seen to link here.
+    list and can still be approved. One that was never verified cannot: its
+    source was not seen to link here. `verified_at` decides that and not the
+    status, because rejecting replaces the status.
     """
     with SessionLocal() as db:
         site = resolve_site_or_abort(db, site_slug)
         require_role(Role.EDITOR, site.id)
         found = select(Webmention).where(Webmention.site_id == site.id, Webmention.id.in_(ids))
         if approve:
-            found = found.where(Webmention.status != WebmentionStatus.FAILED)
+            found = found.where(Webmention.verified_at.is_not(None))
         rows = db.scalars(found).all()
         for row in rows:
             row.approved = approve

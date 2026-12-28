@@ -91,7 +91,7 @@ def test_back_does_not_tick_another_row(client, add) -> None:
 
 def test_a_picked_file_name_is_shown_not_run(client, media) -> None:
     name = "<img src=x onerror=window.ran=true>.png"
-    media("attachments", name, width=8, height=6, alt_text='"><i>alt</i>')
+    media("attachments", name, content_type="image/png", width=8, height=6, alt_text='"><i>alt</i>')
     with browser.open_page(client, lists.ROOT + "/posts/new") as page:
         field = page.locator(".image-picker-field").first
         field.locator(".image-picker-pick").evaluate("el => el.click()")
@@ -104,7 +104,7 @@ def test_a_picked_file_name_is_shown_not_run(client, media) -> None:
 
 
 def test_alt_text_is_saved_in_the_list(client, media, db_session_factory) -> None:
-    row = media("attachments", "a.png", width=8, height=6)
+    row = media("attachments", "a.png", content_type="image/png", width=8, height=6)
     with browser.open_page(client, lists.ROOT + "/attachments/?status=missing-alt") as page:
         page.get_by_label("Alt text for a.png").fill("A lake")
         page.get_by_label("Alt text for a.png").press("Enter")
@@ -112,6 +112,29 @@ def test_alt_text_is_saved_in_the_list(client, media, db_session_factory) -> Non
         assert page.get_by_label("Alt text for a.png").input_value() == "A lake"
     with db_session_factory() as db:
         assert db.get(Attachment, row).alt_text == "A lake"
+
+
+def test_back_does_not_put_alt_text_on_another_image(client, media) -> None:
+    """The browser restores fields by position, and the saved image left the list."""
+    media("attachments", "second.png", content_type="image/png")
+    media("attachments", "first.png", content_type="image/png")
+    with browser.open_page(client, lists.ROOT + "/attachments/?status=missing-alt") as page:
+        field = page.get_by_label("Alt text for first.png")
+        field.fill("A lake")
+        field.press("Enter")
+        page.locator("tbody [role=status]", has_text="Saved").wait_for()
+        with page.expect_navigation():
+            page.locator("tbody a.bulk-row-title").first.click()
+        page.go_back()
+        page.wait_for_timeout(500)
+        assert page.locator("tbody a.bulk-row-title").all_inner_texts() == ["second.png"]
+        assert page.get_by_label("Alt text for second.png").input_value() == ""
+
+
+def test_a_long_word_in_a_mention_does_not_widen_the_page(client, media) -> None:
+    media("webmentions", "Ann", content_text="y" * 280)
+    with browser.open_page(client, f"{lists.ROOT}/webmentions/") as page:
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
 @pytest.mark.parametrize("kind", ["attachments", "webmentions"])

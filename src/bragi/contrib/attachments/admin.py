@@ -121,13 +121,17 @@ bp = Blueprint(
 PAGE_SIZE = 50
 
 
-_IS_IMAGE = Attachment.width.is_not(None)
+# Not by width: the Ghost import does not store one.
+_IS_IMAGE = Attachment.content_type.startswith("image/")
 
 _FILTERS: Filters = {
     "": ("All", true()),
     "images": ("Images", _IS_IMAGE),
     # A list of work to do, not a rule: decorative images need no alt text.
-    "missing-alt": ("Without alt text", and_(_IS_IMAGE, Attachment.alt_text.is_(None))),
+    "missing-alt": (
+        "Without alt text",
+        and_(_IS_IMAGE, func.coalesce(Attachment.alt_text, "") == ""),
+    ),
     "files": ("Other files", ~_IS_IMAGE),
 }
 

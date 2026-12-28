@@ -10,6 +10,7 @@ admin now requires Editor on both endpoints.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import datetime
 
 import pytest
 from flask import Flask
@@ -61,6 +62,7 @@ def admin_app(
             status=WebmentionStatus.VERIFIED,
             mention_type="mention",
             approved=False,
+            verified_at=datetime(2026, 1, 1),
         )
     )
     db_session.commit()

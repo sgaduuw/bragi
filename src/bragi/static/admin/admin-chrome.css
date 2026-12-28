@@ -431,6 +431,7 @@ form button:disabled, .btn:disabled { opacity: 0.5; cursor: default; }
 .bulk-row-title { font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
 /* Child pages; deeper levels stay readable on a phone. */
 .row-nested { padding-left: calc(min(var(--depth), 6) * clamp(0.75rem, 2vw, 1.5rem)); }
+.row-text { overflow-wrap: anywhere; }
 a.bulk-row-title:hover { text-decoration: underline; }
 .row-sub { display: block; font-size: 0.85em; color: var(--dim); overflow-wrap: anywhere; }
 td.col-date { white-space: nowrap; color: var(--dim); }

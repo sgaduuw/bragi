@@ -48,7 +48,7 @@
         <a class="bulk-row-title" href="{{ row.source_url }}" rel="noopener nofollow">{{ name }}</a> {{ idn_badge(row.source_url) }}
         {% endif %}
         {% if row.author_url %}<small class="row-sub">{{ row.author_url }}</small>{% endif %}
-        {% if row.content_text %}<div>{{ row.content_text }}</div>{% endif %}
+        {% if row.content_text %}<div class="row-text">{{ row.content_text }}</div>{% endif %}
         {% if row.author_name %}<small class="row-sub">From <a href="{{ row.source_url }}" rel="noopener nofollow">{{ row.source_url }}</a> {{ idn_badge(row.source_url) }}</small>{% endif %}
         <small class="row-sub">{% if post_titles[row.post_id] is defined %}To {{ post_titles[row.post_id] }}{% else %}To {{ row.target_url }}, which is not a post, so it is not shown on the site{% endif %}</small>
         {% if row.last_error %}<small class="row-sub">Error: {{ row.last_error }}</small>{% endif %}
@@ -65,7 +65,7 @@
         <details class="row-actions" name="row-actions">
           <summary aria-label="Actions for {{ name }}">&#8943;</summary>
           <div class="dropdown-panel">
-            {% if not approved and row.status != 'failed' %}
+            {% if row.verified_at and not approved %}
             <form method="post" action="{{ url_for('webmentions_admin.approve', row_id=row.id, **list_args) }}">
               <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
               <button type="submit">Approve</button>

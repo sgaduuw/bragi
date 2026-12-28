@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -57,6 +58,7 @@ def add(ids: dict[str, int], db_session_factory: sessionmaker[Session]) -> Calla
                 "source_url": f"https://source.example/{n}",
                 "target_url": "https://blog.example.com/posts/hello/",
                 "status": WebmentionStatus.VERIFIED,
+                "verified_at": datetime(2026, 1, 1),
             }
             row = Webmention(site_id=ids[site], author_name=name, **defaults | fields)
         with db_session_factory() as db:
@@ -98,7 +100,7 @@ def test_search_finds_literal_text_on_this_site_only(client, add, kind) -> None:
 @pytest.mark.parametrize("kind", ["attachments", "webmentions"])
 def test_pages_are_clamped_and_keep_filter_and_search(client, add, kind) -> None:
     for n in range(51):
-        add(kind, f"row {n:02}", **({"width": 1, "height": 1} if kind == "attachments" else {}))
+        add(kind, f"row {n:02}", **({"content_type": "image/png"} if kind == "attachments" else {}))
     status = "images" if kind == "attachments" else "all"
     first = lists._page(client, kind, f"?status={status}&q=row")
     assert len(lists._names(first)) == 50
@@ -127,8 +129,15 @@ def test_authors_get_no_controls_that_refuse_them(admin_app, ids, client, add, k
 
 def test_media_filters(client, add) -> None:
     add("attachments", "notes.txt")
-    add("attachments", "bare.png", width=8, height=6)
-    add("attachments", "described.png", width=8, height=6, alt_text="A lake")
+    add("attachments", "bare.png", content_type="image/png", width=8, height=6)
+    add(
+        "attachments",
+        "described.png",
+        content_type="image/png",
+        width=8,
+        height=6,
+        alt_text="A lake",
+    )
     page = lists._page(client, "attachments")
     assert lists._tabs(page) == ["All 3", "Images 2", "Without alt text 1", "Other files 1"]
     names = {
@@ -142,6 +151,41 @@ def test_media_filters(client, add) -> None:
         "unknown": ["bare.png", "described.png", "notes.txt"],
     }
     assert lists._names(lists._page(client, "attachments", "?q=lake")) == ["described.png"]
+
+
+def test_an_image_counts_as_one_also_without_a_known_size_or_with_blank_alt_text(
+    client, add
+) -> None:
+    """The Ghost import stores no size, and Unsplash can send an empty description."""
+    add("attachments", "hero.jpg", content_type="image/jpeg", alt_text="")
+    page = lists._page(client, "attachments")
+    assert lists._tabs(page) == ["All 1", "Images 1", "Without alt text 1"]
+    assert "No alt text" in page.select_one("tbody").get_text()
+
+
+def test_the_thumbnail_is_the_smallest_finished_webp(client, add, db_session_factory) -> None:
+    image = add("attachments", "a.png", content_type="image/png", width=2000, height=1000)
+    with db_session_factory() as db:
+        for width, fmt, status in (
+            (100, "webp", "failed"),
+            (200, "jpeg", "done"),
+            (320, "webp", "done"),
+            (800, "webp", "done"),
+        ):
+            db.add(
+                AttachmentRendition(
+                    attachment_id=image,
+                    size_label=f"{width}w",
+                    format=fmt,
+                    content_type=f"image/{fmt}",
+                    status=status,
+                    width=width,
+                    storage_key=f"key/{width}/{fmt}",
+                )
+            )
+        db.commit()
+    img = lists._page(client, "attachments").select_one("tbody img")
+    assert img["src"].endswith("/key/320/webp")
 
 
 def test_deleting_media_returns_to_the_view_it_was_used_from(client, add) -> None:
@@ -171,18 +215,20 @@ def test_deleting_media_returns_to_the_view_it_was_used_from(client, add) -> Non
 def test_image_sizes_are_reported_only_when_there_is_something_to_report(
     client, add, db_session_factory
 ) -> None:
-    image = add("attachments", "a.png", width=8, height=6)
+    image = add("attachments", "a.png", content_type="image/png", width=8, height=6)
+    foreign = add("attachments", "b.png", site="other", content_type="image/png", width=8, height=6)
     assert lists._page(client, "attachments").select_one("#rendition-status") is None
     with db_session_factory() as db:
-        for label, status in (
-            ("1", "pending"),
-            ("2", "processing"),
-            ("3", "failed"),
-            ("4", "done"),
+        for label, status, owner in (
+            ("1", "pending", image),
+            ("2", "processing", image),
+            ("3", "failed", image),
+            ("4", "done", image),
+            ("1", "failed", foreign),
         ):
             db.add(
                 AttachmentRendition(
-                    attachment_id=image,
+                    attachment_id=owner,
                     size_label=label,
                     format="webp",
                     content_type="image/webp",
@@ -227,8 +273,15 @@ def test_webmention_filters_start_with_what_needs_a_decision(client, add) -> Non
     add("webmentions", "New")
     add("webmentions", "Old", status=WebmentionStatus.PENDING)
     add("webmentions", "Shown", approved=True)
-    add("webmentions", "Refused", status=WebmentionStatus.REJECTED)
-    add("webmentions", "Broken", status=WebmentionStatus.FAILED, last_error="no link")
+    # Approving a rejected mention used to leave this state behind; it is not shown.
+    add("webmentions", "Refused", status=WebmentionStatus.REJECTED, approved=True)
+    add(
+        "webmentions",
+        "Broken",
+        status=WebmentionStatus.FAILED,
+        verified_at=None,
+        last_error="no link",
+    )
     page = lists._page(client, "webmentions")
     assert lists._tabs(page) == ["To review 2", "Approved 1", "Rejected 1", "Failed 1", "All 5"]
     names = {
@@ -244,6 +297,19 @@ def test_webmention_filters_start_with_what_needs_a_decision(client, add) -> Non
     broken = lists._page(client, "webmentions", "?status=failed").select_one("tbody tr")
     assert "no link" in broken.get_text()
     assert broken.select('form[action*="/approve"]') == []
+    refused = lists._page(client, "webmentions", "?status=rejected").select_one("tbody tr")
+    assert refused.select('form[action*="/approve"]')
+    assert refused.select('form[action*="/reject"]') == []
+
+
+def test_filter_counts_follow_the_search_and_keep_an_empty_filter_in_use(client, add) -> None:
+    add("webmentions", "Ann", content_text="lake", approved=True)
+    add("webmentions", "Bo", approved=True)
+    page = lists._page(client, "webmentions", "?status=rejected&q=lake")
+    assert lists._tabs(page) == ["To review 0", "Approved 1", "Rejected 0", "All 1"]
+    assert lists._names(page) == []
+    for query in ("source.example/1", "posts/hello"):
+        assert "Ann" in lists._names(lists._page(client, "webmentions", f"?status=all&q={query}"))
 
 
 def test_nothing_to_review_still_leads_to_the_other_mentions(client, add) -> None:
@@ -320,7 +386,7 @@ def test_bulk_moderation_touches_only_the_selected_rows_of_this_site(
 ) -> None:
     chosen, left = add("webmentions", "A"), add("webmentions", "B")
     foreign = add("webmentions", "C", site="other")
-    failed = add("webmentions", "D", status=WebmentionStatus.FAILED)
+    failed = add("webmentions", "D", status=WebmentionStatus.FAILED, verified_at=None)
     response = _post(
         client, "webmentions/bulk/approve?status=all&q=x&page=2", ids=[chosen, foreign, failed]
     )
@@ -330,6 +396,35 @@ def test_bulk_moderation_touches_only_the_selected_rows_of_this_site(
         assert _mention(db_session_factory, row) == ("verified", False)
     # Its source was never checked, so it cannot be published.
     assert _mention(db_session_factory, failed) == ("failed", False)
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+@pytest.mark.parametrize(
+    "status", [WebmentionStatus.FAILED, WebmentionStatus.REJECTED, WebmentionStatus.PENDING]
+)
+def test_a_mention_that_was_never_verified_cannot_be_published(
+    client, add, db_session_factory, status, bulk
+) -> None:
+    """Not by rejecting it first either: receivers before 1.12 stored a missing link as rejected."""
+    row = add("webmentions", "A", status=status, verified_at=None)
+    page = lists._page(client, "webmentions", "?status=all")
+    assert page.select('tbody form[action*="/approve"]') == []
+    for action in ("approve", "reject", "approve"):
+        if bulk:
+            _post(client, f"webmentions/bulk/{action}", ids=[row])
+        else:
+            _post(client, f"webmentions/{row}/{action}")
+        assert _mention(db_session_factory, row)[1] is False
+
+
+def test_a_failed_mention_that_was_verified_later_can_be_approved(
+    client, add, db_session_factory
+) -> None:
+    row = add("webmentions", "A", status=WebmentionStatus.FAILED)
+    page = lists._page(client, "webmentions", "?status=failed")
+    assert page.select('tbody form[action*="/approve"]')
+    _post(client, f"webmentions/{row}/approve")
+    assert _mention(db_session_factory, row) == ("verified", True)
 
 
 @pytest.mark.parametrize("action", ["approve", "reject"])
