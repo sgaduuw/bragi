@@ -2,7 +2,7 @@
 {% block title %}{{ row.name }} &middot; bragi admin{% endblock %}
 {% block content %}
 <h1>{{ row.name }}</h1>
-<p><code>{{ row.slug }}</code> &middot; {{ row.source_type }} &middot; {{ row.size_bytes }} bytes
+<p><code>{{ row.slug }}</code> &middot; {{ row.source_type }} &middot; {{ row.size_bytes | filesizeformat }}
    &middot; sha256 <code>{{ row.content_sha[:12] }}&hellip;</code></p>
 <p><a class="btn" href="{{ url_for('dataset_admin.explore', dataset_slug=row.slug) }}">Explore</a></p>
 
@@ -51,10 +51,12 @@
 <p>No saved queries yet; create one from the explore console.</p>
 {% endif %}
 
+{% if is_editor %}
 <h2>Danger zone</h2>
 <form method="post" action="{{ url_for('dataset_admin.delete', dataset_slug=row.slug) }}"
       onsubmit="return confirm('Delete dataset {{ row.slug }}? Posts embedding it will show an error card.');">
   <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
   <button type="submit" class="danger">Delete dataset</button>
 </form>
+{% endif %}
 {% endblock %}

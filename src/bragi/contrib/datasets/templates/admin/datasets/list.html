@@ -1,12 +1,61 @@
 {% extends "admin/base.html" %}
 {% block title %}Datasets &middot; bragi admin{% endblock %}
 {% block content %}
-<div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem;">
-  <h1 style="margin: 0;">Datasets</h1>
+<div class="page-head">
+  <h1>Datasets</h1>
   <a href="{{ url_for('dataset_admin.new_dataset') }}" class="btn">New dataset</a>
-  <button type="button" class="btn secondary"
-          hx-get="{{ url_for('dataset_admin.list_datasets') }}"
-          hx-target="#dataset-list-table" hx-swap="outerHTML">Refresh</button>
 </div>
-{% include "admin/datasets/_list_table.html" %}
+
+{% if rows or query %}
+{% with endpoint="dataset_admin.list_datasets", plural="datasets", search_in="name or slug" %}{% include "admin/_list_bar.html" %}{% endwith %}
+{% endif %}
+
+{% if rows %}
+<table id="dataset-list">
+  <thead>
+    <tr>
+      <th>Name</th>
+      <th class="col-status">Type</th>
+      <th class="col-num">Size</th>
+      <th class="col-date">Updated</th>
+      <th class="col-actions"><span class="visually-hidden">Actions</span></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>
+      <td>
+        <a class="bulk-row-title" href="{{ url_for('dataset_admin.detail', dataset_slug=row.slug) }}">{{ row.name }}</a>
+        <small class="row-sub">{{ row.slug }}</small>
+        {% if row.description %}<small class="row-sub">{{ row.description }}</small>{% endif %}
+      </td>
+      <td><span class="badge">{{ row.source_type }}</span></td>
+      <td class="col-num">{{ row.size_bytes | filesizeformat }}</td>
+      <td class="col-date">{{ row.updated_at.strftime('%-d %b %Y') }}</td>
+      <td class="col-actions">
+        <details class="row-actions" name="row-actions">
+          <summary aria-label="Actions for {{ row.name }}">&#8943;</summary>
+          <div class="dropdown-panel">
+            <a href="{{ url_for('dataset_admin.detail', dataset_slug=row.slug) }}">Open</a>
+            <a href="{{ url_for('dataset_admin.explore', dataset_slug=row.slug) }}">Explore</a>
+            {% if is_editor %}
+            <form method="post" action="{{ url_for('dataset_admin.delete', dataset_slug=row.slug, **list_args) }}"
+                  onsubmit='return confirm({{ ("Delete dataset " ~ row.slug ~ "? Posts and pages that embed it will show an error card.") | tojson }});'>
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="danger">Delete</button>
+            </form>
+            {% endif %}
+          </div>
+        </details>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% elif query %}
+<p>No datasets match. <a href="{{ url_for('dataset_admin.list_datasets') }}">Show all datasets</a></p>
+{% else %}
+<p>No datasets yet. <a href="{{ url_for('dataset_admin.new_dataset') }}">Upload one</a> to show its query results in posts.</p>
+{% endif %}
 {% endblock %}

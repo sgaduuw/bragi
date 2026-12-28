@@ -1,56 +1,98 @@
 {% extends "admin/base.html" %}
-{% block title %}Webmentions &middot; {{ site.title }}{% endblock %}
+{% block title %}Webmentions &middot; bragi admin{% endblock %}
+{% macro idn_badge(url) %}
+{% if is_idn_host(url) %}<span class="badge badge--staged" title="The address has non-Latin letters. Check that it does not imitate a known site.">Non-Latin address</span>{% endif %}
+{% endmacro %}
+{% set kinds = {'in-reply-to': 'Reply', 'like-of': 'Like', 'repost-of': 'Repost', 'bookmark-of': 'Bookmark'} %}
 {% block content %}
-<h1>Webmentions for {{ site.title }}</h1>
-<p>Incoming mentions from other indieweb sites. Approve to surface on the public post.</p>
-{% if not rows %}
-<p><em>No webmentions yet.</em></p>
-{% else %}
-<table style="width: 100%; border-collapse: collapse;">
+<div class="page-head">
+  <h1>Webmentions</h1>
+</div>
+<p class="muted">Other sites that link to yours. A mention appears under the post once you approve it.</p>
+
+{% if rows or query or status or tabs | length > 1 %}
+{% with endpoint="webmentions_admin.list_webmentions", plural="webmentions", search_in="address or text" %}{% include "admin/_list_bar.html" %}{% endwith %}
+{% endif %}
+
+{% if rows %}
+{% if is_editor %}
+<form method="post" id="webmention-bulk" class="bulk-form" action="{{ url_for('webmentions_admin.bulk_approve', **list_args) }}">
+  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+  {% include "admin/_select_all.html" %}
+  <button type="submit" class="secondary">Approve</button>
+  <button type="submit" class="secondary" formaction="{{ url_for('webmentions_admin.bulk_reject', **list_args) }}">Reject</button>
+</form>
+{% endif %}
+<table id="webmention-list">
   <thead>
     <tr>
-      <th style="text-align: left;">Source</th>
-      <th style="text-align: left;">Target</th>
-      <th style="text-align: left;">Type</th>
-      <th style="text-align: left;">Status</th>
-      <th style="text-align: left;">Author</th>
-      <th></th>
+      {% if is_editor %}<th class="col-check"><span class="visually-hidden">Select</span></th>{% endif %}
+      <th>Mention</th>
+      <th class="col-status">Type</th>
+      <th class="col-date">Received</th>
+      {% if is_editor %}<th class="col-actions"><span class="visually-hidden">Actions</span></th>{% endif %}
     </tr>
   </thead>
   <tbody>
     {% for row in rows %}
+    {% set name = row.author_name or row.source_url %}
+    {% set approved = row.approved and row.status == 'verified' %}
     <tr>
+      {% if is_editor %}
+      <td class="col-check"><input type="checkbox" name="ids" value="{{ row.id }}" form="webmention-bulk" autocomplete="off" aria-label="Select {{ name }}"></td>
+      {% endif %}
       <td>
-        <a href="{{ row.source_url }}" rel="noopener nofollow">{{ row.source_url[:80] }}{% if row.source_url|length > 80 %}...{% endif %}</a>
-        {% if is_idn_host(row.source_url) %}<span title="Hostname contains non-ASCII codepoints; verify it isn't a Cyrillic/Greek homograph of a known brand before approving" style="color: #b22; font-weight: bold;">[IDN]</span>{% endif %}
-      </td>
-      <td>
-        {% if row.post_id and post_titles.get(row.post_id) %}
-        <strong>{{ post_titles[row.post_id] }}</strong><br>
+        {% if row.author_name %}
+        <span class="bulk-row-title">{{ name }}</span> {{ idn_badge(row.author_url) }}
+        {% else %}
+        <a class="bulk-row-title" href="{{ row.source_url }}" rel="noopener nofollow">{{ name }}</a> {{ idn_badge(row.source_url) }}
         {% endif %}
-        <small>{{ row.target_url[:60] }}{% if row.target_url|length > 60 %}...{% endif %}</small>
-      </td>
-      <td>{{ row.mention_type }}</td>
-      <td>{{ row.status }}{% if row.approved %} (approved){% endif %}{% if row.last_error %}<br><small style="color: #b22;">{{ row.last_error }}</small>{% endif %}</td>
-      <td>
-        {% if row.author_name %}<strong>{{ row.author_name }}</strong>{% endif %}
-        {% if row.author_url %}<br><small>{{ row.author_url[:50] }}</small>{% if is_idn_host(row.author_url) %} <span title="Author URL hostname contains non-ASCII codepoints; verify it isn't a homograph spoof before approving" style="color: #b22; font-weight: bold;">[IDN]</span>{% endif %}{% endif %}
+        {% if row.author_url %}<small class="row-sub">{{ row.author_url }}</small>{% endif %}
+        {% if row.content_text %}<div>{{ row.content_text }}</div>{% endif %}
+        {% if row.author_name %}<small class="row-sub">From <a href="{{ row.source_url }}" rel="noopener nofollow">{{ row.source_url }}</a> {{ idn_badge(row.source_url) }}</small>{% endif %}
+        <small class="row-sub">{% if post_titles[row.post_id] is defined %}To {{ post_titles[row.post_id] }}{% else %}To {{ row.target_url }}, which is not a post, so it is not shown on the site{% endif %}</small>
+        {% if row.last_error %}<small class="row-sub">Error: {{ row.last_error }}</small>{% endif %}
       </td>
       <td>
-        {% if not row.approved %}
-        <form method="post" action="{{ url_for('webmentions_admin.approve', site_slug=site.slug, row_id=row.id) }}" style="display: inline;">
-          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-          <button type="submit" class="btn">Approve</button>
-        </form>
+        <span class="badge">{{ kinds.get(row.mention_type, 'Mention') }}</span>
+        {% if status == 'all' %}
+        <span class="badge{% if approved %} badge--published{% endif %}">{{ 'Approved' if approved else 'Rejected' if row.status == 'rejected' else 'Failed' if row.status == 'failed' else 'To review' }}</span>
         {% endif %}
-        <form method="post" action="{{ url_for('webmentions_admin.reject', site_slug=site.slug, row_id=row.id) }}" style="display: inline;">
-          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-          <button type="submit" class="btn danger">Reject</button>
-        </form>
       </td>
+      <td class="col-date">{{ row.created_at.strftime('%-d %b %Y') }}</td>
+      {% if is_editor %}
+      <td class="col-actions">
+        <details class="row-actions" name="row-actions">
+          <summary aria-label="Actions for {{ name }}">&#8943;</summary>
+          <div class="dropdown-panel">
+            {% if not approved and row.status != 'failed' %}
+            <form method="post" action="{{ url_for('webmentions_admin.approve', row_id=row.id, **list_args) }}">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <button type="submit">Approve</button>
+            </form>
+            {% endif %}
+            {% if row.status != 'rejected' %}
+            <form method="post" action="{{ url_for('webmentions_admin.reject', row_id=row.id, **list_args) }}">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="danger">Reject</button>
+            </form>
+            {% endif %}
+          </div>
+        </details>
+      </td>
+      {% endif %}
     </tr>
     {% endfor %}
   </tbody>
 </table>
+{% with endpoint="webmentions_admin.list_webmentions" %}{% include "admin/_pager.html" %}{% endwith %}
+<script src="{{ url_for('admin_static.static', filename='list-select.js') }}"></script>
+
+{% elif query or status %}
+<p>No webmentions match. <a href="{{ url_for('webmentions_admin.list_webmentions', status='all') }}">Show all webmentions</a></p>
+{% elif tabs | length > 1 %}
+<p>Nothing to review.</p>
+{% else %}
+<p>No webmentions yet.</p>
 {% endif %}
 {% endblock %}

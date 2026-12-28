@@ -434,11 +434,15 @@ form button:disabled, .btn:disabled { opacity: 0.5; cursor: default; }
 a.bulk-row-title:hover { text-decoration: underline; }
 .row-sub { display: block; font-size: 0.85em; color: var(--dim); overflow-wrap: anywhere; }
 td.col-date { white-space: nowrap; color: var(--dim); }
-.col-num { width: 1%; text-align: right; font-variant-numeric: tabular-nums; }
-.col-check { width: 1%; }
+.col-num { width: 1%; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.col-check, .col-thumb { width: 1%; }
+.col-thumb :is(img, div) { width: 48px; height: 48px; border-radius: 2px; background: #f0f0f0; }
+.col-thumb img { display: block; object-fit: cover; }
+.row-form { display: flex; flex-flow: row wrap; align-items: center; gap: 0.4rem; margin: 0.4rem 0 0; }
+.row-form input[type="text"] { flex: 1 1 8rem; width: 100%; min-width: 0; }
 .col-actions { width: 1%; text-align: right; }
 .col-actions .dropdown-panel { margin-top: 0; }
-.row-actions > summary { padding: 0.2rem 0.6rem; border-radius: 4px; font-size: 1.1rem; line-height: 1; }
+.row-actions > summary:not(.btn) { padding: 0.2rem 0.6rem; border-radius: 4px; font-size: 1.1rem; line-height: 1; }
 .row-actions > summary:hover { background: #f0f0f0; }
 
 .badge {

@@ -1,10 +1,10 @@
-/* 404s list: "select all" and the number of selected rows. */
+/* Lists with a .bulk-form: "select all" and the number of selected rows. */
 (function () {
   'use strict';
-  var form = document.getElementById('notfound-bulk');
-  var all = document.getElementById('notfound-select-all');
-  if (!form || !all) return;
-  var count = document.getElementById('notfound-selected');
+  var form = document.querySelector('.bulk-form');
+  if (!form) return;
+  var all = form.querySelector('[data-select-all]');
+  var count = form.querySelector('[data-selected]');
   var rows = Array.from(form.elements).filter(function (el) { return el.name === 'ids'; });
   function update() {
     var selected = rows.filter(function (row) { return row.checked; }).length;
@@ -17,7 +17,7 @@
     update();
   });
   rows.forEach(function (row) { row.addEventListener('change', update); });
-  /* Enter on a checkbox would press the form's first button, Dismiss. */
+  /* Enter on a checkbox would press the form's first button. */
   rows.concat(all).forEach(function (box) {
     box.addEventListener('keydown', function (event) {
       if (event.key === 'Enter') event.preventDefault();
