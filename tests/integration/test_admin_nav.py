@@ -98,19 +98,13 @@ def test_rail_links_are_boosted_but_logout_is_not(admin_app: Flask) -> None:
     assert logout.find_parent(attrs={"hx-boost": "true"}) is None
 
 
-@pytest.mark.parametrize("boosted", [False, True])
-def test_notfound_list_returns_a_partial_only_for_in_page_swaps(
-    admin_app: Flask, boosted: bool
-) -> None:
-    """A boosted link needs the whole page to pick `.admin-content` from."""
+def test_tags_sit_with_the_content_they_label(admin_app: Flask) -> None:
     client = admin_app.test_client()
     _login(client)
-    headers = {"HX-Request": "true"} | ({"HX-Boosted": "true"} if boosted else {})
-    soup = BeautifulSoup(
-        client.get("/admin/sites/blog/not-found/", headers=headers).data, "html.parser"
-    )
-    assert soup.select_one("#notfound-list-table") is not None
-    assert (soup.select_one(".admin-content") is not None) is boosted
+    soup = BeautifulSoup(client.get("/admin/sites/blog/posts/").data, "html.parser")
+    labels = [a.get_text(strip=True) for a in soup.select("a.rail-link")]
+    at = labels.index("Pages")
+    assert labels[at : at + 3] == ["Pages", "Tags", "Media"]
 
 
 def test_admin_chrome_css_resets_hidden_attribute(admin_app: Flask) -> None:

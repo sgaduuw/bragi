@@ -16,7 +16,6 @@ need an explicit query.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
 from urllib.parse import quote
 
 from flask import (
@@ -60,6 +59,7 @@ from bragi.core.models.page_revision import PageRevision
 from bragi.core.models.page_working_copy import PageWorkingCopy
 from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.site import Site
+from bragi.core.pagination import list_args, search_arg
 from bragi.core.permissions import has_role, require_role, resolve_site_or_abort
 from bragi.core.render.markdown import make_excerpt, render_markdown
 from bragi.core.renditions import (
@@ -727,15 +727,6 @@ _STATUS_TABS = {
 }
 
 
-def _list_args() -> dict[str, Any]:
-    """The list's filter and search, for links that must keep them.
-
-    The row and bulk actions carry these in their own query string, so
-    they return to the view they were used from.
-    """
-    return {k: v for k in ("status", "q") if (v := request.args.get(k))}
-
-
 def _in_tree_order(pages: Sequence[Page]) -> list[tuple[Page, int]]:
     """Every page with its depth, each parent directly followed by its children.
 
@@ -794,7 +785,7 @@ def list_pages(site_slug: str) -> ResponseReturnValue:
     from bragi.core.url import page_path_preview
 
     set_breadcrumbs(Crumb("Pages", None))
-    query = request.args.get("q", "").strip()[:200]
+    query = search_arg()
     with SessionLocal() as db:
         site = resolve_site_or_abort(db, site_slug)
         # Authors see and add pages, but only editors can change them.
@@ -866,7 +857,7 @@ def list_pages(site_slug: str) -> ResponseReturnValue:
             tabs=[t for t in tabs if t[2] or t[0] in ("", status)],
             status=status,
             query=query,
-            list_args=_list_args(),
+            list_args=list_args(),
         )
 
 
@@ -1985,7 +1976,7 @@ def nav_toggle(site_slug: str, page_id: int) -> ResponseReturnValue:
         site_id=site_id,
         extra={"field": "show_in_nav", "before": not shown, "after": shown},
     )
-    return redirect(url_for("page_admin.list_pages", **_list_args()))
+    return redirect(url_for("page_admin.list_pages", **list_args()))
 
 
 def _delete_one_page(db: Session, site: Site, page: Page) -> BulkOutcome:
@@ -2074,7 +2065,7 @@ def delete_page(site_slug: str, page_id: int) -> ResponseReturnValue:
                 ),
                 "error",
             )
-            return redirect(url_for("page_admin.list_pages", **_list_args()))
+            return redirect(url_for("page_admin.list_pages", **list_args()))
 
         deleted = outcome.item
         db.commit()
@@ -2094,7 +2085,7 @@ def delete_page(site_slug: str, page_id: int) -> ResponseReturnValue:
             "via": "single",
         },
     )
-    return redirect(url_for("page_admin.list_pages", **_list_args()))
+    return redirect(url_for("page_admin.list_pages", **list_args()))
 
 
 @bp.route("/bulk-delete", methods=["POST"])
@@ -2114,7 +2105,7 @@ def bulk_delete_pages(site_slug: str) -> ResponseReturnValue:
 
         if not ids:
             flash("Select at least one page to delete.", "warning")
-            return redirect(url_for("page_admin.list_pages", **_list_args()))
+            return redirect(url_for("page_admin.list_pages", **list_args()))
 
         try:
             result = bulk_delete(
@@ -2126,7 +2117,7 @@ def bulk_delete_pages(site_slug: str) -> ResponseReturnValue:
             )
         except BulkLimitExceeded as exc:
             flash(str(exc), "warning")
-            return redirect(url_for("page_admin.list_pages", **_list_args()))
+            return redirect(url_for("page_admin.list_pages", **list_args()))
 
         db.commit()
         pm = current_app.extensions["plugin_manager"]
@@ -2146,7 +2137,7 @@ def bulk_delete_pages(site_slug: str) -> ResponseReturnValue:
                 "via": "bulk",
             },
         )
-    return redirect(url_for("page_admin.list_pages", **_list_args()))
+    return redirect(url_for("page_admin.list_pages", **list_args()))
 
 
 @bp.route("/bulk-recompute-slugs", methods=["POST"])
@@ -2165,7 +2156,7 @@ def bulk_recompute_slugs(site_slug: str) -> ResponseReturnValue:
 
         if not ids:
             flash("Select at least one page to recompute.", "warning")
-            return redirect(url_for("page_admin.list_pages", **_list_args()))
+            return redirect(url_for("page_admin.list_pages", **list_args()))
 
         try:
             result = bulk_delete(
@@ -2177,7 +2168,7 @@ def bulk_recompute_slugs(site_slug: str) -> ResponseReturnValue:
             )
         except BulkLimitExceeded as exc:
             flash(str(exc), "warning")
-            return redirect(url_for("page_admin.list_pages", **_list_args()))
+            return redirect(url_for("page_admin.list_pages", **list_args()))
 
         db.commit()
         pm = current_app.extensions["plugin_manager"]
@@ -2196,7 +2187,7 @@ def bulk_recompute_slugs(site_slug: str) -> ResponseReturnValue:
             site_id=site.id,
             extra={"field": "slug", "slug": row.extras["slug"], "via": "bulk-recompute"},
         )
-    return redirect(url_for("page_admin.list_pages", **_list_args()))
+    return redirect(url_for("page_admin.list_pages", **list_args()))
 
 
 # ============================================================

@@ -1,7 +1,7 @@
 """Tags-admin plugin hook implementations.
 
 Mounts a site-scoped Tags management page (list / rename / merge / delete)
-under the admin app's "manage" section. Tags are still created via posts'
+in the admin app's "write" section. Tags are still created via posts'
 tag field; this surface manages the resulting Tag rows.
 
 Plugin boundary (see `_claude/CLAUDE.md`): imports from `bragi.api`,
@@ -27,13 +27,13 @@ def register_admin_blueprint() -> Blueprint:
 
 @hookimpl
 def register_admin_nav() -> list[NavItem]:
-    """Add a site-scoped "Tags" entry under the Manage section."""
+    """Add a site-scoped "Tags" entry to the Write section, below Pages."""
     return [
         NavItem(
             label="Tags",
             endpoint="tags_admin.list_tags",
             scope="site",
-            section="manage",
+            section="write",
             weight=25,
             permission="editor",
         ),

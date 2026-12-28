@@ -1,62 +1,75 @@
 {% extends "admin/base.html" %}
 {% block title %}Redirects &middot; bragi admin{% endblock %}
 {% block content %}
-<div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem;">
-  <h1 style="margin: 0;">Redirects</h1>
+<div class="page-head">
+  <h1>Redirects</h1>
+  {% if is_editor %}
   <a href="{{ url_for('redirect_admin.new_redirect') }}" class="btn">New redirect</a>
+  {% endif %}
 </div>
 
+{% if rows or query or status %}
+{% with endpoint="redirect_admin.list_redirects", plural="redirects", search_in="address or note" %}{% include "admin/_list_bar.html" %}{% endwith %}
+{% endif %}
+
 {% if rows %}
-<table>
+<table id="redirect-list">
   <thead>
     <tr>
-      <th>Source</th>
-      <th>Target</th>
-      <th>Code</th>
-      <th>Match</th>
-      <th>Hits</th>
-      <th>Last hit</th>
-      <th>Active</th>
-      <th>Origin</th>
-      <th></th>
+      <th>From and to</th>
+      <th class="col-status">Type</th>
+      <th class="col-num">Hits</th>
+      <th class="col-date">Last hit</th>
+      {% if is_editor %}
+      <th class="col-actions"><span class="visually-hidden">Actions</span></th>
+      {% endif %}
     </tr>
   </thead>
   <tbody>
     {% for r in rows %}
     <tr>
-      <td><a href="{{ url_for('redirect_admin.edit_redirect', redirect_id=r.id) }}"><code>{{ r.source_path }}</code></a></td>
-      <td><code>{{ r.target }}</code></td>
-      <td>{{ r.status_code }}</td>
-      <td>{{ r.match_type }}</td>
-      <td>{{ r.hit_count }}</td>
-      <td>{{ r.last_hit_at.strftime('%Y-%m-%d') if r.last_hit_at else '(none)' }}</td>
-      <td>{{ 'yes' if r.active else 'no' }}</td>
-      <td><small>{{ r.source }}</small></td>
       <td>
-        <form method="post"
-              action="{{ url_for('redirect_admin.delete_redirect', redirect_id=r.id) }}"
-              onsubmit="return confirm('Delete this redirect?');"
-              style="display: inline; margin: 0;">
-          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-          <button type="submit" class="danger">Delete</button>
-        </form>
+        {% if is_editor %}
+        <a class="bulk-row-title" href="{{ url_for('redirect_admin.edit_redirect', redirect_id=r.id) }}">{{ r.source_path }}</a>
+        {% else %}
+        <span class="bulk-row-title">{{ r.source_path }}</span>
+        {% endif %}
+        {# A 410 has no destination; the stored target is only a filler. #}
+        <small class="row-sub">{% if r.status_code == 410 %}Gone{% else %}&rarr; {{ r.target }}{% endif %}</small>
+        {% if r.note %}<small class="row-sub">{{ r.note }}</small>{% endif %}
       </td>
+      <td>
+        <span class="badge">{{ r.status_code }}</span>
+        {% if r.match_type != 'exact' %}<span class="badge">{{ r.match_type | capitalize }}</span>{% endif %}
+        {% if not r.active %}<span class="badge badge--staged">Off</span>{% endif %}
+        {% if r.source != 'manual' %}<small class="row-sub">{{ r.source | replace(':', ' ') | replace('-', ' ') | capitalize }}</small>{% endif %}
+      </td>
+      <td class="col-num">{{ r.hit_count }}</td>
+      <td class="col-date">{{ r.last_hit_at.strftime('%-d %b %Y') if r.last_hit_at else 'Never' }}</td>
+      {% if is_editor %}
+      <td class="col-actions">
+        <details class="row-actions" name="row-actions">
+          <summary aria-label="Actions for {{ r.source_path }}">&#8943;</summary>
+          <div class="dropdown-panel">
+            <a href="{{ url_for('redirect_admin.edit_redirect', redirect_id=r.id) }}">Edit</a>
+            <form method="post" action="{{ url_for('redirect_admin.delete_redirect', redirect_id=r.id, **list_args) }}"
+                  onsubmit="return confirm('Delete this redirect? This cannot be undone.');">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="danger">Delete</button>
+            </form>
+          </div>
+        </details>
+      </td>
+      {% endif %}
     </tr>
     {% endfor %}
   </tbody>
 </table>
+{% with endpoint="redirect_admin.list_redirects" %}{% include "admin/_pager.html" %}{% endwith %}
 
-<nav style="margin-top: 1rem;">
-  {% if page > 1 %}
-    <a class="btn secondary" href="{{ url_for('redirect_admin.list_redirects', page=page-1) }}">&laquo; Prev</a>
-  {% endif %}
-  <span style="margin: 0 1rem;">Page {{ page }}</span>
-  {% if has_more %}
-    <a class="btn secondary" href="{{ url_for('redirect_admin.list_redirects', page=page+1) }}">Next &raquo;</a>
-  {% endif %}
-</nav>
+{% elif query or status %}
+<p>No redirects match. <a href="{{ url_for('redirect_admin.list_redirects') }}">Show all redirects</a></p>
 {% else %}
-<p>No redirects for this site.
-   <a href="{{ url_for('redirect_admin.new_redirect') }}">Create one.</a></p>
+<p>No redirects for this site.{% if is_editor %} <a href="{{ url_for('redirect_admin.new_redirect') }}">Create one.</a>{% endif %}</p>
 {% endif %}
 {% endblock %}

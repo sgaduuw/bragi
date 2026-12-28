@@ -18,11 +18,8 @@ editor = test_editor_conflicts.editor
 
 
 @contextmanager
-def open_editor(editor, kind: str) -> Iterator[Any]:
-    """A browser on the live editor; `kind` is "/posts/" or "/pages/"."""
-    client, root, *_ = editor
-    if kind not in root:
-        pytest.skip(f"Only for {kind}.")
+def open_page(client, path: str) -> Iterator[Any]:
+    """A browser on `path`, signed in as the test client and accepting dialogs."""
     cookie = client.get_cookie("bragi_sid")
     server = make_server("127.0.0.1", 0, client.application)
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -35,13 +32,23 @@ def open_editor(editor, kind: str) -> Iterator[Any]:
             context.add_cookies([{"name": "bragi_sid", "value": cookie.value, "url": origin}])
             tab = context.new_page()
             tab.on("dialog", lambda dialog: dialog.accept())
-            tab.goto(origin + root + "/edit")
-            tab.locator('[name="_recovery_id"]').wait_for(state="attached")
+            tab.goto(origin + path)
             yield tab
     finally:
         server.shutdown()
         thread.join(timeout=5)
         server.server_close()
+
+
+@contextmanager
+def open_editor(editor, kind: str) -> Iterator[Any]:
+    """A browser on the live editor; `kind` is "/posts/" or "/pages/"."""
+    client, root, *_ = editor
+    if kind not in root:
+        pytest.skip(f"Only for {kind}.")
+    with open_page(client, root + "/edit") as tab:
+        tab.locator('[name="_recovery_id"]').wait_for(state="attached")
+        yield tab
 
 
 @pytest.fixture

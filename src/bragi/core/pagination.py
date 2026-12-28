@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from flask import request
 
 
@@ -21,3 +23,22 @@ def page_arg(default: int = 1) -> int:
         return max(1, int(request.args.get("page", "")))
     except ValueError:
         return max(1, default)
+
+
+def search_arg() -> str:
+    """Return the `?q=` search text. SQLite refuses very long LIKE patterns."""
+    return request.args.get("q", "").strip()[:200]
+
+
+def last_page(total: int, per_page: int) -> int:
+    """Return the number of the last page; an empty list still has page 1."""
+    return max(1, -(-total // per_page))
+
+
+def list_args() -> dict[str, Any]:
+    """The admin list's filter, search and page, for links that must keep them.
+
+    Row and bulk actions carry these in their own query string, so they
+    return to the view they were used from.
+    """
+    return {k: v for k in ("status", "q", "page") if (v := request.args.get(k))}

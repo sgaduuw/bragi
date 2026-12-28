@@ -192,10 +192,8 @@ body.admin {
   margin: 0.3rem 0;
 }
 
-/* Row action menu (404-triage: collapse a wall of per-row buttons into
-   one <details> dropdown). Reuses .dropdown-panel visuals but overlays
-   (absolute) instead of accordion so an open menu doesn't reflow the
-   table row. The permanent "Ignore" button sits outside, standalone. */
+/* Row action menu. Reuses .dropdown-panel visuals but overlays (absolute)
+   instead of accordion so an open menu doesn't reflow the table row. */
 .row-actions {
   position: relative;
   display: inline-block;
@@ -218,6 +216,14 @@ body.admin {
 .row-actions .dropdown-panel form {
   margin: 0;
 }
+/* A menu item that folds out a small form. */
+.row-actions .dropdown-panel summary { padding: 0.45rem 0.9rem; font-size: 0.85rem; text-align: left; cursor: pointer; }
+.row-actions .dropdown-panel summary:hover { background: #f3f3f3; }
+.row-actions .dropdown-panel details form {
+  display: grid; gap: 0.5rem; width: 14rem; padding: 0.25rem 0.9rem 0.75rem; text-align: left; font-size: 0.85rem;
+}
+.row-actions .dropdown-panel details :is(input, select) { width: 100%; box-sizing: border-box; }
+.row-actions .dropdown-panel details .btn { width: auto; justify-self: start; background: var(--action); color: #fff; border-radius: 4px; }
 .row-actions .dropdown-panel button.danger { background: transparent; color: #b22; }
 .row-actions .dropdown-panel button.danger:hover { background: #f3f3f3; }
 .user-avatar {
@@ -403,7 +409,7 @@ form button:disabled, .btn:disabled { opacity: 0.5; cursor: default; }
 /* ---------- List pages ----------
    Shared by the admin's lists: a heading row with the page's actions,
    a bar with filters and search, status badges, a row menu (see
-   .row-actions above) and paging. Posts and Pages use them. */
+   .row-actions above) and paging. */
 .page-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 1rem; }
 .page-head h1 { flex: 1; margin: 0; }
 
@@ -428,10 +434,12 @@ form button:disabled, .btn:disabled { opacity: 0.5; cursor: default; }
 a.bulk-row-title:hover { text-decoration: underline; }
 .row-sub { display: block; font-size: 0.85em; color: var(--dim); overflow-wrap: anywhere; }
 td.col-date { white-space: nowrap; color: var(--dim); }
+.col-num { width: 1%; text-align: right; font-variant-numeric: tabular-nums; }
+.col-check { width: 1%; }
 .col-actions { width: 1%; text-align: right; }
 .col-actions .dropdown-panel { margin-top: 0; }
-.col-actions summary { padding: 0.2rem 0.6rem; border-radius: 4px; font-size: 1.1rem; line-height: 1; }
-.col-actions summary:hover { background: #f0f0f0; }
+.row-actions > summary { padding: 0.2rem 0.6rem; border-radius: 4px; font-size: 1.1rem; line-height: 1; }
+.row-actions > summary:hover { background: #f0f0f0; }
 
 .badge {
   display: inline-block; padding: 0.1rem 0.5rem; border-radius: 1rem;
@@ -503,6 +511,9 @@ main:has(> .editor) { max-width: 1280px; }
 }
 
 [data-recovery-library] { margin-top: 2rem; font-size: 0.9em; color: var(--dim); }
+
+.bulk-form { display: flex; flex-flow: row wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0.75rem 0; }
+.bulk-form [role="status"] { margin-right: auto; color: var(--dim); }
 
 .pager { display: flex; align-items: center; gap: 1rem; margin-top: 1rem; }
 

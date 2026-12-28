@@ -28,19 +28,18 @@ from flask import (
     url_for,
 )
 from flask.typing import ResponseReturnValue
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from bragi.api import Crumb, set_breadcrumbs
 from bragi.contrib.notfound.queries import covered_by_exact_redirect
 from bragi.contrib.notfound.suggestions import Candidate, suggest
 from bragi.core.db import SessionLocal
-from bragi.core.htmx import wants_partial
 from bragi.core.models.not_found import NotFound, NotFoundStatus
 from bragi.core.models.page import Page, PageStatus
 from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
-from bragi.core.pagination import page_arg
+from bragi.core.pagination import last_page, list_args, page_arg, search_arg
 from bragi.core.permissions import require_role, resolve_site_or_abort
 from bragi.core.url import page_url_for, post_url_for
 from bragi.settings import settings
@@ -161,9 +160,8 @@ def _gather_candidates(db: Any, site: Any) -> list[Candidate]:
 
 @bp.route("/", methods=["GET"])
 def list_notfound(site_slug: str) -> ResponseReturnValue:
-    page = page_arg()
-
     set_breadcrumbs(Crumb("404s", None))
+    query = search_arg()
 
     with SessionLocal() as db:
         site = resolve_site_or_abort(db, site_slug)
@@ -178,20 +176,29 @@ def list_notfound(site_slug: str) -> ResponseReturnValue:
         # NOT EXISTS keeps pagination correct. Prefix/regex redirects are
         # deliberately not consulted here (exact membership only).
         covered = covered_by_exact_redirect(site.id)
-        query = (
-            select(NotFound)
-            .where(
-                NotFound.site_id == site.id,
-                NotFound.status == NotFoundStatus.OPEN,
-                ~covered,
+        found = [
+            NotFound.site_id == site.id,
+            NotFound.status == NotFoundStatus.OPEN,
+            ~covered,
+        ]
+        if query:
+            found.append(
+                or_(
+                    NotFound.path.contains(query, autoescape=True),
+                    NotFound.last_referrer.contains(query, autoescape=True),
+                )
             )
-            .order_by(NotFound.count.desc(), NotFound.last_seen.desc())
-        )
-        offset = (page - 1) * PAGE_SIZE
-        rows = db.execute(query.limit(PAGE_SIZE).offset(offset)).scalars().all()
-        # has_more: read one past the page rather than a full count().
-        peek = db.execute(query.limit(1).offset(offset + PAGE_SIZE)).scalar_one_or_none()
-        has_more = peek is not None
+        total = db.scalar(select(func.count()).select_from(NotFound).where(*found)) or 0
+        pages = last_page(total, PAGE_SIZE)
+        # Clearing the last row on the last page must not show an empty one.
+        page = min(page_arg(), pages)
+        rows = db.scalars(
+            select(NotFound)
+            .where(*found)
+            .order_by(NotFound.count.desc(), NotFound.last_seen.desc(), NotFound.id.desc())
+            .limit(PAGE_SIZE)
+            .offset((page - 1) * PAGE_SIZE)
+        ).all()
 
         # Skip the content scan entirely on an empty page (the common
         # steady state): no rows means nothing to suggest against.
@@ -210,13 +217,14 @@ def list_notfound(site_slug: str) -> ResponseReturnValue:
             for nf in rows
         ]
 
-    template = "admin/_notfound_list_table.html" if wants_partial() else "admin/notfound_list.html"
     return render_template(
-        template,
+        "admin/notfound_list.html",
         site=site,
         entries=entries,
+        query=query,
         page=page,
-        has_more=has_more,
+        pages=pages,
+        list_args=list_args(),
         retained=retained,
         capacity=settings.notfound_max_rows,
         recording_enabled=settings.notfound_records_per_minute > 0,
@@ -244,7 +252,7 @@ def dismiss(site_slug: str, nf_id: int) -> ResponseReturnValue:
     path 404s again (the recorder reopens DISMISSED rows). For "I've
     handled this, but tell me if it recurs." Plain POST + redirect."""
     _set_status_or_abort(site_slug, nf_id, NotFoundStatus.DISMISSED, "Dismissed")
-    return redirect(url_for("notfound_admin.list_notfound"))
+    return redirect(url_for("notfound_admin.list_notfound", **list_args()))
 
 
 @bp.route("/<int:nf_id>/ignore", methods=["POST"])
@@ -253,13 +261,13 @@ def ignore(site_slug: str, nf_id: int) -> ResponseReturnValue:
     re-recorded (the recorder skips IGNORED rows). For scanner noise or a
     dead URL you never want to see again."""
     _set_status_or_abort(site_slug, nf_id, NotFoundStatus.IGNORED, "Ignored")
-    return redirect(url_for("notfound_admin.list_notfound"))
+    return redirect(url_for("notfound_admin.list_notfound", **list_args()))
 
 
 # --- Bulk actions -------------------------------------------------------
 #
-# The list page renders per-row checkboxes; a small delegated script
-# gathers the checked ids into a hidden form and POSTs to one of these.
+# The row checkboxes belong to the bulk form, whose buttons each post to
+# one of these.
 # Cross-site ids are filtered out by the site_id predicate, so a crafted
 # id list can only ever touch the resolved site's rows.
 
@@ -289,7 +297,7 @@ def _bulk_set_status(site_slug: str, status: str, verb: str) -> ResponseReturnVa
         flash(f"{verb} {len(rows)} 404s.", "success")
     else:
         flash("No 404s selected.", "warning")
-    return redirect(url_for("notfound_admin.list_notfound"))
+    return redirect(url_for("notfound_admin.list_notfound", **list_args()))
 
 
 @bp.route("/bulk/dismiss", methods=["POST"])
@@ -338,4 +346,4 @@ def bulk_gone(site_slug: str) -> ResponseReturnValue:
         flash(f"Marked {len(rows)} path(s) Gone (410).", "success")
     else:
         flash("No 404s selected.", "warning")
-    return redirect(url_for("notfound_admin.list_notfound"))
+    return redirect(url_for("notfound_admin.list_notfound", **list_args()))
