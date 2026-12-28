@@ -7,8 +7,6 @@ audit data exposes who-did-what across all sites and users.
 
 from __future__ import annotations
 
-import contextlib
-
 from flask import Blueprint, abort, render_template, request
 from flask.typing import ResponseReturnValue
 from sqlalchemy import select
@@ -49,10 +47,10 @@ def list_audit() -> ResponseReturnValue:
             # doesn't degenerate the filter into a full-table scan.
             escaped = action_filter.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             query = query.where(AuditLog.action.like(f"%{escaped}%", escape="\\"))
-        if actor_filter:
-            # Ignore bad input rather than 500 on a malformed query string.
-            with contextlib.suppress(ValueError):
-                query = query.where(AuditLog.actor_user_id == int(actor_filter))
+        # Ignore bad input rather than 500 on a malformed query string.
+        # SQLite refuses numbers of more than 64 bits.
+        if actor_filter.isascii() and actor_filter.isdigit() and len(actor_filter) < 19:
+            query = query.where(AuditLog.actor_user_id == int(actor_filter))
 
         offset = (page - 1) * PAGE_SIZE
         rows = db.execute(query.limit(PAGE_SIZE).offset(offset)).scalars().all()

@@ -26,6 +26,7 @@ from typing import Any
 
 import click
 from flask import Blueprint, current_app
+from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
 
 from bragi.api import SiteSetting, hookimpl
@@ -37,7 +38,7 @@ from bragi.core.models.post import Post
 from bragi.core.models.site import Site
 from bragi.core.seo import indexable_url
 from bragi.core.time import naive_utcnow
-from bragi.core.url import page_path_preview, post_url_for
+from bragi.core.url import page_path_preview, post_url_for, served_page_ids
 from bragi.settings import settings
 
 LOG = logging.getLogger(__name__)
@@ -127,6 +128,15 @@ def _push_url_for_item(
     session.execute(stmt)
 
 
+def _served(item: Any, session: Any) -> bool:
+    """False for a page visitors can't open, such as one below a draft."""
+    if not isinstance(item, Page):
+        return True
+    session.flush()  # callers may not have, and this reads the table
+    site = session.get(Site, item.site_id)
+    return site is not None and item.id in served_page_ids(session, site)
+
+
 def _is_published(state: Any) -> bool:
     """True if the post/page (or before/after snapshot) was published.
 
@@ -153,8 +163,14 @@ def _declared(state: dict[str, Any]) -> str | None:
 @hookimpl
 def on_post_published(item: Any, session: Any) -> None:
     # Fires only on transition-to-published, so any indexable item
-    # wants a ping.
-    _push_url_for_item(item, session)
+    # wants a ping. The pages below it open with it.
+    opened = [item]
+    for page in opened:
+        if not _served(page, session):
+            continue
+        _push_url_for_item(page, session)
+        if isinstance(page, Page):
+            opened += session.scalars(select(Page).where(Page.parent_id == page.id))
 
 
 @hookimpl
@@ -174,6 +190,8 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
     # Unlisting is case 2: the page stays up but turns noindex, and only
     # a re-crawl drops it from an index that already lists it.
     if not _is_published(after) and not _is_published(before):
+        return
+    if _is_published(after) and not _served(item, session):
         return
     recrawl = _is_published(before) and (
         _declared(before) != _declared(after) or not _is_published(after)

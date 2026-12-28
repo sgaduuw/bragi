@@ -41,7 +41,7 @@ from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.pagination import last_page, list_args, page_arg, search_arg
 from bragi.core.permissions import require_role, resolve_site_or_abort
-from bragi.core.url import page_url_for, post_url_for
+from bragi.core.url import page_url_for, post_url_for, served_page_ids
 from bragi.settings import settings
 
 bp = Blueprint(
@@ -144,8 +144,11 @@ def _gather_candidates(db: Any, site: Any) -> list[Candidate]:
         .scalars()
         .all()
     )
+    served = served_page_ids(db, site)
     for pg in pages:
         archived = pg.status == PageStatus.ARCHIVED
+        if not archived and pg.id not in served:
+            continue  # below a draft: a redirect there would be a 404 too
         cands.append(
             Candidate(
                 slug=pg.slug,
