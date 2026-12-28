@@ -357,3 +357,48 @@ def test_a_failing_plugin_does_not_take_the_dashboard_down(
     add("not-found", "/gone/")
     assert _tasks(_soup(client)) == {"Open 404s": 1}
     assert "admin_tasks in plugin 'broken' failed" in caplog.text
+
+
+def test_a_plugin_that_returns_none_has_not_failed(admin_app: Flask, client, add, caplog) -> None:
+    class Quiet:
+        @hookimpl
+        def admin_tasks(self) -> None:
+            return None
+
+    admin_app.extensions["plugin_manager"].register(Quiet(), name="quiet")
+    add("not-found", "/gone/")
+    assert _tasks(_soup(client)) == {"Open 404s": 1}
+    assert "admin_tasks in plugin" not in caplog.text
+
+
+def test_a_task_without_a_label_does_not_take_the_dashboard_down(
+    admin_app: Flask, client, add
+) -> None:
+    label: Any = None
+
+    class Unlabelled:
+        @hookimpl
+        def admin_tasks(self) -> list[AdminTask]:
+            return [AdminTask(label=label, count=1, endpoint="post_admin.list_posts")]
+
+    admin_app.extensions["plugin_manager"].register(Unlabelled(), name="unlabelled")
+    add("not-found", "/gone/")
+    assert _tasks(_soup(client))["Open 404s"] == 1
+
+
+def test_a_failed_write_in_one_plugin_does_not_hide_the_others(
+    admin_app: Flask, client, add, caplog
+) -> None:
+    """It leaves the shared session unusable until a rollback."""
+
+    class Writer:
+        @hookimpl(trylast=True)  # the dashboard asks this one first
+        def admin_tasks(self, session: Any) -> list[AdminTask]:
+            session.add(Post(site_id=99999, slug="q", title=None, author_id=1))
+            session.flush()
+            return []
+
+    admin_app.extensions["plugin_manager"].register(Writer(), name="writer")
+    add("not-found", "/gone/")
+    assert _tasks(_soup(client)) == {"Open 404s": 1}
+    assert "admin_tasks in plugin 'writer' failed" in caplog.text

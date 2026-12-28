@@ -101,10 +101,14 @@ def open_tasks(db: Session, site: Site) -> list[Task]:
     for impl in current_app.extensions["plugin_manager"].hook.admin_tasks.get_hookimpls():
         try:
             found += [
-                Task(task.label, task.count, url_for(task.endpoint, **task.endpoint_kwargs))
-                for task in impl.function(**{name: given[name] for name in impl.argnames})
+                Task(
+                    str(task.label), int(task.count), url_for(task.endpoint, **task.endpoint_kwargs)
+                )
+                for task in impl.function(**{name: given[name] for name in impl.argnames}) or ()
                 if task.count and permission_allows(task.permission, site)
             ]
         except Exception:
+            # A failed write would make every later query on the session fail.
+            db.rollback()
             log.warning("admin_tasks in plugin %r failed; skipped", impl.plugin_name, exc_info=True)
     return sorted(found)

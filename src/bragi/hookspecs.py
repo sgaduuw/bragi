@@ -334,7 +334,8 @@ def admin_tasks(site: Any, session: Any) -> list[AdminTask]:
 
     Called on every view of the dashboard, uncached, so keep it to a
     cheap count. Query through the supplied `session` and do not write.
-    A plugin that raises is logged and left out.
+    A plugin that raises is logged and left out. Hook wrappers are not
+    supported: each plugin is called on its own.
     """
     ...
 
