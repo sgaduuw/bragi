@@ -7,7 +7,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
-- Storage backends get a fixed folder name per site (`Site.upload_folder`) where they got the site's slug. It equals the slug until the slug changes. This release has a database migration.
+- Storage backends get a fixed folder name per site (`Site.upload_folder`) where they got the site's slug. For existing sites it is the current slug. `bragi site list` shows it. This release has a database migration.
 
 ### Fixed
 - Images and datasets stay online when a site's slug changes. They were looked up under the new slug while the files were still under the old one. If you changed a slug in an earlier version and files are missing, see "Files missing after changing a site's slug" in `docs/recovery.md`.

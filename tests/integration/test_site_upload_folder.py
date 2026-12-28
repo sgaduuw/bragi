@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 import subprocess
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from bragi.contrib.attachments.cli import media_group
 from bragi.contrib.attachments.service import create_attachment_from_bytes
 from bragi.contrib.auth_local.passwords import hash_password
 from bragi.contrib.sites.admin import _sync_renditions_for_theme
+from bragi.contrib.sites.cli import site_group
 from bragi.core import storage
 from bragi.core.export import export_site
 from bragi.core.models.attachment import Attachment
@@ -142,6 +144,17 @@ def test_files_stay_online_when_the_slug_changes(
         assert admin.get(f"/admin/sites/eelco/attachments/file/{key}").status_code == 200
     assert [p.name for p in uploads.iterdir()] == ["new"]
 
+    # Deleting everything, in either order, leaves no files behind.
+    assert (
+        admin.post("/admin/sites/eelco/datasets/d/delete", data={"_csrf_token": csrf_token(admin)})
+    ).status_code == 302
+    for row in db_session.scalars(select(Attachment)).all():
+        url = f"/admin/sites/eelco/attachments/{row.id}/delete"
+        page = admin.post(url, data={"_csrf_token": csrf_token(admin)}).get_data(as_text=True)
+        fields = dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', page))
+        assert admin.post(url, data=fields).status_code == 302
+    assert not [p for p in uploads.rglob("*") if p.is_file()]
+
 
 def test_the_commands_work_on_a_renamed_site(
     admin: FlaskClient, db_session: Session, site_id: int, photo: str, uploads: Path, tmp_path: Path
@@ -167,6 +180,21 @@ def test_the_commands_work_on_a_renamed_site(
     db_session.expire_all()
     assert _served(f"/attachments/{rendition.storage_key}") == 200
     assert row.size_bytes == size
+    db_session.get_one(Site, site_id).default_featured_image_id = row.id
+    db_session.commit()
+    check = runner.invoke(media_group, ["check", "--site", "eelco"])
+    assert check.exit_code == 0, check.output
+    assert "Checked 0" not in check.output
+    row.width, row.height = 1000, 600
+    db_session.delete(rendition)
+    db_session.commit()
+    assert runner.invoke(media_group, ["reindex", "--site", "eelco"]).exit_code == 0
+    resized = db_session.scalars(select(AttachmentRendition)).all()
+    assert resized
+    assert {_served(f"/attachments/{r.storage_key}") for r in resized} == {200}
+    listing = runner.invoke(site_group, ["list"]).output
+    assert re.search(r"eelco .*uploads: new$", listing, re.MULTILINE)
+
     out = tmp_path / "export"
     export_site(db_session, db_session.get_one(Site, site_id), out)
     exported = out / "eelco" / "static" / "attachments" / row.storage_key
@@ -268,8 +296,23 @@ def test_migration_keeps_the_folder_in_use(migrated_db_url: str) -> None:
                 ),
                 {"slug": slug},
             )
+        # An earlier attempt was interrupted after this step.
+        db.execute(text("ALTER TABLE sites ADD upload_folder VARCHAR(80) DEFAULT '' NOT NULL"))
     command.upgrade(config, "head")
+    with engine.begin() as db:  # The previous version doesn't know the column.
+        db.execute(
+            text(
+                "INSERT INTO sites (slug, hostname, title, locale, timezone, canonical_url,"
+                " active, owner_user_id, extra_settings, created_at, updated_at)"
+                " VALUES ('three', 'three', 'T', 'en', 'UTC', '', 1, 1, '{}',"
+                " '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+            )
+        )
     with engine.connect() as db:
         folders = db.execute(text("SELECT slug, upload_folder FROM sites ORDER BY slug")).all()
     engine.dispose()
-    assert [tuple(row) for row in folders] == [("one", "one"), ("two", "two")]
+    assert [tuple(row) for row in folders] == [
+        ("one", "one"),
+        ("three", "three"),
+        ("two", "two"),
+    ]

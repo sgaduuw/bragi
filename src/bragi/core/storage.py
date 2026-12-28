@@ -124,7 +124,7 @@ def _original_path(folder: str, sha: str, content_type: str | None) -> Path:
     to re-derive the extension.
     """
     ext = (mimetypes.guess_extension(content_type or "") or ".bin").lstrip(".")
-    return _root() / folder / sha[:2] / sha / f"original.{ext}"
+    return storage_path_for(folder, sha) / f"original.{ext}"
 
 
 def find_original(folder: str, sha: str) -> Path | None:
@@ -156,12 +156,6 @@ def store_rendition(
     path = _rendition_path(folder, sha, width, format_slug)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
-
-
-def read_rendition(folder: str, sha: str, *, width: int, format_slug: str) -> bytes:
-    """Return the bytes of a generated rendition. Raises
-    FileNotFoundError if the file is missing."""
-    return _rendition_path(folder, sha, width, format_slug).read_bytes()
 
 
 def remove_rendition(folder: str, sha: str, *, width: int, format_slug: str) -> None:
