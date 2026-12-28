@@ -251,6 +251,9 @@ def test_nothing_to_review_still_leads_to_the_other_mentions(client, add) -> Non
     page = lists._page(client, "webmentions")
     assert lists._tabs(page) == ["To review 0", "Approved 1", "All 1"]
     assert "Nothing to review" in page.select_one("main").get_text()
+    # The way back to the queue stays, also when it is empty.
+    approved = lists._page(client, "webmentions", "?status=approved")
+    assert lists._tabs(approved) == ["To review 0", "Approved 1", "All 1"]
 
 
 def test_webmention_row_shows_what_was_written_as_text(client, add) -> None:
