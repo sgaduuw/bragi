@@ -23,10 +23,12 @@ from flask.wrappers import Response
 from sqlalchemy import func, literal, or_, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
 
-from bragi.api import AdminNotice, NavItem, hookimpl
+from bragi.api import AdminNotice, AdminTask, NavItem, hookimpl
 from bragi.contrib.notfound.admin import bp as notfound_admin_bp
 from bragi.contrib.notfound.blocklist import is_blocklisted
+from bragi.contrib.notfound.queries import needs_triage
 from bragi.core.db import SessionLocal
 from bragi.core.models.not_found import NotFound, NotFoundStatus
 from bragi.core.models.site import Site
@@ -212,6 +214,19 @@ def admin_notices(site: Site) -> list[AdminNotice]:
             cta_endpoint_kwargs={"site_slug": site.slug},
             cta_permission="editor",
             dismissible=False,
+        )
+    ]
+
+
+@hookimpl
+def admin_tasks(site: Site, session: Session) -> list[AdminTask]:
+    """Report the 404s that still need a redirect or a decision."""
+    return [
+        AdminTask(
+            label="Open 404s",
+            count=session.scalar(select(func.count(NotFound.id)).where(needs_triage(site.id))) or 0,
+            endpoint="notfound_admin.list_notfound",
+            permission="editor",
         )
     ]
 

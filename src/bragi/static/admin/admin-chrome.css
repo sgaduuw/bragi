@@ -183,6 +183,7 @@ body.admin {
 .dropdown-panel button:hover {
   background: #f3f3f3;
 }
+.dropdown-panel small { display: block; padding: 0.45rem 0.9rem; color: var(--dim); font-size: 0.75rem; }
 .dropdown-panel a.muted {
   opacity: 0.6;
 }
@@ -454,6 +455,15 @@ td.col-date { white-space: nowrap; color: var(--dim); }
 .badge--scheduled { background: #e3edfb; color: #1c4f9c; }
 .badge--staged { background: #fdf0d5; color: #7a5000; }
 a.badge:hover { text-decoration: underline; }
+
+/* ---------- Site dashboard ---------- */
+.dashboard { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 1rem; align-items: start; }
+.dashboard section { padding: 1rem; border: 1px solid var(--rule); border-radius: 6px; min-width: 0; }
+.dashboard h2 { margin: 0; font-size: 1rem; }
+.dashboard ul { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.dashboard li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.5rem 0; }
+.dashboard li + li { border-top: 1px solid var(--rule); }
+.dashboard p { margin: 0.75rem 0 0; color: var(--dim); }
 
 /* ---------- Notices inside a page ---------- */
 .banner { padding: 0.75rem 1rem; border-left: 4px solid var(--action); border-radius: 4px; background: #eef4fc; }

@@ -488,7 +488,7 @@ def test_authenticated_admin_hit_passes_through(admin_app: Flask) -> None:
         "/auth/login",
         data={"email": TEST_EMAIL, "password": TEST_PASSWORD, "_csrf_token": token},
     )
-    resp = client.get("/")
+    resp = client.get("/", follow_redirects=True)
     assert resp.status_code == 200
     assert b"bragi admin" in resp.data
 
@@ -505,7 +505,7 @@ def test_admin_index_renders_chrome_with_nav(admin_app: Flask) -> None:
         "/auth/login",
         data={"email": TEST_EMAIL, "password": TEST_PASSWORD, "_csrf_token": token},
     )
-    resp = client.get("/")
+    resp = client.get("/", follow_redirects=True)
     assert resp.status_code == 200
     body = resp.data.decode()
     # The base template's left rail must be present (the chrome

@@ -124,14 +124,13 @@ PAGE_SIZE = 50
 # Not by width: the Ghost import does not store one.
 _IS_IMAGE = Attachment.content_type.startswith("image/")
 
+# A list of work to do, not a rule: decorative images need no alt text.
+MISSING_ALT = and_(_IS_IMAGE, func.coalesce(Attachment.alt_text, "") == "")
+
 _FILTERS: Filters = {
     "": ("All", true()),
     "images": ("Images", _IS_IMAGE),
-    # A list of work to do, not a rule: decorative images need no alt text.
-    "missing-alt": (
-        "Without alt text",
-        and_(_IS_IMAGE, func.coalesce(Attachment.alt_text, "") == ""),
-    ),
+    "missing-alt": ("Without alt text", MISSING_ALT),
     "files": ("Other files", ~_IS_IMAGE),
 }
 

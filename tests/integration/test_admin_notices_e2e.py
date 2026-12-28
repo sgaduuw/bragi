@@ -1,16 +1,16 @@
 """End-to-end integration tests for admin_notices.
 
-Spins up the full bragi admin app, exercises the three render paths
+Spins up the full bragi admin app, exercises two render paths
 against a real SQLite test DB with the admin_notice_dismissals table
 created, and the welcome_fallback in-tree hookimpl loaded.
 
-The three render paths under test:
+The render paths under test:
   1. Dashboard notice cards (site_dashboard.html iterates `notices`).
   2. Sticky notice rail (base.html includes _notice_rail.html when
      g.current_site is set, using the context-processor-injected
      `notices`).
-  3. Global admin index notice dots (index.html iterates
-     `notice_summaries` per site card).
+
+The counts in the list of sites are tested in test_admin_dashboard.py.
 """
 
 from __future__ import annotations
@@ -240,25 +240,3 @@ def test_sticky_rail_shows_action_required_only_on_per_site_pages(
     # filters them out. With only the welcome_fallback in play, there
     # are no info notices; the negative assertion documents the contract.
     assert 'class="notice-rail__item--info"' not in body
-
-
-def test_global_admin_index_renders_red_dot_for_site_with_action_required(
-    admin_client_with_fresh_site: tuple[FlaskClient, Site],
-) -> None:
-    """GET /admin/ for an editor with a fresh site -- the site card must
-    carry the action_required dot indicator.
-
-    The index view calls collect_notices_for_index() for all visible
-    sites and passes the resulting per-site NoticeSummary dict as
-    `notice_summaries` to index.html. The template includes
-    _notice_dots.html for each site card when the summary has
-    action_required_count > 0 or warn_count > 0.
-    """
-    client, site = admin_client_with_fresh_site
-    # The admin app is its own Flask app mounted standalone; its root
-    # is `/`, not `/admin/`. The index route is registered at `/`
-    # inside create_admin_app().
-    resp = client.get("/")
-    assert resp.status_code == 200
-    body = resp.data.decode()
-    assert "notice-dot--action-required" in body

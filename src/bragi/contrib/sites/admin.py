@@ -26,7 +26,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from bragi.api import Crumb, SiteSetting, invalidate_admin_notices, set_breadcrumbs
-from bragi.core.admin_notices import collect_notices
+from bragi.contrib.sites.dashboard import open_tasks, writing_in_progress
+from bragi.core.admin_notices import collect_notices, collect_notices_for_index
 from bragi.core.db import SessionLocal
 from bragi.core.editor_state import lock_editor_write
 from bragi.core.models.attachment import Attachment
@@ -46,6 +47,7 @@ from bragi.core.security import current_user, is_superuser
 from bragi.core.storage import remove_rendition
 from bragi.core.themes import rendition_target_content_type, resolved_widths
 from bragi.core.url import page_url_for
+from bragi.settings import settings
 
 bp = Blueprint(
     "site_admin",
@@ -63,6 +65,9 @@ bp = Blueprint(
 # superuser-only because those are platform-level changes that touch
 # DNS and shared infra.
 _MEMBER_ENDPOINTS = frozenset({"list_sites", "site_dashboard", "edit_site_current"})
+
+# Unfinished posts and pages listed on the dashboard.
+WRITING_SHOWN = 8
 
 # What a site admin may change on Site settings. The other fields decide
 # which addresses reach the site and are superuser-only. Plugin settings
@@ -356,6 +361,12 @@ def _sync_renditions_for_theme(
             )
 
 
+def _public_origin(site: Site) -> str:
+    """Where visitors find the site; empty while it is inactive or has no address."""
+    origin = settings.delivery_base_url or site.canonical_url or ""
+    return origin.rstrip("/") if site.active else ""
+
+
 @bp.route("/", methods=["GET"])
 def list_sites() -> ResponseReturnValue:
     """List sites the active user can act on.
@@ -373,43 +384,47 @@ def list_sites() -> ResponseReturnValue:
     Superusers always see the full list (their access set is
     "everything").
     """
+    user = current_user()
     if is_superuser():
         with SessionLocal() as db:
             sites = list(db.execute(select(Site).order_by(Site.slug)).scalars())
     else:
-        sites = accessible_sites_for(current_user())
+        sites = accessible_sites_for(user)
         if len(sites) == 1:
             return redirect(url_for("site_admin.site_dashboard", site_slug=sites[0].slug))
     set_breadcrumbs(Crumb("Sites", None))
-    return render_template("admin/sites_list.html", sites=sites, is_superuser=is_superuser())
+    return render_template(
+        "admin/sites_list.html",
+        sites=sites,
+        is_superuser=is_superuser(),
+        # A deactivated site has no visitors to notice anything.
+        notice_summaries=collect_notices_for_index([s for s in sites if s.active], user),
+        public_urls={site.id: _public_origin(site) for site in sites},
+    )
 
 
 @bp.route("/<site_slug>/", methods=["GET"])
 def site_dashboard(site_slug: str) -> ResponseReturnValue:
-    """Per-site landing page (P2 / #78).
+    """A site's landing page: what is wrong, what is unfinished, what is waiting.
 
-    The chrome's site_nav_items already provides the working
-    sections (Posts, Pages, Redirects, Attachments, ...); this
-    view surfaces them as a sections grid so the dashboard
-    self-updates when new site-scoped plugins register.
-
-    The picker (`list_sites`) now treats every row as an Enter
-    link, so site settings (hostname, title, theme, aliases)
-    are reached from here via the Settings link, for site admins
-    and up, rather than from the picker. This keeps the
-    cross-site view a pure "pick where to work" surface and
-    pushes the rare write surface one level deeper into the
-    site context where you'd actually want it.
+    The sections themselves are in the menu, so they are not repeated here.
     """
+    user = current_user()
     with SessionLocal() as db:
         site = resolve_site_or_abort(db, site_slug)
+        assert user is not None  # resolve_site_or_abort refuses anonymous users
+        writing = writing_in_progress(db, site, user.id)
+        tasks = open_tasks(db, site)
     # Notices are collected after the session closes so collect_notices
     # opens its own session only if it needs to query dismissals.
-    notices = collect_notices(site, current_user())
     return render_template(
         "admin/site_dashboard.html",
         site=site,
-        notices=notices,
+        notices=collect_notices(site, user),
+        writing=writing[:WRITING_SHOWN],
+        writing_total=len(writing),
+        tasks=tasks,
+        public_url=_public_origin(site),
     )
 
 

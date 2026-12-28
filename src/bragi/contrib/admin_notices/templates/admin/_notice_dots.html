@@ -1,19 +1,15 @@
-{# Per-site coloured dots on the global admin index.
+{# What needs attention on one site, in the list of sites.
 
    Expects in context:
      - summary: NoticeSummary  (action_required_count, warn_count, status_count)
 #}
-{% if summary and (summary.action_required_count > 0 or summary.warn_count > 0) %}
+{% if summary and summary.needs_attention %}
 <span class="notice-dots">
-  {% if summary.action_required_count > 0 %}
-    <span class="notice-dot notice-dot--action-required"
-          title="{{ summary.action_required_count }} action required"
-          aria-label="{{ summary.action_required_count }} action required"></span>
+  {% if summary.action_required_count %}
+    <span><span class="notice-dot notice-dot--action-required"></span> {{ summary.action_required_count }} action required</span>
   {% endif %}
-  {% if summary.warn_count > 0 %}
-    <span class="notice-dot notice-dot--warn"
-          title="{{ summary.warn_count }} warnings"
-          aria-label="{{ summary.warn_count }} warnings"></span>
+  {% if summary.warn_count %}
+    <span><span class="notice-dot notice-dot--warn"></span> {{ summary.warn_count }} warning{{ '' if summary.warn_count == 1 else 's' }}</span>
   {% endif %}
 </span>
 {% endif %}
