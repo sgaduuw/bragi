@@ -6,10 +6,8 @@
    every live-post route (form action, backlinks, etc.). #}
 {% set is_wc = is_working_copy | default(false) %}
 {% set live_id = working_copy_post_id if is_wc else (post.id if is_edit else none) %}
-{% set urls = {"list": url_for('post_admin.list_posts')} %}
 {% if is_edit %}
 {% set urls = {
-  "list": url_for('post_admin.list_posts'),
   "live": url_for('post_admin.edit_post', post_id=live_id),
   "working_copy": url_for('post_admin.post_working_copy_editor', post_id=live_id),
   "stage": url_for('post_admin.stage_post', post_id=live_id),
@@ -30,7 +28,7 @@
       action="{% if is_wc %}{{ url_for('post_admin.save_post_working_copy', post_id=live_id) }}{% elif is_edit %}{{ urls.live }}{% else %}{{ url_for('post_admin.new_post') }}{% endif %}">
   <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="_edit_token" value="{{ edit_token }}">
-  {% with noun="post", item=post %}{% include "admin/_editor_head.html" %}{% endwith %}
+  {% with noun="post", item=post, list_url=url_for('post_admin.list_posts') %}{% include "admin/_editor_head.html" %}{% endwith %}
 
   <div class="editor-grid">
     <div class="editor-main">

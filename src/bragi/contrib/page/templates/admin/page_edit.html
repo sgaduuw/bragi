@@ -9,10 +9,8 @@
 {# Hoisted here so the comparisons in the includes below never see Jinja's
    Undefined, which would silently return False. #}
 {% set current_kind = form.get('kind', 'static') %}
-{% set urls = {"list": url_for('page_admin.list_pages')} %}
 {% if is_edit %}
 {% set urls = {
-  "list": url_for('page_admin.list_pages'),
   "live": url_for('page_admin.edit_page', page_id=live_id),
   "working_copy": url_for('page_admin.working_copy_editor', page_id=live_id),
   "stage": url_for('page_admin.stage_page', page_id=live_id),
@@ -36,7 +34,7 @@
   {% if swap_pending %}<input type="hidden" name="acknowledge_swap" value="1">{% endif %}
   {% if demotion_pending %}<input type="hidden" name="acknowledge_demotion" value="1">{% endif %}
   {# The preview route has no view for a blog index yet. #}
-  {% with noun="page", item=page, can_stage=true,
+  {% with noun="page", item=page, can_stage=true, list_url=url_for('page_admin.list_pages'),
           preview_url=(preview_url if current_kind != 'post_index' else none),
           preview_note=("Blog index pages cannot be previewed yet." if current_kind == 'post_index' else none) %}
     {% include "admin/_editor_head.html" %}

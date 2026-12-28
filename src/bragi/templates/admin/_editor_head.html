@@ -2,9 +2,9 @@
    in view, then the notices about working copies.
 
    Variables: noun ("post"/"page"), item (row being edited, or none), is_wc,
-   can_stage, has_working_copy, preview_url, preview_note (optional), edit_token
-   and urls: list, plus for a saved item live, working_copy, stage,
-   revisions, backlinks.
+   can_stage, has_working_copy, preview_url, preview_note (optional), edit_token,
+   list_url and, for a saved item, urls: live, working_copy, stage, revisions,
+   backlinks.
 
    Save is the form's first submit button, so Enter in a text field saves.
    Promote and Discard post to their own forms (`_working_copy_forms.html`)
@@ -37,7 +37,7 @@
     {% if preview_url %}
     <a href="{{ preview_url }}" target="_blank" rel="noopener" class="btn secondary">Preview</a>
     {% endif %}
-    <a href="{{ urls.list }}" class="btn secondary">Cancel</a>
+    <a href="{{ list_url }}" class="btn secondary">Cancel</a>
     {% if item %}
     <details class="row-actions">
       <summary aria-label="More actions">&#8943;</summary>
