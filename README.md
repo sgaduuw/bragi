@@ -53,7 +53,8 @@ change it when prompted.
 - Open your public site at **http://localhost:8002/**. Use `localhost`,
   matching the hostname you created.
 - In the admin, open your site to create pages and posts. A new site starts
-  with a welcome page; configure a post-index page to give posts public URLs.
+  with a welcome page; add a page of the kind **Blog index** to give posts
+  public URLs.
 
 `make dev` runs the admin, delivery app, and background tasks. This local
 setup uses development defaults. Use the deployment guide for a public site.
