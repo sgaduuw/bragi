@@ -157,7 +157,7 @@ def test_an_image_counts_as_one_also_without_a_known_size_or_with_blank_alt_text
     client, add
 ) -> None:
     """The Ghost import stores no size, and Unsplash can send an empty description."""
-    add("attachments", "hero.jpg", content_type="image/jpeg", alt_text="")
+    add("attachments", "hero.jpg", content_type="Image/JPEG", alt_text="")
     page = lists._page(client, "attachments")
     assert lists._tabs(page) == ["All 1", "Images 1", "Without alt text 1"]
     assert "No alt text" in page.select_one("tbody").get_text()

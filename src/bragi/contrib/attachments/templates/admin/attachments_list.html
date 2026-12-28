@@ -57,7 +57,7 @@
   </thead>
   <tbody>
     {% for r in rows %}
-    {% set is_image = r.content_type.startswith("image/") %}
+    {% set is_image = r.content_type.lower().startswith("image/") %}
     <tr>
       {% if is_editor %}
       <td class="col-check"><input type="checkbox" name="ids" value="{{ r.id }}" form="media-delete-selection" autocomplete="off" aria-label="Select {{ r.filename }}"></td>
@@ -66,7 +66,7 @@
         {% if thumbs[r.id] %}
         <img src="{{ url_for('attachment_admin.serve_attachment_bytes', storage_key=thumbs[r.id]) }}" alt="" loading="lazy">
         {% elif is_image %}
-        <div></div>{# Its small copy is not made yet. #}
+        <div></div>{# It has no small copy (yet). #}
         {% endif %}
       </td>
       <td>
