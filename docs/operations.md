@@ -66,8 +66,8 @@ docker compose exec admin bragi site create --slug blog \
 The first command prints a generated password. Sign in on your admin
 hostname and change the password when prompted. Route the admin hostname
 to port 8001 and the public site's hostname to port 8002 through your TLS
-reverse proxy. In the admin, create pages and configure a post-index page
-before publishing posts.
+reverse proxy. In the admin, create pages, including one of the
+kind **Blog index**, before publishing posts.
 
 ### Sign in with GitHub (optional)
 
