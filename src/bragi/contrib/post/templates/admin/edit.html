@@ -83,8 +83,8 @@
           <input type="datetime-local" name="scheduled_for" id="scheduled_for" step="1"
                  value="{{ form.get('scheduled_for', '') }}" aria-describedby="schedule-help">
           <input type="hidden" name="schedule_timezone"
-                 value="{{ form.get('schedule_timezone', schedule_site.timezone) }}">
-          <small id="schedule-help">A future time in {{ form.get('schedule_timezone', schedule_site.timezone) }}.
+                 value="{{ form.get('schedule_timezone') or schedule_site.timezone }}">
+          <small id="schedule-help">A future time in <span data-schedule-timezone>{{ form.get('schedule_timezone') or schedule_site.timezone }}</span>.
             The post goes live at the task runner's next check. To cancel, choose Draft and save.</small>
         </fieldset>
         <script src="{{ url_for('admin_static.static', filename='post-status-toggle.js') }}"></script>

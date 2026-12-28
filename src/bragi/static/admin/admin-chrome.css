@@ -487,17 +487,19 @@ main:has(> .editor) { max-width: 1280px; }
 
 @media (max-width: 1024px) {
   .editor-grid { grid-template-columns: minmax(0, 1fr); }
+  /* The bar may take two lines here and would cover a sticky toolbar. */
+  .editor .editor-toolbar { position: static; }
 }
 @media (max-width: 768px) {
-  /* The bar shares its first line with the floating menu button. */
-  .admin-content > main:has(> .editor) { padding-top: 0; }
+  /* The bar shares its first line with the floating menu button, unless a
+     message or notice comes before it. */
+  .admin-content > main:has(> .editor:first-child) { padding-top: 0; }
   .editor-head { padding-left: 2rem; }
   .editor-head h1 { font-size: 1.1rem; }
   /* Menu beside the heading, the buttons on a line of their own. */
   .editor-head__actions { display: contents; }
   .editor-head .row-actions { order: 1; margin-left: auto; }
   .editor-head__actions > .btn, .editor-head__actions > button { order: 2; padding: 0.4rem 0.6rem; font-size: 0.85em; }
-  .editor .editor-toolbar { position: static; }
 }
 
 [data-recovery-library] { margin-top: 2rem; font-size: 0.9em; color: var(--dim); }

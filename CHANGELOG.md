@@ -38,6 +38,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Posts and pages imported from WordPress with a non-ASCII slug (`caf%c3%a9`) can be opened at their own address. They gave a 404, also from the blog index, the feed and the sitemap. The importer now stores such slugs and old permalinks decoded (`café`), and a migration converts existing ones. Their feed entries get a new id, so feed readers may show them once more. The importer and the migration leave a slug encoded when its decoded form is already taken, and the importer warns about it: change the encoded slug in the editor to make that item reachable. The migration also leaves an item with a working copy alone: change the slug in the working copy and promote it.
 - `[text](post:<slug>)` and `[text](page:<slug>)` links find slugs with non-ASCII characters.
 - The Tags list and the analytics pages no longer link to the public site when the site is inactive. Analytics also no longer links to the admin's own address when a site has no canonical URL.
+- Returning to a new or edited page with the browser's Back button shows the fields of the kind you had chosen. The resume fields stayed hidden and were left out when saving.
 - Saving a page whose parent is archived no longer moves the page to the top level.
 - Notices in the editors, such as the one before replacing the blog index, stand out from the form.
 - The post and page editors refuse a status that does not exist instead of saving it.

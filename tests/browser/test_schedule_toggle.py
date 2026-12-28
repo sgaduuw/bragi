@@ -1,6 +1,7 @@
 """Run: uv run --with playwright pytest -q tests/browser/test_schedule_toggle.py."""
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from threading import Thread
 from typing import Any
 
@@ -16,12 +17,12 @@ db_engine = test_editor_conflicts.db_engine
 editor = test_editor_conflicts.editor
 
 
-@pytest.fixture
-def page(editor) -> Iterator[Any]:
-    """A browser on the editor of a post."""
+@contextmanager
+def open_editor(editor, kind: str) -> Iterator[Any]:
+    """A browser on the live editor; `kind` is "/posts/" or "/pages/"."""
     client, root, *_ = editor
-    if "/posts/" not in root:
-        pytest.skip("Only posts have a schedule.")
+    if kind not in root:
+        pytest.skip(f"Only for {kind}.")
     cookie = client.get_cookie("bragi_sid")
     server = make_server("127.0.0.1", 0, client.application)
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -41,6 +42,12 @@ def page(editor) -> Iterator[Any]:
         server.shutdown()
         thread.join(timeout=5)
         server.server_close()
+
+
+@pytest.fixture
+def page(editor) -> Iterator[Any]:
+    with open_editor(editor, "/posts/") as tab:
+        yield tab
 
 
 def test_half_typed_time_does_not_block_saving(page) -> None:

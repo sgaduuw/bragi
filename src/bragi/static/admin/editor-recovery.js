@@ -36,6 +36,9 @@
       const index = elements.findIndex(el => el.name === name);
       if (index !== -1) assign(elements.splice(index, 1)[0], v);
     });
+    // Folded fields may have changed too; the author is asked to review them.
+    const search = form.querySelector('#search-sharing');
+    if (search) search.open = true;
     const resume = form.querySelector('#resume-fieldset');
     if (resume && data.resume) {
       data.resume.single.forEach(([id, v]) => {

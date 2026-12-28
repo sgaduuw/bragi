@@ -259,9 +259,9 @@ def test_full_flow_preserves_page_kind_resume(
         resp = client.get(edit_path)
         assert resp.status_code == 200
         body = resp.get_data(as_text=True)
-        assert ('<option value="resume" selected>Resume</option>' in body) or (
-            'value="resume" selected' in body and "Resume / CV" in body
-        ), f"kind dropdown should pre-select resume after import; page kind in DB was: {page.kind}"
+        assert '<option value="resume" selected>Resume</option>' in body, (
+            f"kind dropdown should pre-select resume after import; page kind in DB was: {page.kind}"
+        )
 
 
 def test_apply_skips_proposals_on_concurrent_edit(

@@ -200,3 +200,20 @@ def test_no_link_or_action_is_broken(client: FlaskClient, ids: dict[str, int], k
             for tag in main.select(f"[{attribute}]")
         ]
         assert found and [a for a in found if not a.startswith(("/", "https://"))] == []
+
+
+def test_rerender_without_schedule_fields_keeps_the_site_timezone(client: FlaskClient) -> None:
+    """An empty timezone would be posted back, and refused, at every later save."""
+    response = client.post(
+        ROOT + "/posts/new",
+        data={
+            "_csrf_token": csrf_token(client),
+            "_metadata_preview": "1",
+            "title": "Title",
+            "slug": "slug",
+            "status": "draft",
+        },
+    )
+    assert response.status_code == 200
+    field = BeautifulSoup(response.data, "html.parser").select_one("[name=schedule_timezone]")
+    assert field is not None and field["value"] == "UTC"
