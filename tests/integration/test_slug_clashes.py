@@ -17,7 +17,7 @@ from bragi.core.models.page_revision import PageRevision
 from bragi.core.models.page_working_copy import PageWorkingCopy
 from bragi.core.models.post import Post
 from bragi.core.models.site import Site
-from tests.conftest import csrf_token
+from tests.conftest import csrf_token, save_page
 from tests.contrib import test_revisions
 
 admin_app = test_revisions.admin_app
@@ -51,14 +51,7 @@ def _page(db: Session, slug: str, parent_id: int | None = None) -> int:
     return page.id
 
 
-def _patch_slug(client: FlaskClient, page_id: int, slug: str) -> Any:
-    return client.patch(
-        f"/admin/sites/blog/pages/{page_id}/patch/slug",
-        data={"_csrf_token": csrf_token(client), "slug": slug},
-    )
-
-
-def test_inline_slug_only_clashes_under_the_same_parent(
+def test_page_slug_only_clashes_under_the_same_parent(
     client: FlaskClient, db_session_factory: sessionmaker[Session]
 ) -> None:
     with db_session_factory() as db:
@@ -67,25 +60,21 @@ def test_inline_slug_only_clashes_under_the_same_parent(
         _page(db, "team", b)
         nested, root = _page(db, "x", a), _page(db, "x")
         db.commit()
-    refused = _patch_slug(client, nested, "team")
+    refused = save_page(client, nested, slug="team")
     assert refused.status_code == 200
-    assert "try team-2" in refused.get_data(as_text=True)
-    unchanged = _patch_slug(client, nested, "x")
-    assert "inline-edit-error" not in unchanged.get_data(as_text=True)
-    allowed = _patch_slug(client, root, "team")
-    assert allowed.status_code == 200
+    assert "already exists" in refused.get_data(as_text=True)
+    assert save_page(client, nested, slug="x").status_code == 302
+    assert save_page(client, root, slug="team").status_code == 302
     with db_session_factory() as db:
         nested_page, root_page = db.get(Page, nested), db.get(Page, root)
         assert nested_page is not None and nested_page.slug == "x"
         assert root_page is not None and root_page.slug == "team"
 
 
-@pytest.mark.parametrize("action", ["restore", "parent", "slug"])
-def test_page_slug_check_holds_the_writer_lock(
+def test_restore_slug_check_holds_the_writer_lock(
     client: FlaskClient,
     db_engine: Engine,
     db_session_factory: sessionmaker[Session],
-    action: str,
 ) -> None:
     """Root pages have no constraint behind the check, so a write between
     check and commit would leave two pages on one address. The restore
@@ -93,7 +82,6 @@ def test_page_slug_check_holds_the_writer_lock(
     with db_session_factory() as db:
         page = db.scalars(select(Page)).one()
         page_id = page.id
-        docs_id = _page(db, "docs")
         revision = PageRevision(
             page_id=page_id, title="Earlier", slug=page.slug, status="published"
         )
@@ -114,14 +102,10 @@ def test_page_slug_check_holds_the_writer_lock(
             finally:
                 other.close()
 
-    base = f"/admin/sites/blog/pages/{page_id}"
+    path = f"/admin/sites/blog/pages/{page_id}/revisions/{revision_id}/restore"
     event.listen(db_engine, "before_cursor_execute", probe)
     try:
-        if action == "restore":
-            client.post(f"{base}/revisions/{revision_id}/restore", data={"_csrf_token": token})
-        else:
-            fields = {"parent_id": str(docs_id)} if action == "parent" else {"slug": "new"}
-            client.patch(f"{base}/patch/{action}", data={"_csrf_token": token, **fields})
+        client.post(path, data={"_csrf_token": token})
     finally:
         event.remove(db_engine, "before_cursor_execute", probe)
 
@@ -129,11 +113,24 @@ def test_page_slug_check_holds_the_writer_lock(
     with db_session_factory() as db:
         saved = db.get(Page, page_id)
         assert saved is not None
-        assert (saved.title, saved.parent_id, saved.slug) == {
-            "restore": ("Earlier", None, "about"),
-            "parent": ("About", docs_id, "about"),
-            "slug": ("About", None, "new"),
-        }[action]
+        assert (saved.title, saved.slug) == ("Earlier", "about")
+
+
+@pytest.mark.parametrize("to_root", [True, False])
+def test_a_page_cannot_move_to_where_its_slug_is_taken(
+    client: FlaskClient, db_session_factory: sessionmaker[Session], to_root: bool
+) -> None:
+    """Both levels: the constraint does not cover root pages."""
+    with db_session_factory() as db:
+        docs = _page(db, "docs")
+        root, nested = _page(db, "team"), _page(db, "team", docs)
+        db.commit()
+    moved, target, before = (nested, "", docs) if to_root else (root, str(docs), None)
+    refused = save_page(client, moved, parent_id=target)
+    assert refused.status_code == 200
+    assert "already exists" in refused.get_data(as_text=True)
+    with db_session_factory() as db:
+        assert db.scalar(select(Page.parent_id).where(Page.id == moved)) == before
 
 
 def test_new_post_may_reuse_a_slug_from_another_site(
@@ -202,22 +199,3 @@ def test_promote_checks_the_staged_parent(
         page = db.get(Page, page_id)
         assert page is not None and page.parent_id is None
         assert db.scalars(select(PageWorkingCopy)).one().parent_id == parent_id
-
-
-def test_rejected_inline_slug_does_not_wait_for_the_writer_lock(
-    client: FlaskClient, db_engine: Engine, db_session_factory: sessionmaker[Session]
-) -> None:
-    with db_session_factory() as db:
-        page_id = db.scalars(select(Page.id)).one()
-    token = csrf_token(client)
-    other = sqlite3.connect(str(db_engine.url.database))
-    other.execute("BEGIN IMMEDIATE")
-    try:
-        resp = client.patch(
-            f"/admin/sites/blog/pages/{page_id}/patch/slug",
-            data={"_csrf_token": token, "slug": ""},
-        )
-    finally:
-        other.close()
-    assert resp.status_code == 200
-    assert "Slug cannot be empty" in resp.get_data(as_text=True)

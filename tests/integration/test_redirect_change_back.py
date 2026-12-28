@@ -17,7 +17,7 @@ from bragi.core.models.page import Page, PageKind
 from bragi.core.models.post import Post
 from bragi.core.models.redirect import Redirect
 from bragi.core.models.site import Site
-from tests.conftest import csrf_token
+from tests.conftest import save_page
 from tests.integration import test_restore_promote_guards as guards
 from tests.integration.test_slug_clashes import _page
 
@@ -49,7 +49,7 @@ class Blog:
 
     def slug(self, name: str, slug: str) -> None:
         if name != "post":
-            self._patch(f"pages/{self.ids[name]}/patch/slug", slug=slug)
+            self._save(name, slug=slug)
             return
         path = f"/admin/sites/blog/posts/{self.ids[name]}/edit"
         data = {"title": "Post", "slug": slug, "body_markdown": "", "status": "published"}
@@ -58,14 +58,10 @@ class Blog:
 
     def move(self, name: str, parent: str | None) -> None:
         parent_id = str(self.ids[parent]) if parent else ""
-        self._patch(f"pages/{self.ids[name]}/patch/parent", parent_id=parent_id)
+        self._save(name, parent_id=parent_id)
 
-    def _patch(self, path: str, **data: str) -> None:
-        resp = self.client.patch(
-            f"/admin/sites/blog/{path}", data={"_csrf_token": csrf_token(self.client), **data}
-        )
-        assert resp.status_code == 200
-        assert "inline-edit-error" not in resp.get_data(as_text=True)
+    def _save(self, name: str, **data: str) -> None:
+        assert save_page(self.client, self.ids[name], **data).status_code == 302
 
     def make_index(self, name: str) -> None:
         path = f"/admin/sites/blog/pages/{self.ids[name]}/edit"

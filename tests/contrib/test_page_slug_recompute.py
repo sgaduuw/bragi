@@ -1,4 +1,4 @@
-"""Tests for recompute-slug: core helpers + the three admin surfaces."""
+"""Tests for recompute-slug: core helpers + the editor button and the bulk action."""
 
 from __future__ import annotations
 
@@ -160,141 +160,8 @@ def _login(client: FlaskClient, email: str = EDITOR_EMAIL) -> None:
     )
 
 
-def test_list_shows_full_path_for_nested_page(
-    admin_app: tuple[Flask, dict[str, int]],
-) -> None:
-    app, _ids = admin_app
-    client = app.test_client()
-    _login(client)
-    resp = client.get("/admin/sites/blog/pages/")
-    assert resp.status_code == 200
-    body = resp.get_data(as_text=True)
-    # The nested 'team' page lives at /about/team/.
-    assert "/about/team/" in body
-
-
 def _slug_of(db: Session, page_id: int) -> str:
     return db.execute(select(Page.slug).where(Page.id == page_id)).scalar_one()
-
-
-def test_recompute_slug_persists_from_title(
-    admin_app: tuple[Flask, dict[str, int]], db_session: Session
-) -> None:
-    app, ids = admin_app
-    # Make 'team' have a messy slug so recompute changes it.
-    db_session.execute(
-        select(Page).where(Page.id == ids["team"])
-    ).scalar_one().slug = "old-team-slug"
-    db_session.commit()
-    client = app.test_client()
-    _login(client)
-    csrf = csrf_token(client)
-    resp = client.post(
-        f"/admin/sites/blog/pages/{ids['team']}/recompute-slug",
-        data={"_csrf_token": csrf},
-    )
-    assert resp.status_code == 200
-    db_session.expire_all()
-    assert _slug_of(db_session, ids["team"]) == "team"
-
-
-def test_recompute_slug_skips_301(
-    admin_app: tuple[Flask, dict[str, int]], db_session: Session
-) -> None:
-    app, ids = admin_app
-    db_session.execute(
-        select(Page).where(Page.id == ids["team"])
-    ).scalar_one().slug = "old-team-slug"
-    db_session.commit()
-    client = app.test_client()
-    _login(client)
-    csrf = csrf_token(client)
-    client.post(
-        f"/admin/sites/blog/pages/{ids['team']}/recompute-slug",
-        data={"_csrf_token": csrf},
-    )
-    db_session.expire_all()
-    redirects = (
-        db_session.execute(select(Redirect).where(Redirect.site_id == ids["site"])).scalars().all()
-    )
-    assert redirects == [], f"expected no redirect rows, got {[r.source_path for r in redirects]}"
-
-
-def test_recompute_slug_snapshots_revision(
-    admin_app: tuple[Flask, dict[str, int]], db_session: Session
-) -> None:
-    from bragi.core.models.page_revision import PageRevision
-
-    app, ids = admin_app
-    db_session.execute(
-        select(Page).where(Page.id == ids["team"])
-    ).scalar_one().slug = "old-team-slug"
-    db_session.commit()
-    client = app.test_client()
-    _login(client)
-    csrf = csrf_token(client)
-    client.post(
-        f"/admin/sites/blog/pages/{ids['team']}/recompute-slug",
-        data={"_csrf_token": csrf},
-    )
-    db_session.expire_all()
-    revs = (
-        db_session.execute(select(PageRevision).where(PageRevision.page_id == ids["team"]))
-        .scalars()
-        .all()
-    )
-    # A snapshot of the pre-recompute state ('old-team-slug') exists.
-    assert any(r.slug == "old-team-slug" for r in revs)
-
-
-def test_recompute_slug_idempotent(
-    admin_app: tuple[Flask, dict[str, int]], db_session: Session
-) -> None:
-    app, ids = admin_app
-    client = app.test_client()
-    _login(client)
-    csrf = csrf_token(client)
-    # 'team' already equals slugify('Team'); recompute must not bump to team-2.
-    client.post(
-        f"/admin/sites/blog/pages/{ids['team']}/recompute-slug",
-        data={"_csrf_token": csrf},
-    )
-    db_session.expire_all()
-    assert _slug_of(db_session, ids["team"]) == "team"
-
-
-def test_recompute_slug_empty_title_errors(
-    admin_app: tuple[Flask, dict[str, int]], db_session: Session
-) -> None:
-    app, ids = admin_app
-    # A title that slugifies to empty (only punctuation).
-    db_session.execute(select(Page).where(Page.id == ids["contact"])).scalar_one().title = "!!!"
-    db_session.commit()
-    client = app.test_client()
-    _login(client)
-    csrf = csrf_token(client)
-    resp = client.post(
-        f"/admin/sites/blog/pages/{ids['contact']}/recompute-slug",
-        data={"_csrf_token": csrf},
-    )
-    assert resp.status_code == 200
-    assert "inline-edit-error" in resp.get_data(as_text=True)
-    db_session.expire_all()
-    assert _slug_of(db_session, ids["contact"]) == "contact"  # unchanged
-
-
-def test_recompute_slug_requires_editor_role(
-    admin_app: tuple[Flask, dict[str, int]],
-) -> None:
-    app, ids = admin_app
-    client = app.test_client()
-    _login(client, email=AUTHOR_EMAIL)
-    csrf = csrf_token(client)
-    resp = client.post(
-        f"/admin/sites/blog/pages/{ids['team']}/recompute-slug",
-        data={"_csrf_token": csrf},
-    )
-    assert resp.status_code == 403
 
 
 def test_recompute_preview_computes_from_posted_title(
@@ -403,9 +270,8 @@ def test_bulk_recompute_skips_empty_title_row(
     resp = client.post(
         "/admin/sites/blog/pages/bulk-recompute-slugs",
         data={"_csrf_token": csrf, "ids": [ids["about"], ids["contact"]]},
-        headers={"HX-Request": "true"},
     )
-    assert resp.status_code == 200
+    assert resp.status_code == 302
     db_session.expire_all()
     assert _slug_of(db_session, ids["about"]) == "about"  # recomputed
     assert _slug_of(db_session, ids["contact"]) == "contact"  # skipped, unchanged
@@ -599,16 +465,20 @@ def test_bulk_recompute_unchanged_rows_not_audited(
     assert after_count == before_count, "unchanged recompute should write no audit rows"
 
 
-def test_list_suppresses_redundant_path_for_root_page(
-    admin_app: tuple[Flask, dict[str, int]],
+def test_page_parent_prefix_helper_scopes_to_site(
+    admin_app: tuple[Flask, dict[str, int]], db_session: Session
 ) -> None:
-    # A root page's full path is just /<slug>/, redundant with the slug
-    # shown above it; the list must NOT render that line (stacked under
-    # the slug it read as the page being nested under itself, #hotfix
-    # 1.33.1). Nested pages still show their informative path.
-    app, _ids = admin_app
-    client = app.test_client()
-    _login(client)
-    body = client.get("/admin/sites/blog/pages/").get_data(as_text=True)
-    assert "/about/team/" in body  # nested page still shows its path
-    assert "/contact/" not in body  # root page 'contact' path line suppressed
+    """The `page_parent_prefix` global returns the parent path for a
+    same-site parent, and None for root / a cross-site parent / garbage."""
+    from bragi.contrib.page.plugin import _page_parent_prefix
+
+    ids = admin_app[1]
+    parent = db_session.get(Page, ids["about"])
+    assert _page_parent_prefix(parent.id, parent.site_id) == "/about/"
+    # root (no parent) and empty coerce to None
+    assert _page_parent_prefix(None, parent.site_id) is None
+    assert _page_parent_prefix("", parent.site_id) is None
+    # cross-site parent id -> None (no cross-tenant path leak)
+    assert _page_parent_prefix(parent.id, parent.site_id + 999) is None
+    # non-numeric junk -> None, not a 500
+    assert _page_parent_prefix("not-an-int", parent.site_id) is None

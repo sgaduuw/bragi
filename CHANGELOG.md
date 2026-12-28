@@ -8,6 +8,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 - The Posts list has filters by status and for staged edits, a search on title and slug, and pages of 50 posts. Each filter shows how many posts it holds.
+- The Pages list shows pages as a tree, in the order of the site's menu, with each page's address, and marks the home page, the blog index and pages hidden from the menu. It has the same filters and search as the Posts list.
 - Site admins and owners can open **Site settings** for their own site and change the title, locale, timezone, theme, home page, default featured image, feed limit, posts per page, related posts, author bio and carousel timing. Slug, hostname, canonical URL, aliases, the tag URL segment, the IndexNow key, activating a site and rebuilding excerpts stay with superusers.
 - Plugin API: `SiteSetting.site_admin_can_edit` opens a plugin's setting to site admins. It is off by default, so existing plugin settings stay superuser-only.
 - The post and page editors link to **Revisions**, which previously could only be reached by typing the address.
@@ -20,6 +21,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Plugin API: `OAuthProviderSpec` has an optional `link_endpoint`, a POST endpoint that links an account to the signed-in user. The Connections page shows a Link button only for providers that set it, and no longer uses `login_endpoint` with `mode=link`.
 - Titles, slugs and statuses are no longer edited inside the Posts list; open the post instead. Pinning, revisions, deleting and a new "View on site" link moved to a menu on each row, and afterwards you return to the same filter, search and page. Selecting posts for deletion covers the page you are on.
 - Authors can open and pin only their own posts from the Posts list, and no longer see buttons that refuse them.
+- Titles, slugs, parents, statuses and menu positions are no longer edited inside the Pages list; open the page instead. Hiding a page from the menu, revisions, deleting and a new "View on site" link moved to a menu on each row, and afterwards you return to the same filter and search. Authors no longer see links and buttons in this list that refuse them.
 - The admin's standard buttons are blue instead of dark, and its secondary buttons white with a border instead of grey.
 - Unlisted posts are marked noindex, so a search engine that finds the link does not list them. Making a published post Unlisted now sends an IndexNow ping, so engines that already list it notice.
 - A `#` heading in a post, page or profile biography is shown as a second-level heading, because the title is already the page's first-level one. It now also appears in the table of contents. `##` and deeper stay as they are. A migration converts existing content; the Markdown itself is not changed. A live post or page that has a working copy is converted when it is next saved in the editor or the copy is promoted.

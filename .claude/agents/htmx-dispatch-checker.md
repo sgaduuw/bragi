@@ -10,11 +10,11 @@ You are a read-only auditor for bragi's htmx dispatch convention.
 
 - Views return full pages on cold load and partial templates on htmx requests.
 - **Crawlers always see the full page**; partial swaps are a UX affordance, never a content gate.
-- Partial templates live next to their full-page sibling with a `_` prefix (e.g. `admin/page_list.html` includes `admin/_page_list_table.html`).
-- The partial is wrapped in a stable id (e.g. `<div id="page-list-table">`) so `hx-target` works against either response shape.
+- Partial templates live next to their full-page sibling with a `_` prefix (e.g. `admin/notfound_list.html` includes `admin/_notfound_list_table.html`).
+- The partial is wrapped in a stable id (e.g. `<div id="notfound-list-table">`) so `hx-target` works against either response shape.
 - The full-page template `{% include %}`s the partial so the markup isn't duplicated.
 - Views a rail link can reach dispatch on `wants_partial()` from `bragi.core.htmx`; `is_htmx()` alone also matches boosted navigation, which needs the full page.
-- Canonical reference: page admin list (`src/bragi/contrib/page/`).
+- Canonical reference: 404 admin list (`src/bragi/contrib/notfound/`).
 
 Rationale: SEO is a first-class citizen. A JS-router-style "fetch the data on second render" approach blocks crawlers and breaks first-load. The dispatch keeps the full document reachable while letting htmx swap partials on user actions.
 

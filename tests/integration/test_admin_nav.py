@@ -69,7 +69,7 @@ def test_admin_chrome_css_served(admin_app: Flask) -> None:
 
 def test_admin_base_loads_self_hosted_scripts(admin_app: Flask) -> None:
     """htmx comes from the admin itself, so the CSP can keep `script-src` to
-    'self'; inline-edit.js moves focus into a swapped-in cell."""
+    'self'; inline-edit.js moves focus into swapped-in content."""
     client = admin_app.test_client()
     _login(client)
     page = client.get("/admin/sites/blog/pages/").text
@@ -99,7 +99,7 @@ def test_rail_links_are_boosted_but_logout_is_not(admin_app: Flask) -> None:
 
 
 @pytest.mark.parametrize("boosted", [False, True])
-def test_pages_list_returns_a_partial_only_for_in_page_swaps(
+def test_notfound_list_returns_a_partial_only_for_in_page_swaps(
     admin_app: Flask, boosted: bool
 ) -> None:
     """A boosted link needs the whole page to pick `.admin-content` from."""
@@ -107,9 +107,9 @@ def test_pages_list_returns_a_partial_only_for_in_page_swaps(
     _login(client)
     headers = {"HX-Request": "true"} | ({"HX-Boosted": "true"} if boosted else {})
     soup = BeautifulSoup(
-        client.get("/admin/sites/blog/pages/", headers=headers).data, "html.parser"
+        client.get("/admin/sites/blog/not-found/", headers=headers).data, "html.parser"
     )
-    assert soup.select_one("#page-list-table") is not None
+    assert soup.select_one("#notfound-list-table") is not None
     assert (soup.select_one(".admin-content") is not None) is boosted
 
 

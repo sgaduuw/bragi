@@ -43,8 +43,8 @@ CACHE_POLICIES_ADMIN = CACHE_POLICIES["admin"]
 # - `https://esm.sh`: the TipTap editor module imports from it. (Its per-page
 #   config rides a non-executable `application/json` island, not restricted by
 #   script-src.)
-# - `'unsafe-eval'`: htmx evaluates `hx-trigger` filter expressions (e.g.
-#   `keyup[key=='Enter']`, which the inline-edit cells use) via `Function()`.
+# - `'unsafe-eval'`: htmx evaluates `hx-on` handlers (the page editor's
+#   "Recompute slug" button uses one) via `Function()`.
 #   There is no htmx 1.x config to avoid this without dropping those features;
 #   the eval sinks are author-controlled `hx-*` attribute values, not
 #   user-injected, so the residual risk is low.

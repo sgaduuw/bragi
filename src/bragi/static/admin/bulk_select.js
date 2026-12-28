@@ -5,14 +5,12 @@
  *
  * Init contract:
  *   window.bragiBulkSelect.init({
- *     wrapperSelector: "#page-list-table",
- *     barSelector: ".bulk-actions-bar[data-wrapper='#page-list-table']",
+ *     wrapperSelector: "#page-list",
+ *     barSelector: ".bulk-actions-bar[data-wrapper='#page-list']",
  *   })
  *
- * The module is event-delegated on the wrapper so htmx swaps that
- * replace the table contents do not strip listeners. The header-row
- * select-all checkbox lives inside the wrapper (so it gets re-rendered
- * with each swap); the bar with Select/Cancel/Delete lives outside.
+ * The header-row select-all checkbox lives inside the wrapper; the bar
+ * with Select/Cancel/Delete lives outside.
  */
 (function () {
   "use strict";
@@ -91,7 +89,7 @@
     enterBtn.addEventListener("click", enterMode);
     cancelBtn.addEventListener("click", exitMode);
 
-    // Event-delegated change tracking so htmx swaps survive. Header
+    // Event-delegated change tracking. Header
     // toggles all visible rows; rows feed back into the header's
     // indeterminate / fully-checked state via updateCount().
     wrapper.addEventListener("change", function (evt) {
@@ -167,14 +165,6 @@
       });
       dialog.close();
       submitForm.submit();
-    });
-
-    // Auto-exit select-mode after an htmx swap of the wrapper, e.g.
-    // following a successful bulk-delete that re-renders the partial.
-    document.body.addEventListener("htmx:afterSwap", function (evt) {
-      if (evt.target === wrapper || wrapper.contains(evt.target)) {
-        exitMode();
-      }
     });
   }
 

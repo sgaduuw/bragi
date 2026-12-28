@@ -167,30 +167,6 @@ def test_unpublishing_a_page_pings_the_address_it_leaves(editor, db_session_fact
     assert urls == [f"https://blog.example.com{path}"]
 
 
-@pytest.mark.parametrize("editor", ["pages"], indirect=True)
-def test_unpublishing_a_nested_page_from_the_list_pings_its_address(editor, db_session_factory):
-    """The list's snapshot has no parent, which must not read as a root page."""
-    client, root, form, model, item_id = editor
-    with db_session_factory() as db:
-        page = db.get(Page, item_id)
-        page.noindex, page.canonical_url = False, None
-        site = db.get(Site, page.site_id)
-        site.extra_settings = {**(site.extra_settings or {}), "indexnow_key": "a" * 32}
-        parent = Page(
-            site_id=site.id, author_id=page.author_id, slug="up", title="Up", status="published"
-        )
-        db.add(parent)
-        db.flush()
-        page.parent_id = parent.id
-        db.commit()
-    data = {"_csrf_token": csrf_token(client, path=root + "/edit"), "status": "draft"}
-    assert client.patch(root + "/patch/status", data=data).status_code == 200
-    with db_session_factory() as db:
-        assert list(db.scalars(select(IndexNowPing.url))) == [
-            "https://blog.example.com/up/original/"
-        ]
-
-
 def test_foreign_revision_is_not_rendered(editor, db_session_factory, monkeypatch):
     client, root, form, model, item_id = editor
     rev_model, key = (PostRevision, "post_id") if model is Post else (PageRevision, "page_id")

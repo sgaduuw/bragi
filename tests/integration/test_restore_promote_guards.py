@@ -17,7 +17,7 @@ from bragi.core.models.page_working_copy import PageWorkingCopy
 from bragi.core.models.post import Post
 from bragi.core.models.post_revision import PostRevision
 from bragi.core.models.site import Site
-from tests.conftest import csrf_token
+from tests.conftest import csrf_token, save_page
 from tests.contrib import test_revisions
 from tests.integration.test_slug_clashes import _page
 
@@ -105,11 +105,7 @@ def test_restoring_an_earlier_parent_redirects_the_address_it_leaves(
         docs_id = _page(db, "docs")
         _page(db, "child", page_id)
         db.commit()
-    moved = client.patch(
-        f"{PAGES}/{page_id}/patch/parent",
-        data={"_csrf_token": csrf_token(client), "parent_id": str(docs_id)},
-    )
-    assert moved.status_code == 200
+    assert save_page(client, page_id, parent_id=str(docs_id)).status_code == 302
     delivery = create_delivery_app().test_client()
     host = "https://blog.example.com"
     assert delivery.get("/docs/about/", base_url=host).status_code == 200
@@ -205,11 +201,7 @@ def test_promote_refuses_a_parent_that_moved_below_the_page(
         page_id, parent_id = _page(db, "a"), _page(db, "b")
         db.commit()
     _stage(client, page_id, parent_id=str(parent_id))
-    moved = client.patch(
-        f"{PAGES}/{parent_id}/patch/parent",
-        data={"_csrf_token": csrf_token(client), "parent_id": str(page_id)},
-    )
-    assert "inline-edit-error" not in moved.get_data(as_text=True)
+    assert save_page(client, parent_id, parent_id=str(page_id)).status_code == 302
     _promote_is_refused(client, page_id, "below this one")
     with db_session_factory() as db:
         page, parent = db.get(Page, page_id), db.get(Page, parent_id)

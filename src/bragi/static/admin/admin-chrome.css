@@ -378,23 +378,9 @@ form button:disabled, .btn:disabled { opacity: 0.5; cursor: default; }
 .flash.error { background: #fde2e2; color: #8a1f1f; }
 .flash.success { background: #e3f5e1; color: #1f5a2a; }
 
-/* Inline-edit cells on the post/page admin overviews. Editable
-   cells get a subtle luminosity-only tint (darker in light mode,
-   lighter in dark mode); the cell currently being edited gets a
-   slightly stronger tint. Hue-free so themes don't fight. */
-td.is-editable { background: rgba(0, 0, 0, 0.04); cursor: pointer; }
-td.is-editing  { background: rgba(0, 0, 0, 0.08); }
-td.is-editing .inline-edit-hint  { font-size: 0.75em; color: #666; margin-top: 0.15rem; }
-td.is-editing .inline-edit-error { font-size: 0.75em; color: #b22; margin-top: 0.15rem; }
 .inline-edit-error { font-size: 0.75em; color: #b22; margin-top: 0.15rem; }
-@media (prefers-color-scheme: dark) {
-  td.is-editable { background: rgba(255, 255, 255, 0.06); }
-  td.is-editing  { background: rgba(255, 255, 255, 0.12); }
-  td.is-editing .inline-edit-hint  { color: #aaa; }
-  td.is-editing .inline-edit-error { color: #f88; }
-}
 
-/* Slug field / cell: a read-only parent-path prefix sits inline before
+/* Slug field: a read-only parent-path prefix sits inline before
    the input so a nested page's leaf slug reads with its context
    (/about/ + team). Non-nested pages render no prefix and the row is
    just the input. */
@@ -415,7 +401,7 @@ td.is-editing .inline-edit-error { font-size: 0.75em; color: #b22; margin-top: 0
 /* ---------- List pages ----------
    Shared by the admin's lists: a heading row with the page's actions,
    a bar with filters and search, status badges, a row menu (see
-   .row-actions above) and paging. Posts is the first page to use them. */
+   .row-actions above) and paging. Posts and Pages use them. */
 .page-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 1rem; }
 .page-head h1 { flex: 1; margin: 0; }
 
@@ -434,9 +420,9 @@ td.is-editing .inline-edit-error { font-size: 0.75em; color: #b22; margin-top: 0
   border: 1px solid #bbb; border-radius: 4px;
 }
 
-.bulk-row-title { font-weight: 600; text-decoration: none; }
-/* Posts only: on the wider Pages table this would squeeze the titles. */
-#post-list .bulk-row-title { overflow-wrap: anywhere; }
+.bulk-row-title { font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+/* Child pages; deeper levels stay readable on a phone. */
+.row-nested { padding-left: calc(min(var(--depth), 6) * clamp(0.75rem, 2vw, 1.5rem)); }
 a.bulk-row-title:hover { text-decoration: underline; }
 .row-sub { display: block; font-size: 0.85em; color: var(--dim); overflow-wrap: anywhere; }
 td.col-date { white-space: nowrap; color: var(--dim); }

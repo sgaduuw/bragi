@@ -1,24 +1,110 @@
 {% extends "admin/base.html" %}
 {% block title %}Pages &middot; bragi admin{% endblock %}
 {% block content %}
-<div style="display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem;">
-  <h1 style="margin: 0;">Pages</h1>
-  <a href="{{ url_for('page_admin.new_page') }}" class="btn">New page</a>
-  <button type="button"
-          class="btn secondary"
-          hx-get="{{ url_for('page_admin.list_pages') }}"
-          hx-target="#page-list-table"
-          hx-swap="outerHTML">Refresh</button>
-  {% with bulk_action_url=url_for('page_admin.bulk_delete_pages', site_slug=request.view_args['site_slug']),
-          recompute_url=url_for('page_admin.bulk_recompute_slugs', site_slug=request.view_args['site_slug']),
+{% set kinds = {"post_index": "Blog index", "resume": "Resume", "profile": "Profile"} %}
+<div class="page-head">
+  <h1>Pages</h1>
+  {% if is_editor and rows %}
+  {% with bulk_action_url=url_for('page_admin.bulk_delete_pages', **list_args),
+          recompute_url=url_for('page_admin.bulk_recompute_slugs', **list_args),
           singular="page",
           plural="pages",
-          wrapper_id="page-list-table" %}
+          wrapper_id="page-list" %}
     {% include "admin/_bulk_actions_bar.html" %}
   {% endwith %}
+  {% endif %}
+  <a href="{{ url_for('page_admin.new_page') }}" class="btn">New page</a>
 </div>
 
-{% include "admin/_page_list_table.html" %}
+{% if rows or query or status %}
+{% with endpoint="page_admin.list_pages", plural="pages" %}{% include "admin/_list_bar.html" %}{% endwith %}
+{% endif %}
 
+{% if rows %}
+<table id="page-list">
+  <thead>
+    <tr>
+      {% if is_editor %}
+      <th class="bulk-col">
+        <input type="checkbox" class="bulk-select-all-header" aria-label="Select all visible pages">
+      </th>
+      {% endif %}
+      <th>Title</th>
+      <th class="col-status">Status</th>
+      <th class="col-date">Edited</th>
+      <th class="col-actions"><span class="visually-hidden">Actions</span></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for page, depth in rows %}
+    {% set public_url = public_urls.get(page.id) %}
+    {% set is_home = page.id == site.home_page_id %}
+    <tr id="page-{{ page.id }}">
+      {% if is_editor %}
+      <td class="bulk-col">
+        <input type="checkbox" class="bulk-select" value="{{ page.id }}" aria-label="Select {{ page.title }}">
+      </td>
+      {% endif %}
+      <td>
+        <div{% if depth %} class="row-nested" style="--depth: {{ depth }}"{% endif %}>
+          {% if is_editor %}
+          <a class="bulk-row-title" href="{{ url_for('page_admin.edit_page', page_id=page.id) }}">{{ page.title }}</a>
+          {% else %}
+          <span class="bulk-row-title">{{ page.title }}</span>
+          {% endif %}
+          <small class="row-sub">{{ paths[page.id] }}
+            {%- if is_home %} &middot; Home page{% endif %}
+            {%- if page.kind in kinds %} &middot; {{ kinds[page.kind] }}{% endif %}
+            {#- The menu never lists the home page. #}
+            {%- if not page.show_in_nav and not is_home %} &middot; Hidden from menu{% endif %}</small>
+        </div>
+      </td>
+      <td>
+        <span class="badge badge--{{ page.status }}">{{ page.status | capitalize }}</span>
+        {% if page.id in staged_ids %}
+        <a class="badge badge--staged" href="{{ url_for('page_admin.working_copy_editor', page_id=page.id) }}">Staged edits</a>
+        {% endif %}
+      </td>
+      <td class="col-date">{{ page.updated_at.strftime('%-d %b %Y') }}</td>
+      <td class="col-actions">
+        {% if is_editor or public_url %}
+        <details class="row-actions" name="row-actions">
+          <summary aria-label="Actions for {{ page.title }}">&#8943;</summary>
+          <div class="dropdown-panel">
+            {% if public_url %}
+            <a href="{{ public_url }}" target="_blank" rel="noopener">View on site</a>
+            {% endif %}
+            {% if is_editor %}
+            {# Changing the live page would block publishing its staged edits. #}
+            {% if not is_home and page.id not in staged_ids %}
+            <form method="post" action="{{ url_for('page_admin.nav_toggle', page_id=page.id, **list_args) }}">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <button type="submit">{{ 'Hide from menu' if page.show_in_nav else 'Show in menu' }}</button>
+            </form>
+            {% endif %}
+            <a href="{{ url_for('page_admin.list_page_revisions', page_id=page.id) }}">Revisions</a>
+            <form method="post" action="{{ url_for('page_admin.delete_page', page_id=page.id, **list_args) }}"
+                  onsubmit="return confirm('Delete this page? This cannot be undone.');">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="danger">Delete</button>
+            </form>
+            {% endif %}
+          </div>
+        </details>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% elif query or status %}
+<p>No pages match. <a href="{{ url_for('page_admin.list_pages') }}">Show all pages</a></p>
+{% else %}
+<p>No pages yet. <a href="{{ url_for('page_admin.new_page') }}">Create your first one.</a></p>
+{% endif %}
+
+{% if is_editor %}
 <script src="{{ url_for('admin_static.static', filename='bulk_select.js') }}"></script>
+{% endif %}
 {% endblock %}
