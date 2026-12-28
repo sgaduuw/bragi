@@ -6,6 +6,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.56.0] - 2026-12-28
+
 ### Added
 - The Posts list has filters by status and for staged edits, a search on title and slug, and pages of 50 posts. Each filter shows how many posts it holds.
 - The Pages list shows pages as a tree, in the order of the site's menu, with each page's address, and marks the home page, the blog index and pages hidden from the menu. It has the same filters and search as the Posts list.
@@ -95,7 +97,6 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Old addresses lead to the current one again after a change is undone, for example a slug, parent or post index changed and changed back. Redirects now stop at the first address that serves content. Before, visitors got a server error or ended up on the wrong page. This also applies to redirects that already exist.
 - Making an older page the post index while a newer page holds that role works. Before, it failed with a server error.
 - Promoting a page's working copy is refused with a message when the site already has another post index, or when the chosen parent has since moved below the page. Before, the first failed with a server error and the second made the two pages each other's parent.
-- Changing a page's slug in the Pages list only refuses slugs used under the same parent, like the page editor. Before, it refused slugs used anywhere on the site, and failed with a server error when several pages had the slug.
 - Site settings keeps showing the site's aliases, and what you typed in plugin settings, when a save is refused. Before, the page said there were no aliases, and a taken slug or hostname reset the plugin settings.
 
 ### Security
