@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 
 import pytest
+from bs4 import BeautifulSoup
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import delete, select
@@ -876,76 +877,39 @@ def test_edit_form_shows_pin_fieldset_for_published_post(
     assert "2026-12-31T12:00" in body
 
 
-def test_edit_form_hides_pin_fieldset_for_draft_post(
-    admin_app: Flask, db_session_factory: sessionmaker[Session]
+@pytest.mark.parametrize("status", ["draft", "scheduled", "published", "unlisted", "archived"])
+def test_saving_the_editor_unchanged_keeps_the_pin(
+    admin_app: Flask, db_session_factory: sessionmaker[Session], status: str
 ) -> None:
-    # The seeded "hello" post starts as DRAFT; verify the fieldset
-    # is absent for that case.
-    with db_session_factory() as db:
-        pid = db.execute(select(Post.id).where(Post.slug == "hello")).scalar_one()
-
-    client = admin_app.test_client()
-    _login(client)
-    resp = client.get(f"/admin/sites/blog/posts/{pid}/edit")
-    body = resp.get_data(as_text=True)
-    assert 'name="is_pinned"' not in body
-
-
-def test_edit_get_loads_for_pinned_post(
-    admin_app: Flask, db_session_factory: sessionmaker[Session]
-) -> None:
-    """GET-then-save round-trip must not silently clear pin state.
-
-    The template renders the pin fieldset in Task 6; this test proves
-    the GET does not error on a pinned post and that a subsequent POST
-    carrying the prefilled values preserves the pin state. If the GET
-    form dict were missing the pin keys the template would have nothing
-    to pre-fill, and a re-save would clear is_pinned and pinned_until.
-    """
+    until = datetime(2099, 12, 31, 12, 0)
     with db_session_factory() as db:
         post = db.execute(select(Post).where(Post.slug == "hello")).scalar_one()
-        post.status = PostStatus.PUBLISHED
-        post.published_at = datetime(2026, 5, 1, 12, 0)
-        post.is_pinned = True
-        post.pinned_until = datetime(2026, 12, 31, 12, 0)
+        post.status = status
+        post.scheduled_for = datetime(2099, 1, 1) if status == "scheduled" else None
+        post.is_pinned, post.pinned_until = True, until
         db.commit()
-        post_id = post.id
+        pid = post.id
 
     client = admin_app.test_client()
     _login(client)
-    resp = client.get(f"/admin/sites/blog/posts/{post_id}/edit")
-    assert resp.status_code == 200
-
-    # Simulate a re-save of the form with the prefilled pin values as
-    # the browser will send them once Task 6's template ships. If the
-    # GET form dict were missing the pin keys the template would not
-    # have anything to render into the form, so the POST below would
-    # represent the user submitting an empty checkbox and blank date
-    # (i.e. a silent clear). Sending the values explicitly here proves
-    # the POST path round-trips them correctly; the GET form dict fix
-    # is what makes that round-trip possible end-to-end.
-    token = csrf_token(client, path=f"/admin/sites/blog/posts/{post_id}/edit")
-    resp = client.post(
-        f"/admin/sites/blog/posts/{post_id}/edit",
-        data={
-            "_csrf_token": token,
-            "title": "Hello World",
-            "slug": "hello",
-            "body_markdown": "Hello!",
-            "status": "published",
-            "tags": "",
-            "featured_image_id": "",
-            "is_pinned": "1",
-            "pinned_until": "2026-12-31T12:00",
-        },
-        follow_redirects=False,
-    )
-    assert resp.status_code == 302
+    url = f"/admin/sites/blog/posts/{pid}/edit"
+    soup = BeautifulSoup(client.get(url).data, "html.parser")
+    form = soup.select_one("form:has([name=body_markdown])")
+    assert form is not None
+    # What a browser sends: ticked boxes only, and the chosen option.
+    data = {
+        str(field["name"]): str(field.get("value", ""))
+        for field in form.select("input[name]")
+        if field.get("type") not in ("checkbox", "radio") or field.has_attr("checked")
+    }
+    data["body_markdown"] = "Changed"
+    data["status"] = str(form.select_one("[name=status] [selected]")["value"])  # type: ignore[index]
+    assert client.post(url, data=data).status_code == 302
 
     with db_session_factory() as db:
-        reloaded = db.get(Post, post_id)
-        assert reloaded.is_pinned is True
-        assert reloaded.pinned_until == datetime(2026, 12, 31, 12, 0)
+        saved = db.get(Post, pid)
+        assert (saved.body_markdown, saved.status) == ("Changed", status)
+        assert (saved.is_pinned, saved.pinned_until) == (True, until)
 
 
 # ============================================================

@@ -19,6 +19,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from bs4 import BeautifulSoup
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import select
@@ -263,3 +264,22 @@ def test_select_502s_on_unsplash_fetch_failure(
     with db_session_factory() as db:
         rows = db.execute(select(Attachment).where(Attachment.external_source == "unsplash")).all()
         assert rows == [], "no attachment row should be created on fetch failure"
+
+
+def test_the_picker_tab_carries_what_selecting_a_photo_needs(
+    admin_app: Flask, _mock_unsplash_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The script posts to the address and with the token that the tab holds."""
+    monkeypatch.setattr("bragi.settings.settings.unsplash_access_key", "test-key")
+    _mock_unsplash_client.get_photo.return_value = _photo("abc123")
+    _mock_unsplash_client.get_photo_full_bytes.return_value = b"\x89PNG fake"
+    client = admin_app.test_client()
+    _login(client)
+    resp = client.get("/admin/sites/blog/attachments/picker")
+    panel = BeautifulSoup(resp.data, "html.parser").select_one(".unsplash-panel")
+    assert panel is not None
+    resp = client.post(
+        str(panel["data-select-url"]),
+        data={"photo_id": "abc123", "_csrf_token": panel["data-csrf-token"]},
+    )
+    assert resp.status_code == 200, resp.data

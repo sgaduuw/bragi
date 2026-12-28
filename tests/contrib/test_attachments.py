@@ -3610,13 +3610,11 @@ def test_picker_passes_site_slug_to_template_context_for_plugin_tabs(
     resp = client.get("/admin/sites/blog/attachments/picker")
     assert resp.status_code == 200
     body = resp.data.decode()
-    # The Unsplash tab partial renders `data-site-slug="{{ site_slug }}"`
-    # on its panel; before the fix this came through as empty.
-    assert 'data-site-slug="blog"' in body
-    # The Unsplash search form's hx-get URL must include the site slug
-    # (not the broken `/admin/sites//unsplash/search`).
+    # Both URLs of the tab must include the site slug
+    # (not the broken `/admin/sites//unsplash/...`).
     assert "/admin/sites/blog/unsplash/search" in body
-    assert "/admin/sites//unsplash/search" not in body
+    assert "/admin/sites/blog/unsplash/select" in body
+    assert "/admin/sites//unsplash/" not in body
 
 
 # --------------------------- thumbnail column ---------------------------
