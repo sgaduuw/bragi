@@ -10,6 +10,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Posts list has filters by status and for staged edits, a search on title and slug, and pages of 50 posts. Each filter shows how many posts it holds.
 - The Pages list shows pages as a tree, in the order of the site's menu, with each page's address, and marks the home page, the blog index and pages hidden from the menu. It has the same filters and search as the Posts list.
 - The Tags, Redirects and 404s lists have a search, and Tags and Redirects have filters: unused tags, and redirects added by hand, made automatically, imported or switched off.
+- The Media, Datasets and Webmentions lists have a search. Media has filters for images, images without alt text and other files. Webmentions opens on what still needs a decision, has filters for approved, rejected and failed mentions, shows the text of each mention, and can approve or reject several at once.
 - Site admins and owners can open **Site settings** for their own site and change the title, locale, timezone, theme, home page, default featured image, feed limit, posts per page, related posts, author bio and carousel timing. Slug, hostname, canonical URL, aliases, the tag URL segment, the IndexNow key, activating a site and rebuilding excerpts stay with superusers.
 - Plugin API: `SiteSetting.site_admin_can_edit` opens a plugin's setting to site admins. It is off by default, so existing plugin settings stay superuser-only.
 - The post and page editors link to **Revisions**, which previously could only be reached by typing the address.
@@ -27,6 +28,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The parent page list in the page editor shows the page tree instead of page ids. "Static page" and "Post index" are now called "Normal page" and "Blog index", as in the Pages list.
 - Tags moved to the Write section of the admin menu, below Pages.
 - The row buttons in the Tags, Redirects and 404s lists moved to a menu on each row, and afterwards you return to the same filter, search and page. In the 404s list the suggested address is a link that fills in the redirect, and **Ignore** now asks for confirmation. Its Refresh button is gone; reload the page instead. Authors no longer see links and buttons in the Redirects list that refuse them.
+- The buttons in the Media, Datasets and Webmentions lists moved to a menu on each row, and after deleting, approving or rejecting you return to the same filter, search and page. The buttons for resized images are in an **Image sizes** menu, and their counts show only when some are waiting or failed. Alt text can still be filled in from the list, under **Without alt text**. The Refresh button of Datasets is gone; reload the page instead. Authors no longer see buttons in these lists that refuse them.
+- The Webmentions list says when a mention is not about a post, because such a mention is not shown on the site.
 - **Browser recovery** moved from the top to the bottom of the admin pages.
 - The admin's standard buttons are blue instead of dark, and its secondary buttons white with a border instead of grey.
 - Unlisted posts are marked noindex, so a search engine that finds the link does not list them. Making a published post Unlisted now sends an IndexNow ping, so engines that already list it notice.
@@ -39,6 +42,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - Security: a tag name could contain script that ran in the browser of an editor who deleted or merged that tag. Anyone who can write a post can name a tag. The name of an API token had the same flaw on its owner's own page. Names with an apostrophe also skipped the confirmation, as did email addresses with one in the Team list.
+- Security: the name of an imported image could contain script that ran in the editor when you picked that image as the featured image.
+- Approving a webmention that was rejected before works. It said "approved", but the mention did not appear under the post and could not be approved again. A mention whose link was never verified cannot be approved.
 - Posts and pages imported from WordPress with a non-ASCII slug (`caf%c3%a9`) can be opened at their own address. They gave a 404, also from the blog index, the feed and the sitemap. The importer now stores such slugs and old permalinks decoded (`café`), and a migration converts existing ones. Their feed entries get a new id, so feed readers may show them once more. The importer and the migration leave a slug encoded when its decoded form is already taken, and the importer warns about it: change the encoded slug in the editor to make that item reachable. The migration also leaves an item with a working copy alone: change the slug in the working copy and promote it.
 - `[text](post:<slug>)` and `[text](page:<slug>)` links find slugs with non-ASCII characters.
 - The Tags list and the analytics pages no longer link to the public site when the site is inactive. Analytics also no longer links to the admin's own address when a site has no canonical URL.

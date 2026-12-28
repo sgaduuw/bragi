@@ -37,7 +37,7 @@ from flask import (
 )
 from flask.typing import ResponseReturnValue
 from itsdangerous import BadData, URLSafeTimedSerializer
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, and_, func, or_, select, true
 from sqlalchemy import update as sa_update
 from sqlalchemy.orm import Session
 from werkzeug.utils import secure_filename
@@ -61,14 +61,15 @@ from bragi.core.bulk_action import (
 )
 from bragi.core.db import SessionLocal
 from bragi.core.editor_state import fingerprint, lock_editor_write
-from bragi.core.htmx import is_htmx, wants_partial
+from bragi.core.htmx import is_htmx
+from bragi.core.list_filters import Filters, filter_tabs
 from bragi.core.media_usage import attachment_usage, media_usage_inputs
 from bragi.core.models.attachment import Attachment
 from bragi.core.models.attachment_rendition import AttachmentRendition
 from bragi.core.models.dataset import Dataset
 from bragi.core.models.site import Site
-from bragi.core.pagination import page_arg
-from bragi.core.permissions import require_role, resolve_site_or_abort
+from bragi.core.pagination import last_page, list_args, page_arg, search_arg
+from bragi.core.permissions import has_role, require_role, resolve_site_or_abort
 from bragi.core.storage import resolve as resolve_storage
 from bragi.settings import settings
 
@@ -120,118 +121,90 @@ bp = Blueprint(
 PAGE_SIZE = 50
 
 
+# Not by width: the Ghost import does not store one.
+_IS_IMAGE = Attachment.content_type.startswith("image/")
+
+_FILTERS: Filters = {
+    "": ("All", true()),
+    "images": ("Images", _IS_IMAGE),
+    # A list of work to do, not a rule: decorative images need no alt text.
+    "missing-alt": (
+        "Without alt text",
+        and_(_IS_IMAGE, func.coalesce(Attachment.alt_text, "") == ""),
+    ),
+    "files": ("Other files", ~_IS_IMAGE),
+}
+
+
 @bp.route("/", methods=["GET"])
 def list_attachments(site_slug: str) -> ResponseReturnValue:
-    page = page_arg()
-    missing_alt = request.args.get("missing_alt") == "1"
     set_breadcrumbs(Crumb("Media", None))
+    query = search_arg()
 
     with SessionLocal() as db:
         site = resolve_site_or_abort(db, site_slug)
-        offset = (page - 1) * PAGE_SIZE
-
-        rows_query = (
-            select(Attachment)
-            .where(Attachment.site_id == site.id)
-            .order_by(Attachment.created_at.desc(), Attachment.id.desc())
-        )
-        peek_query = select(Attachment).where(Attachment.site_id == site.id)
-        if missing_alt:
-            # Only image rows (width is populated on images per the
-            # phase 1 probe contract) that lack alt text. Decorative
-            # uploads can still ship with empty alt text by design;
-            # this filter is the operator's punch list of authoring
-            # work, not a validation gate.
-            missing_filter = (Attachment.width.is_not(None)) & (Attachment.alt_text.is_(None))
-            rows_query = rows_query.where(missing_filter)
-            peek_query = peek_query.where(missing_filter)
-
-        rows = db.execute(rows_query.limit(PAGE_SIZE).offset(offset)).scalars().all()
-        peek = db.execute(peek_query.limit(1).offset(offset + PAGE_SIZE)).scalar_one_or_none()
-        has_more = peek is not None
-
-        # Per-row smallest-done-WebP rendition key, for the
-        # thumbnail column. Mirrors the same builder used by the
-        # picker page so list + picker stay aligned. Non-image
-        # rows (no width on the Attachment) and image rows whose
-        # WebP renditions haven't drained yet get no entry in
-        # this dict; the template renders a placeholder cell for
-        # the empty case.
-        thumb_storage_key_by_id: dict[int, str] = {}
-        if rows:
-            webp_keys_by_id: dict[int, list[tuple[int, str]]] = {}
-            rendition_rows = (
-                db.execute(
-                    select(AttachmentRendition)
-                    .where(
-                        AttachmentRendition.status == "done",
-                        AttachmentRendition.format == "webp",
-                        AttachmentRendition.attachment_id.in_([r.id for r in rows]),
-                    )
-                    .order_by(
-                        AttachmentRendition.attachment_id,
-                        AttachmentRendition.width.asc(),
-                    )
+        found: list[ColumnElement[bool]] = [Attachment.site_id == site.id]
+        if query:
+            found.append(
+                or_(
+                    Attachment.filename.contains(query, autoescape=True),
+                    Attachment.alt_text.contains(query, autoescape=True),
+                    Attachment.title.contains(query, autoescape=True),
                 )
-                .scalars()
-                .all()
             )
-            for rr in rendition_rows:
-                if rr.storage_key is None or rr.width is None:
-                    continue
-                webp_keys_by_id.setdefault(rr.attachment_id, []).append((rr.width, rr.storage_key))
-            for att_id, ladder in webp_keys_by_id.items():
-                # ladder ordered by width ASC; pick the smallest.
-                thumb_storage_key_by_id[att_id] = ladder[0][1]
+        tabs, status, total = filter_tabs(db, Attachment, found, _FILTERS)
+        found.append(_FILTERS[status][1])
+        pages = last_page(total, PAGE_SIZE)
+        page = min(page_arg(), pages)
+        rows = db.scalars(
+            select(Attachment)
+            .where(*found)
+            .order_by(Attachment.created_at.desc(), Attachment.id.desc())
+            .limit(PAGE_SIZE)
+            .offset((page - 1) * PAGE_SIZE)
+        ).all()
 
-        missing_alt_count = db.execute(
-            select(func.count())
-            .select_from(Attachment)
-            .where(
-                Attachment.site_id == site.id,
-                Attachment.width.is_not(None),
-                Attachment.alt_text.is_(None),
+        # The smallest finished WebP of each image. Widest first, so the
+        # smallest is the one that stays in the dict.
+        thumbs = {
+            attachment_id: key
+            for attachment_id, key in db.execute(
+                select(AttachmentRendition.attachment_id, AttachmentRendition.storage_key)
+                .where(
+                    AttachmentRendition.attachment_id.in_([row.id for row in rows]),
+                    AttachmentRendition.status == "done",
+                    AttachmentRendition.format == "webp",
+                    AttachmentRendition.storage_key.is_not(None),
+                    AttachmentRendition.width.is_not(None),
+                )
+                .order_by(AttachmentRendition.width.desc())
             )
-        ).scalar_one()
-
-        # Three counts feed the status panel at the top of the
-        # list view: pending (worker hasn't drained yet) +
-        # processing (in-flight on the current worker tick) roll
-        # up into one "Pending" tile, done is the steady-state
-        # count, and failed is sticky after `max_attempts` retries.
-        # One GROUP BY query so we pay one round-trip regardless
-        # of how many statuses the table currently has rows in.
-        rendition_status_counts: dict[str, int] = {
-            status: count
-            for status, count in db.execute(
+        }
+        renditions = {
+            state: count
+            for state, count in db.execute(
                 select(AttachmentRendition.status, func.count())
                 .join(Attachment, AttachmentRendition.attachment_id == Attachment.id)
                 .where(Attachment.site_id == site.id)
                 .group_by(AttachmentRendition.status)
-            ).all()
+            )
         }
-        pending_rendition_count = rendition_status_counts.get(
-            "pending", 0
-        ) + rendition_status_counts.get("processing", 0)
-        done_rendition_count = rendition_status_counts.get("done", 0)
-        failed_rendition_count = rendition_status_counts.get("failed", 0)
+        is_editor = has_role("editor", site.id)
 
-    # htmx dispatch: return just the table partial for hx-get
-    # refreshes; full page for cold loads (and crawlers).
-    context = dict(
+    return render_template(
+        "admin/attachments_list.html",
         rows=rows,
+        is_editor=is_editor,
+        tabs=tabs,
+        status=status,
+        query=query,
         page=page,
-        has_more=has_more,
-        missing_alt=missing_alt,
-        missing_alt_count=missing_alt_count,
-        pending_rendition_count=pending_rendition_count,
-        done_rendition_count=done_rendition_count,
-        failed_rendition_count=failed_rendition_count,
-        thumb_storage_key_by_id=thumb_storage_key_by_id,
+        pages=pages,
+        list_args=list_args(),
+        thumbs=thumbs,
+        waiting=renditions.get("pending", 0) + renditions.get("processing", 0),
+        failed=renditions.get("failed", 0),
     )
-    if wants_partial():
-        return render_template("admin/_attachments_list_table.html", **context)
-    return render_template("admin/attachments_list.html", **context)
 
 
 @bp.route("/file/<path:storage_key>", methods=["GET"])
@@ -272,7 +245,7 @@ def regenerate_missing(site_slug: str) -> ResponseReturnValue:
         require_role("editor", site.id)
         added = _enqueue_missing_renditions(db, site, current_app)
         db.commit()
-    flash(f"Enqueued {added} pending rendition(s).", "success")
+    flash(f"Image sizes queued: {added}.", "success")
     return redirect(url_for("attachment_admin.list_attachments", site_slug=site_slug))
 
 
@@ -295,7 +268,7 @@ def regenerate_all(site_slug: str) -> ResponseReturnValue:
         _purge_renditions(db, site)
         added = _enqueue_missing_renditions(db, site, current_app)
         db.commit()
-    flash(f"Purged + enqueued {added} pending rendition(s).", "success")
+    flash(f"All image sizes dropped; queued again: {added}.", "success")
     return redirect(url_for("attachment_admin.list_attachments", site_slug=site_slug))
 
 
@@ -327,7 +300,7 @@ def retry_failed(site_slug: str) -> ResponseReturnValue:
         # session.execute() is the broader Result, so a getattr pins
         # it (same idiom as `core.middleware.sessions.purge_expired`).
         reset_count = int(getattr(result, "rowcount", 0) or 0)
-    flash(f"Reset {reset_count} failed rendition(s) to pending.", "success")
+    flash(f"Failed image sizes queued again: {reset_count}.", "success")
     return redirect(url_for("attachment_admin.list_attachments", site_slug=site_slug))
 
 
@@ -555,10 +528,8 @@ def upload_attachment(site_slug: str) -> ResponseReturnValue:
 def save_alt_text(site_slug: str, attachment_id: int) -> ResponseReturnValue:
     """Save just the alt text for one attachment.
 
-    JS-required admin: the bulk missing-alt view's inline forms are
-    hx-patch-driven so an operator can fill in alt text on many rows
-    without leaving the list page. The row partial is returned so
-    the `hx-swap="outerHTML"` target replaces in place.
+    For the small form on each row of the "Without alt text" list; htmx
+    puts the reply beside its Save button.
     """
     alt_text = (request.form.get("alt_text") or "").strip() or None
     with SessionLocal() as db:
@@ -580,14 +551,7 @@ def save_alt_text(site_slug: str, attachment_id: int) -> ResponseReturnValue:
         extra={"filename": filename, "field": "alt_text"},
     )
 
-    with SessionLocal() as db:
-        row = db.get(Attachment, attachment_id)
-        return render_template(
-            "admin/_attachment_row.html",
-            r=row,
-            missing_alt=True,
-            just_saved=True,
-        )
+    return "Saved"
 
 
 @bp.route("/<int:attachment_id>/edit", methods=["GET", "POST"])
@@ -765,6 +729,7 @@ def _deletion_preview(
             ids=ids,
             delete_token=signer.dumps(state),
             in_use=in_use,
+            list_args=list_args(),
             changed=bool(token),
             site=site,
         )
@@ -810,7 +775,7 @@ def delete_attachment(site_slug: str, attachment_id: int) -> ResponseReturnValue
         },
     )
     flash(f"Deleted {deleted.title}.", "success")
-    return redirect(url_for("attachment_admin.list_attachments"))
+    return redirect(url_for("attachment_admin.list_attachments", **list_args()))
 
 
 @bp.route("/bulk-delete", methods=["POST"])
@@ -823,13 +788,13 @@ def bulk_delete_attachments(site_slug: str) -> ResponseReturnValue:
 
         if not ids:
             flash("Select at least one attachment to delete.", "warning")
-            return _bulk_list_response(site_slug)
+            return redirect(url_for("attachment_admin.list_attachments", **list_args()))
 
         try:
             check_bulk_limit(ids)
         except BulkLimitExceeded as exc:
             flash(str(exc), "warning")
-            return _bulk_list_response(site_slug)
+            return redirect(url_for("attachment_admin.list_attachments", **list_args()))
         preview = _deletion_preview(db, site, ids)
         if preview is not None:
             return preview
@@ -861,15 +826,4 @@ def bulk_delete_attachments(site_slug: str) -> ResponseReturnValue:
                 "via": "bulk",
             },
         )
-    return _bulk_list_response(site_slug)
-
-
-def _bulk_list_response(site_slug: str) -> ResponseReturnValue:
-    """Per-contrib bulk dispatch: list partial on htmx, redirect on cold.
-
-    Independent of the post / page versions; each contrib owns its
-    own list dispatch per the contrib-boundary rule.
-    """
-    if is_htmx():
-        return list_attachments(site_slug)
-    return redirect(url_for("attachment_admin.list_attachments", site_slug=site_slug))
+    return redirect(url_for("attachment_admin.list_attachments", **list_args()))

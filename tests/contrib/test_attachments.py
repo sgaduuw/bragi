@@ -1450,11 +1450,11 @@ def test_missing_alt_filter_lists_only_images_without_alt(
     without_alt_id, with_alt_id = _seed_two_images_one_missing_alt(db_session_factory)
     client = admin_app.test_client()
     _login(client)
-    resp = client.get("/admin/sites/blog/attachments/?missing_alt=1")
+    resp = client.get("/admin/sites/blog/attachments/?status=missing-alt")
     assert resp.status_code == 200
     body = resp.data.decode()
-    assert "needs-alt.png" in body
-    assert "has-alt.png" not in body
+    names = BeautifulSoup(body, "html.parser").select("tbody .bulk-row-title")
+    assert [name.get_text() for name in names] == ["needs-alt.png"]
     # The form action points at the save endpoint for the missing row.
     assert f"/admin/sites/blog/attachments/{without_alt_id}/alt-text" in body
     assert f"/admin/sites/blog/attachments/{with_alt_id}/alt-text" not in body
@@ -1469,29 +1469,31 @@ def test_missing_alt_count_surfaced_in_header(
     _login(client)
     resp = client.get("/admin/sites/blog/attachments/")
     assert resp.status_code == 200
-    # Count of 1 (only the row missing alt text) surfaced as a link.
-    assert b"missing alt text (1)" in resp.data.lower()
+    # Count of 1 (only the row missing alt text) surfaced as a filter.
+    tab = BeautifulSoup(resp.data, "html.parser").select_one(
+        '.list-tabs a[href$="?status=missing-alt"]'
+    )
+    assert tab is not None and tab.get_text() == "Without alt text 1"
 
 
-def test_save_alt_text_htmx_returns_row_partial(
+def test_save_alt_text_confirms_beside_the_field(
     admin_app: Flask,
     db_session_factory: sessionmaker[Session],
 ) -> None:
     without_alt_id, _ = _seed_two_images_one_missing_alt(db_session_factory)
     client = admin_app.test_client()
     _login(client)
-    token = csrf_token(client, path="/admin/sites/blog/attachments/?missing_alt=1")
+    token = csrf_token(client, path="/admin/sites/blog/attachments/?status=missing-alt")
     resp = client.patch(
         f"/admin/sites/blog/attachments/{without_alt_id}/alt-text",
         data={"alt_text": "Hero shot of the lake.", "_csrf_token": token},
         headers={"HX-Request": "true"},
     )
     assert resp.status_code == 200
-    body = resp.data.decode()
-    assert f'id="attachment-row-{without_alt_id}"' in body
-    assert "Hero shot of the lake." in body
-    # The "saved" badge appears so the operator gets visible feedback.
-    assert "Saved" in body
+    assert resp.text == "Saved"
+    with db_session_factory() as db:
+        row = db.get(Attachment, without_alt_id)
+        assert row is not None and row.alt_text == "Hero shot of the lake."
 
 
 def test_save_alt_text_empty_string_clears(
@@ -1501,7 +1503,7 @@ def test_save_alt_text_empty_string_clears(
     _, with_alt_id = _seed_two_images_one_missing_alt(db_session_factory)
     client = admin_app.test_client()
     _login(client)
-    token = csrf_token(client, path="/admin/sites/blog/attachments/?missing_alt=1")
+    token = csrf_token(client, path="/admin/sites/blog/attachments/?status=missing-alt")
     client.patch(
         f"/admin/sites/blog/attachments/{with_alt_id}/alt-text",
         data={"alt_text": "", "_csrf_token": token},
@@ -2802,9 +2804,7 @@ def test_attachments_list_surfaces_failed_rendition_count(
     _login(client)
     resp = client.get("/admin/sites/blog/attachments/")
     body = resp.data.decode()
-    # The failed-rendition surface moved from a standalone warning
-    # banner into the unified status panel as `Failed: <N>`.
-    assert "Failed: <strong>2</strong>" in body
+    assert "0 waiting to be made, 2 failed" in body
 
 
 def test_pictureify_runs_at_delivery_render_time(
@@ -2952,7 +2952,7 @@ def test_attachments_list_shows_rendition_status_panel(
     admin_app: Flask,
     db_session_factory: sessionmaker[Session],
 ) -> None:
-    """Status panel surfaces pending / done / failed counts."""
+    """The page reports the resized copies that are waiting or failed."""
     from bragi.core.models.attachment_rendition import AttachmentRendition
 
     with db_session_factory() as db:
@@ -3005,16 +3005,13 @@ def test_attachments_list_shows_rendition_status_panel(
     _login(client)
     resp = client.get("/admin/sites/blog/attachments/")
     body = resp.data.decode()
-    # Counts present.
-    assert "Pending: 1" in body or ">1<" in body  # tolerant of layout
-    assert "Done: 1" in body or ">1<" in body
-    assert "Failed: 1" in body or ">1<" in body
+    assert "1 waiting to be made, 1 failed" in body
     # Generate-missing form present.
     assert 'action="/admin/sites/blog/attachments/regenerate-missing"' in body
-    assert "Generate missing renditions" in body
+    assert "Make missing sizes" in body
     # Retry-failed form present (because failed > 0).
     assert 'action="/admin/sites/blog/attachments/retry-failed"' in body
-    assert "Retry failed" in body
+    assert "Retry failed sizes" in body
 
 
 def test_attachments_list_hides_retry_when_no_failures(
@@ -3027,7 +3024,7 @@ def test_attachments_list_hides_retry_when_no_failures(
     resp = client.get("/admin/sites/blog/attachments/")
     body = resp.data.decode()
     # Generate-missing still present even on a fresh site.
-    assert "Generate missing renditions" in body
+    assert "Make missing sizes" in body
     # No retry-failed button when there's nothing failed.
     assert "Retry failed" not in body
 
@@ -3160,16 +3157,15 @@ def test_post_retry_failed_resets_failed_rows_to_pending(
 def test_attachments_list_shows_regenerate_all_button(
     admin_app: Flask,
 ) -> None:
-    """The status panel includes a destructive "Regenerate all
-    renditions" button (always shown; the JS confirm guards a
-    misclick).
+    """The Image sizes menu has a destructive "Remake all sizes"
+    button (always shown; the JS confirm guards a misclick).
     """
     client = admin_app.test_client()
     _login(client)
     resp = client.get("/admin/sites/blog/attachments/")
     body = resp.data.decode()
     assert 'action="/admin/sites/blog/attachments/regenerate-all"' in body
-    assert "Regenerate all renditions" in body
+    assert "Remake all sizes" in body
     # JS confirm guard is present so a misclick doesn't fire the
     # destructive op.
     assert "confirm(" in body
@@ -3781,33 +3777,7 @@ def test_list_pagination_links_render_when_more_pages(
     assert "page=1" in body
 
 
-# --------------------------- htmx dispatch (T10) ---------------------------
-
-
-def test_list_attachments_htmx_returns_partial(
-    admin_app: Flask,
-    db_session_factory: sessionmaker[Session],
-    tmp_attachments_root: Path,
-) -> None:
-    """Cold load returns the full admin page; HX-Request returns the
-    list partial only (wrapped in #attachments-list-table)."""
-    client = admin_app.test_client()
-    _login(client)
-
-    cold = client.get("/admin/sites/blog/attachments/")
-    assert cold.status_code == 200
-    assert b'id="attachments-list-table"' in cold.data
-    # Full page includes the admin chrome from base.html.
-    assert b"<html" in cold.data
-
-    hx = client.get(
-        "/admin/sites/blog/attachments/",
-        headers={"HX-Request": "true"},
-    )
-    assert hx.status_code == 200
-    assert b'id="attachments-list-table"' in hx.data
-    # Partial does not include the page chrome.
-    assert b"<html" not in hx.data
+# --------------------------- deletion ---------------------------
 
 
 def _confirmed_delete(client, path, **kwargs):

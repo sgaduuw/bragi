@@ -27,10 +27,11 @@ from flask import (
     url_for,
 )
 from flask.typing import ResponseReturnValue
-from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy import ColumnElement, and_, or_, select, true
 
 from bragi.api import Crumb, set_breadcrumbs
 from bragi.core.db import SessionLocal
+from bragi.core.list_filters import Filters, filter_tabs
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.pagination import last_page, list_args, page_arg, search_arg
 from bragi.core.permissions import has_role, require_role, resolve_site_or_abort
@@ -127,8 +128,8 @@ def _validate(form: dict[str, object]) -> list[str]:
 
 _IMPORTED = Redirect.source.startswith("import:", autoescape=True)
 
-# Filters of the list: key -> (label, condition).
-_TABS: dict[str, tuple[str, ColumnElement[bool]]] = {
+_FILTERS: Filters = {
+    "": ("All", true()),
     "manual": ("Added by hand", Redirect.source == RedirectSource.MANUAL),
     # Slug changes and the like; plugins may add sources of their own.
     "automatic": ("Automatic", and_(Redirect.source != RedirectSource.MANUAL, ~_IMPORTED)),
@@ -153,26 +154,9 @@ def list_redirects(site_slug: str) -> ResponseReturnValue:
                     Redirect.note.contains(query, autoescape=True),
                 )
             )
-        counts = dict(
-            zip(
-                ["", *_TABS],
-                db.execute(
-                    select(
-                        func.count(),
-                        *(func.count().filter(condition) for _, condition in _TABS.values()),
-                    )
-                    .select_from(Redirect)
-                    .where(*found)
-                ).one(),
-                strict=True,
-            )
-        )
-        status = request.args.get("status", "")
-        if status in _TABS:
-            found.append(_TABS[status][1])
-        else:
-            status = ""
-        pages = last_page(counts[status], PAGE_SIZE)
+        tabs, status, total = filter_tabs(db, Redirect, found, _FILTERS)
+        found.append(_FILTERS[status][1])
+        pages = last_page(total, PAGE_SIZE)
         # Deleting the last redirect on the last page must not show an empty one.
         page = min(page_arg(), pages)
         rows = db.scalars(
@@ -185,13 +169,6 @@ def list_redirects(site_slug: str) -> ResponseReturnValue:
         # Everyone on the site may look; the other views refuse authors.
         is_editor = has_role("editor", site.id)
 
-    tabs = [("", "All", counts[""])]
-    # Hide empty filters, but never the one in use.
-    tabs += [
-        (key, label, counts[key])
-        for key, (label, _) in _TABS.items()
-        if counts[key] or key == status
-    ]
     return render_template(
         "admin/redirects_list.html",
         rows=rows,
