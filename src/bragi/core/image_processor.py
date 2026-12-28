@@ -45,13 +45,18 @@ _PILLOW_CONTENT_TYPES = frozenset(
 )
 
 
+_PILLOW_FORMATS = ("JPEG", "PNG", "GIF", "WEBP", "TIFF", "BMP", "AVIF")
+
+
 def _can_process(content_type: str) -> bool:
     return content_type.lower() in _PILLOW_CONTENT_TYPES
 
 
 def _probe(data: bytes) -> ImageMetadata | None:
     try:
-        with Image.open(io.BytesIO(data)) as img:
+        # Only the formats an upload may declare. Anything else Pillow can
+        # open would be stored with its metadata, as nothing removes it.
+        with Image.open(io.BytesIO(data), formats=_PILLOW_FORMATS) as img:
             # Apply EXIF orientation so width / height reflect the
             # visually-correct dimensions of the displayed image, not
             # the raw pixel buffer. Portrait phone shots ship raw
@@ -60,7 +65,7 @@ def _probe(data: bytes) -> ImageMetadata | None:
             # the rendition ladder picks the wrong target widths.
             oriented = ImageOps.exif_transpose(img) or img
             return ImageMetadata(width=oriented.width, height=oriented.height, format=img.format)
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+    except Exception as exc:  # noqa: BLE001 -- Pillow raises many kinds for broken files
         # Truncated upload, wrong content-type guess, or a format
         # Pillow can't decode. Return None so the upload still
         # lands; admin can fix the dimensions later.

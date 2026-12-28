@@ -62,6 +62,7 @@ from bragi.core.bulk_action import (
 from bragi.core.db import SessionLocal
 from bragi.core.editor_state import fingerprint, lock_editor_write
 from bragi.core.htmx import is_htmx
+from bragi.core.image_metadata import strip_metadata
 from bragi.core.list_filters import Filters, filter_tabs
 from bragi.core.media_usage import attachment_usage, media_usage_inputs
 from bragi.core.models.attachment import Attachment
@@ -451,6 +452,13 @@ def upload_attachment(site_slug: str) -> ResponseReturnValue:
         )
         return render_template("admin/attachments_new.html")
 
+    # Before the probe, so the recorded size is that of the stored file.
+    try:
+        data = strip_metadata(data)
+    except ValueError as exc:
+        flash(f"Upload rejected: {exc}.", "error")
+        return render_template("admin/attachments_new.html")
+
     # Image probe: ask the registered processor for dimensions.
     # For declared image/* types this is REQUIRED; magic-byte
     # mismatch (e.g. a `.html` renamed to `.png` uploaded with
@@ -501,6 +509,7 @@ def upload_attachment(site_slug: str) -> ResponseReturnValue:
             return redirect(url_for("attachment_admin.list_attachments"))
         new_id = result.attachment.id
         rendition_count = result.rendition_count
+        stored_size = result.attachment.size_bytes
         db.commit()
 
     audit(
@@ -510,7 +519,7 @@ def upload_attachment(site_slug: str) -> ResponseReturnValue:
         site_id=site_id,
         extra={
             "filename": filename,
-            "size_bytes": len(data),
+            "size_bytes": stored_size,
             "renditions": rendition_count,
         },
     )

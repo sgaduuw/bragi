@@ -244,18 +244,21 @@ def _resolve_feature_image(
         filename = _basename_from_url(url) or "ghost-feature-image"
     except Exception as exc:
         return None, f"feature image {url!r}: {exc}"
-    result = create_attachment_from_bytes(
-        db,
-        site_id=site.id,
-        site_slug=site.slug,
-        site_theme_slug=site.theme,
-        filename=filename,
-        content_type=content_type,
-        data=data,
-        external_source="ghost",
-        external_source_id=url,
-        alt_text=alt_text,
-    )
+    try:
+        result = create_attachment_from_bytes(
+            db,
+            site_id=site.id,
+            site_slug=site.slug,
+            site_theme_slug=site.theme,
+            filename=filename,
+            content_type=content_type,
+            data=data,
+            external_source="ghost",
+            external_source_id=url,
+            alt_text=alt_text,
+        )
+    except ValueError as exc:
+        return None, f"feature image {url!r}: {exc}"
     return result.attachment, None
 
 

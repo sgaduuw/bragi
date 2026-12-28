@@ -21,6 +21,7 @@ app = Flask(__name__)
         ("?page=abc", 1),  # non-int -> default, not a 500
         ("?page=", 1),  # empty -> default
         ("?page=2.5", 1),  # float string is not an int
+        ("?page=" + "9" * 25, 1_000_000_000),  # SQLite takes no offset this large
     ],
 )
 def test_page_arg(query: str, expected: int) -> None:

@@ -21,6 +21,7 @@ import pytest
 from bs4 import BeautifulSoup
 from flask import Flask
 from flask.testing import FlaskClient
+from PIL import Image
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -653,6 +654,61 @@ def test_upload_malformed_image_bytes_is_rejected(
     with db_session_factory() as db:
         rows = db.execute(select(Attachment)).scalars().all()
     assert rows == []
+
+
+def test_upload_records_the_size_of_the_image_as_stored(
+    admin_app: Flask, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Pillow obeys an orientation in XMP; it is gone from the stored file."""
+    out = io.BytesIO()
+    Image.new("RGB", (60, 40)).save(out, "JPEG", xmp=b'<x:xmpmeta tiff:Orientation="6"/>')
+    client = admin_app.test_client()
+    _login(client)
+    client.post(
+        "/admin/sites/blog/attachments/new",
+        data={
+            "file": (io.BytesIO(out.getvalue()), "photo.jpg"),
+            "_csrf_token": csrf_token(client, path="/admin/sites/blog/attachments/new"),
+        },
+        content_type="multipart/form-data",
+    )
+    with db_session_factory() as db:
+        row = db.execute(select(Attachment)).scalar_one()
+    assert (row.width, row.height) == (60, 40)
+
+
+@pytest.mark.parametrize("kind", ["other-format", "cannot-be-cleaned"])
+def test_upload_refuses_an_image_whose_metadata_it_cannot_remove(
+    admin_app: Flask,
+    db_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    data = _make_png()
+    if kind == "other-format":
+        out = io.BytesIO()
+        Image.new("RGB", (60, 40)).save(out, "JPEG2000", comment="secret-place")
+        data = out.getvalue()
+    else:
+
+        def refuse(data: bytes) -> bytes:
+            raise ValueError("image can't be read: test")
+
+        monkeypatch.setattr("bragi.contrib.attachments.admin.strip_metadata", refuse)
+    client = admin_app.test_client()
+    _login(client)
+    resp = client.post(
+        "/admin/sites/blog/attachments/new",
+        data={
+            "file": (io.BytesIO(data), "photo.png"),
+            "_csrf_token": csrf_token(client, path="/admin/sites/blog/attachments/new"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert resp.status_code == 200
+    assert "Upload rejected" in resp.get_data(as_text=True)
+    with db_session_factory() as db:
+        assert db.execute(select(Attachment)).first() is None
 
 
 def test_upload_rejects_svg_and_html_content_types(
@@ -3610,13 +3666,11 @@ def test_picker_passes_site_slug_to_template_context_for_plugin_tabs(
     resp = client.get("/admin/sites/blog/attachments/picker")
     assert resp.status_code == 200
     body = resp.data.decode()
-    # The Unsplash tab partial renders `data-site-slug="{{ site_slug }}"`
-    # on its panel; before the fix this came through as empty.
-    assert 'data-site-slug="blog"' in body
-    # The Unsplash search form's hx-get URL must include the site slug
-    # (not the broken `/admin/sites//unsplash/search`).
+    # Both URLs of the tab must include the site slug
+    # (not the broken `/admin/sites//unsplash/...`).
     assert "/admin/sites/blog/unsplash/search" in body
-    assert "/admin/sites//unsplash/search" not in body
+    assert "/admin/sites/blog/unsplash/select" in body
+    assert "/admin/sites//unsplash/" not in body
 
 
 # --------------------------- thumbnail column ---------------------------

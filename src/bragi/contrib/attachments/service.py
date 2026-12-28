@@ -2,9 +2,10 @@
 
 Both the operator-upload route (`attachments/admin.py`) and the
 Unsplash select handler (and any future external-image plugin) need
-the same three-step sequence:
+the same sequence:
 
-  1. Write bytes to content-addressed storage via `store_original`.
+  1. Strip the image's metadata (location, camera, thumbnails) and write
+     the result to content-addressed storage via `store_original`.
   2. Insert (or detect a duplicate via storage_key) an `Attachment` row
      with metadata and any external-source / credit columns.
   3. Enqueue pending rendition rows so the background worker can resize
@@ -30,6 +31,7 @@ from flask import current_app
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from bragi.core.image_metadata import strip_metadata
 from bragi.core.models.attachment import Attachment
 from bragi.core.models.attachment_rendition import AttachmentRendition
 from bragi.core.storage import store_original
@@ -79,7 +81,11 @@ def create_attachment_from_bytes(
 
     Returns an `AttachmentResult` with the Attachment ORM object, a
     `deduped` flag, and the number of rendition rows created.
+
+    Raises ValueError when `data` is an image that can't be read.
     """
+    # The original is public, so its metadata must never reach storage.
+    data = strip_metadata(data)
     storage_key, size = store_original(site_slug, content_type=content_type, data=data)
 
     existing = db.execute(

@@ -148,6 +148,39 @@ def published_page_at(db: Session, site_id: int, slugs: list[str]) -> Page | Non
     return page
 
 
+def served_page_ids(db: Session, site: Site) -> set[int]:
+    """Ids of the pages visitors can open, as `published_page_at` decides it.
+
+    For lists of pages: one query for the whole site, instead of one per
+    level per page. Does not know about addresses another route answers
+    first, such as a page "2" below a page "page".
+    """
+    below: dict[int | None, list[tuple[int, str]]] = {}
+    published = db.execute(
+        select(Page.id, Page.parent_id, Page.slug)
+        .where(Page.site_id == site.id, Page.status == PageStatus.PUBLISHED)
+        .order_by(Page.id)
+    ).all()
+    for page_id, parent_id, slug in published:
+        below.setdefault(parent_id, []).append((page_id, slug))
+    served: set[int] = set()
+    parents: list[int | None] = [None]
+    for parent in parents:
+        taken: set[str] = set()
+        for page_id, slug in below.get(parent, []):
+            # The oldest page wins an address. A slug with a slash never
+            # matches: delivery splits the address there.
+            if slug in taken or "/" in slug:
+                continue
+            taken.add(slug)
+            served.add(page_id)
+            parents.append(page_id)
+    # The home page is served at "/" whatever its parents are.
+    if any(row.id == site.home_page_id for row in published):
+        served.add(site.home_page_id)  # type: ignore[arg-type]
+    return served
+
+
 def author_profile_page_for(db: Session, site: Site, author_id: int) -> tuple[Page, str] | None:
     """The author's profile page on `site` and its public path, or None.
 

@@ -6,9 +6,12 @@ from typing import Any
 
 from flask import request
 
+# SQLite refuses offsets above 64 bits; no list has this many pages.
+_MAX_PAGE = 1_000_000_000
+
 
 def page_arg(default: int = 1) -> int:
-    """Return the `?page=` query arg as an int clamped to >= 1.
+    """Return the `?page=` query arg as an int from 1 up to `_MAX_PAGE`.
 
     Missing or non-integer input falls back to `default` (also clamped
     to >= 1). This is the graceful-degradation shape shared by the admin
@@ -20,7 +23,7 @@ def page_arg(default: int = 1) -> int:
     that view 404s instead and keeps its own parse.
     """
     try:
-        return max(1, int(request.args.get("page", "")))
+        return min(max(1, int(request.args.get("page", ""))), _MAX_PAGE)
     except ValueError:
         return max(1, default)
 

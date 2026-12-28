@@ -16,18 +16,15 @@
       if (!card) return;
       e.preventDefault();
 
-      var siteSlug = panel.dataset.siteSlug;
       var photoId = card.dataset.photoId;
       card.disabled = true;
       card.style.opacity = "0.5";
 
       var formData = new FormData();
       formData.append("photo_id", photoId);
-      // Include the session CSRF token so the CSRF guard passes.
-      var csrfMeta = document.querySelector('meta[name="csrf-token"]');
-      if (csrfMeta) formData.append("_csrf_token", csrfMeta.content);
+      formData.append("_csrf_token", panel.dataset.csrfToken);
 
-      fetch("/admin/sites/" + siteSlug + "/unsplash/select", {
+      fetch(panel.dataset.selectUrl, {
         method: "POST",
         body: formData,
       })

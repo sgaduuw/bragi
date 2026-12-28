@@ -30,6 +30,7 @@ from sqlalchemy import select as sa_select
 from bragi.contrib.attachments.service import create_attachment_from_bytes
 from bragi.contrib.unsplash.client import UnsplashClient
 from bragi.core.db import SessionLocal
+from bragi.core.image_metadata import strip_metadata
 from bragi.core.models.attachment import Attachment
 from bragi.core.pagination import page_arg
 from bragi.core.permissions import require_role, resolve_site_or_abort
@@ -156,7 +157,8 @@ def select(site_slug: str) -> ResponseReturnValue:
     client = _build_client(settings)
     try:
         photo = client.get_photo(photo_id)
-        data = client.get_photo_full_bytes(photo)
+        # Refuses a broken download here rather than while storing it.
+        data = strip_metadata(client.get_photo_full_bytes(photo))
     except Exception as exc:
         abort(502, description=f"Unsplash fetch failed: {exc}")
 

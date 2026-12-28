@@ -166,8 +166,8 @@ posts without a time need a time entered, or cancellation to Draft.
   Card meta on every post and page (with a per-post / per-page
   attachment override and a per-site default OG image), so
   social shares render rich previews. Per-site `sitemap.xml`,
-  tag and archive pages included (without noindex content or content whose canonical URL points
-  elsewhere), `robots.txt`, `security.txt`. Atom 1.0 feeds at `/feed.xml`
+  tag and archive pages included (without noindex content, content whose canonical URL points
+  elsewhere, and pages below a draft page), `robots.txt`, `security.txt`. Atom 1.0 feeds at `/feed.xml`
   (whole site, newest 50 by default; the per-site `feed_entry_limit`
   setting changes that, 0 for all) and
   `<post_index>/<tag_segment>/<slug>/feed.xml` (per tag).
@@ -195,7 +195,9 @@ posts without a time need a time entered, or cancellation to Draft.
   delete enqueue a debounced ping so participating search engines
   (Bing, Yandex, Seznam, Naver, ...) hear about the change. Content that
   is noindex or canonical elsewhere is skipped, apart from a ping when
-  it starts or stops being so, or is unpublished or made Unlisted. Saves
+  it starts or stops being so, or is unpublished or made Unlisted.
+  Publishing or editing a page below a draft sends no ping; publishing
+  its parent pings for both. Saves
   that skip the redirect send no update ping. The POST
   is off the request path: the lifecycle hook records the URL and the
   `bragi-tasks` worker (`bragi indexnow send-pending`) sends it once
@@ -334,6 +336,28 @@ with a plan-then-apply browser flow (upload → review → apply or
 cancel) that mirrors LinkedIn's. The CLI invocations above
 continue to work; the admin route is an alternative surface for
 operators who prefer the browser. Hugo and WordPress are CLI-only.
+
+## Image metadata
+
+Bragi serves the original of an uploaded image to anyone, so it removes
+the metadata first: location, camera details, XMP, IPTC, comments, and the
+thumbnails and extra pictures that phones add. This also drops the HDR
+layer of some phone photos. The colour profile and the orientation stay.
+The picture itself does not change, except that a TIFF with 16-bit colour
+becomes 8-bit. GIF, BMP and PDF files are stored as they are.
+
+Images stored before version 1.56.1 are cleaned with a command:
+
+```sh
+bragi media strip-metadata --dry-run
+bragi media strip-metadata
+```
+
+It covers every site unless you pass `--site <slug>`. Addresses stay the
+same, so content needs no changes, but browsers and CDNs keep attachments
+for a year: purge the addresses it prints from your CDN. Backups made
+earlier still contain the metadata. Uploading the same photo again gives it a
+second entry in the Media library.
 
 ## Export (portability)
 

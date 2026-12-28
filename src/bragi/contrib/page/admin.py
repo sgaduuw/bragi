@@ -754,35 +754,9 @@ def _in_tree_order(pages: Sequence[Page]) -> list[tuple[Page, int]]:
     return rows
 
 
-def _reachable_ids(site: Site, tree: list[tuple[Page, int]]) -> set[int]:
-    """Ids of the pages visitors can open, as `published_page_at` decides it.
-
-    Works on the loaded tree, so a long list does not need queries per page.
-    Does not know about addresses another route answers first, such as a page
-    "2" below a page "page".
-    """
-    oldest_root: dict[str, int] = {}
-    for page, _ in tree:
-        if page.parent_id is None and page.status == PageStatus.PUBLISHED:
-            oldest_root[page.slug] = min(page.id, oldest_root.get(page.slug, page.id))
-    reachable: set[int] = set()
-    for page, _ in tree:
-        # A slug with a slash never matches: delivery splits the address there.
-        if page.status != PageStatus.PUBLISHED or "/" in page.slug:
-            continue
-        if page.parent_id in reachable or oldest_root.get(page.slug) == page.id:
-            reachable.add(page.id)
-    # The home page is served at "/" whatever its parents are.
-    return reachable | {
-        page.id
-        for page, _ in tree
-        if page.id == site.home_page_id and page.status == PageStatus.PUBLISHED
-    }
-
-
 @bp.route("/", methods=["GET"])
 def list_pages(site_slug: str) -> ResponseReturnValue:
-    from bragi.core.url import page_path_preview
+    from bragi.core.url import page_path_preview, served_page_ids
 
     set_breadcrumbs(Crumb("Pages", None))
     query = search_arg()
@@ -790,8 +764,8 @@ def list_pages(site_slug: str) -> ResponseReturnValue:
         site = resolve_site_or_abort(db, site_slug)
         # Authors see and add pages, but only editors can change them.
         is_editor = has_role("editor", site.id)
-        # All of them, whatever the filter: the tree, the paths and what is
-        # reachable follow from the parents. Held in `tree`, so looking up
+        # All of them, whatever the filter: the tree and the paths follow
+        # from the parents. Held in `tree`, so looking up
         # a parent for a path needs no query.
         tree = _in_tree_order(
             db.scalars(select(Page).where(Page.site_id == site.id).order_by(Page.id)).all()
@@ -840,7 +814,7 @@ def list_pages(site_slug: str) -> ResponseReturnValue:
         public_urls = (
             {
                 page_id: origin + quote(paths[page_id])
-                for page_id in _reachable_ids(site, tree) & {*paths}
+                for page_id in served_page_ids(db, site) & {*paths}
             }
             if origin and site.active
             else {}

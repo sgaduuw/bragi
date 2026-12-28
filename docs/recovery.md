@@ -268,7 +268,10 @@ before deciding to replace the current deployment.
 3. Upload those exact bytes to the same site's Media library. Bragi derives
    the original public URL from those bytes, so the original URL returns
    without editing Markdown. Re-saving or re-encoding an image changes its
-   hash and does not repair the old URL.
+   hash and does not repair the old URL. This does not work for an image that
+   `bragi media strip-metadata` cleaned, or whose backup is from before that:
+   its hash no longer matches its URL, or changes on upload. Use full backup
+   recovery for those.
 4. Restore alt text, credits and featured-image/site-default selections from
    the backup as needed. Uploading the bytes does not restore this metadata
    or the cleared selections automatically.
@@ -278,6 +281,12 @@ before deciding to replace the current deployment.
    backup recovery when those exact URLs must be preserved. Copying files
    alone is insufficient because delivery also needs their database records.
 6. Run the check below and inspect the affected public pages and social cards.
+
+### Remove image metadata after restoring an older backup
+
+A backup made before the images were cleaned brings their location data back.
+Run `bragi media strip-metadata` before the restored site goes public; see
+[Image metadata](content.md#image-metadata).
 
 ### Check references after recovery or import
 

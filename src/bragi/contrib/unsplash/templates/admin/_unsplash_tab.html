@@ -46,7 +46,9 @@
     flex: 0 0 auto;
   }
 </style>
-<div class="unsplash-panel" data-site-slug="{{ site_slug }}">
+<div class="unsplash-panel"
+     data-select-url="{{ url_for('unsplash_admin.select', site_slug=site_slug) }}"
+     data-csrf-token="{{ csrf_token() }}">
   <form class="unsplash-search"
         hx-get="{{ url_for('unsplash_admin.search', site_slug=site_slug) }}"
         hx-trigger="submit, keyup changed delay:400ms from:input[name=q]"
