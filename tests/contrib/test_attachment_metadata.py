@@ -308,7 +308,7 @@ def test_uploading_the_same_photo_again_reuses_a_flat_original(
 def test_a_flat_original_gets_renditions(uploads: Path) -> None:
     key = "ab" + "2" * 62
     original = _store(uploads, "blog", f"ab/{key}", b"photo")
-    storage.remove_rendition("blog", key, width=20, format_slug="webp")
+    storage.remove("blog", f"{key}/20/webp")
     for width in (20, 40):
         storage.store_rendition("blog", key, width=width, format_slug="webp", data=b"small")
         assert storage.read_bytes("blog", f"{key}/{width}/webp") == b"small"

@@ -158,12 +158,6 @@ def store_rendition(
     path.write_bytes(data)
 
 
-def remove_rendition(folder: str, sha: str, *, width: int, format_slug: str) -> None:
-    """Delete a rendition's on-disk file. Idempotent."""
-    path = _rendition_path(folder, sha, width, format_slug)
-    path.unlink(missing_ok=True)
-
-
 def store_original(folder: str, *, content_type: str | None, data: bytes) -> tuple[str, int]:
     """Write an upload to the new layout: `<sha>/original.<ext>`.
 

@@ -370,8 +370,12 @@ def test_deleted_media_recovery_preserves_public_urls(tmp_path: Path) -> None:
             "app = create_admin_app(); "
             "ctx = app.app_context(); ctx.push(); "
             "db = SessionLocal(); "
-            "_delete_one_attachment(db, db.scalar(select(Site)), db.scalar(select(Attachment))); "
-            "db.commit(); db.close()",
+            "from bragi.core.storage_refs import remove_unused_files; "
+            "site = db.scalar(select(Site)); "
+            "item = _delete_one_attachment(db, site, db.scalar(select(Attachment))).item; "
+            "db.commit(); "
+            "remove_unused_files(db, site.id, site.upload_folder, item.extras['files']); "
+            "db.close()",
         ]
     )
     with sqlite3.connect(source / "bragi.db") as db:

@@ -38,7 +38,7 @@ from bragi.core.models.site import Site
 from bragi.core.pagination import list_args, search_arg
 from bragi.core.permissions import has_role, require_role, resolve_site_or_abort
 from bragi.core.storage import resolve as resolve_storage
-from bragi.core.storage_refs import storage_key_in_use
+from bragi.core.storage_refs import lock_site_files, remove_unused_files
 from bragi.settings import settings
 
 bp = Blueprint(
@@ -147,6 +147,7 @@ def new_dataset(site_slug: str) -> ResponseReturnValue:
         if existing is not None:
             return _again(f"A dataset with slug {slug!r} already exists.")
         backend = resolve_storage(current_app)
+        lock_site_files(db, site_id)
         storage_key, size = backend.store(folder, data)
         row = Dataset(
             site_id=site_id,
@@ -243,18 +244,18 @@ def reupload(site_slug: str, dataset_slug: str) -> ResponseReturnValue:
             flash(error, "error")
             return redirect(url_for("dataset_admin.detail", dataset_slug=dataset_slug))
 
+        lock_site_files(db, site.id)
+        db.refresh(row)  # Another upload may have replaced the file.
         backend = resolve_storage(current_app)
         old_key = row.storage_key
         new_key, size = backend.store(site.upload_folder, data)
         row.storage_key = new_key
         row.size_bytes = size
         row.content_sha = hashlib.sha256(data).hexdigest()
-        db.flush()
-        if old_key != new_key and not storage_key_in_use(db, site.id, old_key):
-            backend.remove(site.upload_folder, old_key)
         site_id = site.id
         row_id = row.id
         db.commit()
+        remove_unused_files(db, site_id, site.upload_folder, [old_key])
 
     stats = rerender_for_dataset(site_id, dataset_slug)
     audit(
@@ -288,11 +289,8 @@ def delete(site_slug: str, dataset_slug: str) -> ResponseReturnValue:
         # The FK `ondelete=CASCADE` (set on every connection via
         # PRAGMA foreign_keys=ON) handles the DatasetQuery child rows.
         db.delete(row)
-        db.flush()
-        if not storage_key_in_use(db, site_id, key):
-            backend = resolve_storage(current_app)
-            backend.remove(site.upload_folder, key)
         db.commit()
+        remove_unused_files(db, site_id, site.upload_folder, [key])
 
     # Referencing content now bakes the error card on rerender,
     # immediately rather than on next save (spec: delete path).
