@@ -546,6 +546,9 @@ class StorageBackendSpec:
     S3 / R2 / GCS backend ships as a plugin that returns its own
     spec from `register_storage_backend`.
 
+    `folder` is `Site.upload_folder`: unique per site, and the same
+    for as long as the site exists.
+
     `store` is idempotent: the same bytes produce the same key
     and the second call short-circuits. `remove` is also
     idempotent (missing key is fine); the caller is responsible
@@ -554,11 +557,11 @@ class StorageBackendSpec:
 
     name: str  # 'local', 's3', 'r2'
     store: Callable[[str, bytes], tuple[str, int]]
-    # (site_slug, data) -> (storage_key, size_bytes)
+    # (folder, data) -> (storage_key, size_bytes)
     read: Callable[[str, str], bytes]
-    # (site_slug, storage_key) -> bytes; FileNotFoundError on miss
+    # (folder, storage_key) -> bytes; FileNotFoundError on miss
     remove: Callable[[str, str], None]
-    # (site_slug, storage_key) -> None; missing key is a no-op
+    # (folder, storage_key) -> None; missing key is a no-op
 
 
 @dataclass

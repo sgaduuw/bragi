@@ -2091,11 +2091,11 @@ def test_storage_writes_rendition_under_nested_path(tmp_attachments_root: Path) 
 
 
 def test_storage_reads_rendition_back(tmp_attachments_root: Path) -> None:
-    from bragi.core.storage import read_rendition, store_rendition
+    from bragi.core.storage import read_bytes, store_rendition
 
     sha = "a" * 64
     store_rendition("blog", sha, width=800, format_slug="avif", data=b"AVIFstub")
-    assert read_rendition("blog", sha, width=800, format_slug="avif") == b"AVIFstub"
+    assert read_bytes("blog", f"{sha}/800/avif") == b"AVIFstub"
 
 
 def test_storage_writes_original_under_nested_path(tmp_attachments_root: Path) -> None:

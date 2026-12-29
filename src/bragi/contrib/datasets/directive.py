@@ -182,8 +182,10 @@ def _render_bragi_dataset(tokens: list[Any], idx: int, _options: Any, env: dict[
             # resolved against site_id, but the Site row could in
             # principle vanish between the two reads. Bake an error
             # card rather than let NoResultFound escape the renderer.
-            site_slug = db.execute(select(Site.slug).where(Site.id == site_id)).scalar_one_or_none()
-            if site_slug is None:
+            folder = db.execute(
+                select(Site.upload_folder).where(Site.id == site_id)
+            ).scalar_one_or_none()
+            if folder is None:
                 return render_error(
                     "site row vanished during render", slug=slug, query=query_name, fmt=fmt
                 )
@@ -218,7 +220,7 @@ def _render_bragi_dataset(tokens: list[Any], idx: int, _options: Any, env: dict[
                 )
 
             try:
-                result = run_dataset_query(site_slug, dataset, sql)
+                result = run_dataset_query(folder, dataset, sql)
             except DatasetError as exc:
                 return render_error(str(exc), slug=slug, query=query_name, fmt=fmt)
     except SQLAlchemyError as exc:

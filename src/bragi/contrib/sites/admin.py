@@ -335,7 +335,7 @@ def _sync_renditions_for_theme(
                         width_int = 0
                     if width_int:
                         remove_rendition(
-                            site.slug,
+                            site.upload_folder,
                             attachment.storage_key,
                             width=width_int,
                             format_slug=row.format,

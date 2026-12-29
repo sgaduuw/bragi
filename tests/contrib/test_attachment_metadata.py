@@ -22,7 +22,10 @@ from bragi.apps.delivery import create_delivery_app
 from bragi.contrib.attachments import cli as attachments_cli
 from bragi.contrib.attachments.cli import media_group
 from bragi.contrib.attachments.service import create_attachment_from_bytes
+from bragi.contrib.datasets.engine import local_path_for
 from bragi.contrib.import_ghost import importer as ghost_importer
+from bragi.core import storage
+from bragi.core.image_metadata import strip_metadata
 from bragi.core.models.attachment import Attachment
 from bragi.core.models.attachment_rendition import AttachmentRendition
 from bragi.core.models.site import Site
@@ -62,7 +65,6 @@ def test_a_new_image_is_served_without_its_location(db_session: Session, site: S
         row = create_attachment_from_bytes(
             db_session,
             site_id=site.id,
-            site_slug="blog",
             site_theme_slug=None,
             filename="photo.jpg",
             content_type="image/jpeg",
@@ -234,3 +236,99 @@ def test_site_option_leaves_other_sites_alone(
     assert SECRET not in mine.read_bytes()
     assert SECRET in theirs.read_bytes()
     assert _run("--site", "nope").exit_code == 1
+
+
+def test_rerun_after_an_interruption_records_the_size(
+    db_session: Session, site: Site, uploads: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = "ab" + "1" * 62
+    photo = _photo()
+    path = _store(uploads, "blog", f"ab/{key}/original.jpg", photo)
+    small = _store(uploads, "blog", f"ab/{key}/20/webp", _photo("WEBP"))
+    row = _add(db_session, site, key, len(photo))
+    db_session.flush()
+    rendition = AttachmentRendition(
+        attachment_id=row.id,
+        size_label="20w",
+        format="webp",
+        content_type="image/webp",
+        status="done",
+        storage_key=f"{key}/20/webp",
+        bytes_size=small.stat().st_size,
+    )
+    db_session.add(rendition)
+    db_session.commit()
+    write = attachments_cli.write_atomic
+
+    def interrupted(target: Path, data: bytes) -> None:
+        write(target, data)
+        raise OSError("killed")
+
+    monkeypatch.setattr(attachments_cli, "write_atomic", interrupted)
+    _run()
+    _run()
+    monkeypatch.setattr(attachments_cli, "write_atomic", write)
+    db_session.expire_all()
+    assert row.size_bytes != path.stat().st_size
+
+    assert _run("--dry-run").exit_code == 0
+    db_session.expire_all()
+    assert row.size_bytes != path.stat().st_size
+
+    assert _run().exit_code == 0
+    db_session.expire_all()
+    assert row.size_bytes == path.stat().st_size
+    assert rendition.bytes_size == small.stat().st_size
+
+
+# ---------------------- originals in the old flat layout ----------------------
+
+
+def test_uploading_the_same_photo_again_reuses_a_flat_original(
+    db_session: Session, site: Site, uploads: Path
+) -> None:
+    data = strip_metadata(_photo())
+    key = hashlib.sha256(data).hexdigest()
+    path = _store(uploads, "blog", f"{key[:2]}/{key}", data)
+    _add(db_session, site, key, len(data))
+    db_session.commit()
+    with create_delivery_app().app_context():
+        result = create_attachment_from_bytes(
+            db_session,
+            site_id=site.id,
+            site_theme_slug=None,
+            filename="again.jpg",
+            content_type="image/jpeg",
+            data=data,
+        )
+    assert result.deduped
+    assert path.read_bytes() == data
+
+
+def test_a_flat_original_gets_renditions(uploads: Path) -> None:
+    key = "ab" + "2" * 62
+    original = _store(uploads, "blog", f"ab/{key}", b"photo")
+    storage.remove_rendition("blog", key, width=20, format_slug="webp")
+    for width in (20, 40):
+        storage.store_rendition("blog", key, width=width, format_slug="webp", data=b"small")
+        assert storage.read_bytes("blog", f"{key}/{width}/webp") == b"small"
+    assert original.read_bytes() == b"photo"
+    keys = {key, f"{key}/20/webp", f"{key}/40/webp"}
+    assert {k for k, _ in storage.site_files("blog")} == keys
+    for k in sorted(keys):  # The original first: its renditions must still be found.
+        storage.remove("blog", k)
+    assert storage.site_files("blog") == []
+
+
+def test_a_dataset_opens_when_a_media_file_has_the_same_bytes(uploads: Path) -> None:
+    """Media are stored in a folder per file, datasets as a flat file."""
+    key, _ = storage.store_original("blog", content_type="text/csv", data=b"a,b\n1,2\n")
+    assert storage.store_bytes("blog", b"a,b\n1,2\n")[0] == key
+    assert local_path_for("blog", key).read_bytes() == b"a,b\n1,2\n"
+
+
+def test_a_dataset_can_be_stored_after_the_same_media_file_was_deleted(uploads: Path) -> None:
+    key, _ = storage.store_original("blog", content_type="text/plain", data=b"a,b\n1,2\n")
+    storage.remove("blog", key)
+    storage.store_bytes("blog", b"a,b\n1,2\n")
+    assert local_path_for("blog", key).read_bytes() == b"a,b\n1,2\n"
