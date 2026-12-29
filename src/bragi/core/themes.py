@@ -5,7 +5,7 @@ The delivery app wraps its existing loader chain with
 active site's theme slug (`g.site.theme`, or `"default"` when
 NULL) through the registry and tries the theme's
 `template_loader` first. Misses fall through to the fallback
-chain (plugin templates, then `bragi/templates/`), so a theme
+chain (`bragi/templates/`, then plugin templates), so a theme
 that overrides only one or two templates still picks up
 everything else.
 
@@ -30,8 +30,8 @@ this loader. The compose-time `delivery_app` factory pairs
 this loader with `app.jinja_env.auto_reload = True` so Jinja
 honours the `uptodate` callable each `get_source` returns;
 this loader's `uptodate` then forces a reload whenever the
-active site's effective theme slug differs from the one that
-produced the cached source. Without that pairing, switching
+active site's effective theme has a different source for the
+template than the cached one. Without that pairing, switching
 themes in the admin appears to do nothing.
 """
 
@@ -128,50 +128,34 @@ class ThemeAwareLoader(jinja2.BaseLoader):
             return None
         return cast(jinja2.BaseLoader, spec.template_loader)
 
-    def _wrap_uptodate(
-        self,
-        loaded_slug: str | None,
-        inner: Callable[[], bool] | None,
-    ) -> Callable[[], bool]:
-        """Compose Jinja `uptodate` callable with a theme-change check.
-
-        Returns False (force reload) whenever the request's active
-        theme differs from the one that loaded the cached source.
-        Otherwise defers to whatever the underlying loader returned
-        (e.g. PackageLoader checks the file mtime), or True if the
-        underlying loader didn't supply one.
-        """
-
-        def uptodate() -> bool:
-            if self._active_theme_slug() != loaded_slug:
-                return False
-            if inner is None:
-                return True
-            return inner()
-
-        return uptodate
+    def _resolve(
+        self, environment: jinja2.Environment, template: str
+    ) -> tuple[str, str | None, Callable[[], bool] | None]:
+        theme_loader = self._theme_loader()
+        if theme_loader is not None:
+            try:
+                return theme_loader.get_source(environment, template)
+            except jinja2.TemplateNotFound:
+                pass
+        return self.fallback.get_source(environment, template)
 
     def get_source(
         self, environment: jinja2.Environment, template: str
     ) -> tuple[str, str | None, Any]:
-        active_slug = self._active_theme_slug()
-        theme_loader = self._theme_loader()
-        if theme_loader is not None:
-            try:
-                source, filename, inner = theme_loader.get_source(environment, template)
-            except jinja2.TemplateNotFound:
-                pass
-            else:
-                return source, filename, self._wrap_uptodate(active_slug, inner)
-        source, filename, inner = self.fallback.get_source(environment, template)
-        # The fallback path also needs a theme-aware uptodate:
-        # the first request that exercises the fallback (no theme
-        # registered, or template not in the theme) caches the
-        # compile under the active slug. A later theme registration
-        # or a per-site theme that DOES override the template must
-        # invalidate that cache entry, not return the fallback
-        # forever.
-        return source, filename, self._wrap_uptodate(active_slug, inner)
+        loaded_slug = self._active_theme_slug()
+        source, filename, inner = self._resolve(environment, template)
+
+        def uptodate() -> bool:
+            if self._active_theme_slug() != loaded_slug:
+                # Most templates are the same in every theme: compile again
+                # only if this theme's differs. Reading it is much cheaper.
+                try:
+                    return self._resolve(environment, template)[0] == source
+                except jinja2.TemplateNotFound:
+                    return False
+            return inner is None or inner()
+
+        return source, filename, uptodate
 
     def list_templates(self) -> list[str]:
         # The list is used by Jinja's autoescape / introspection

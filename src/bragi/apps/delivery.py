@@ -92,10 +92,10 @@ def create_delivery_app() -> Flask:
     # different theme return the cached compile and never consult
     # `ThemeAwareLoader`. `auto_reload=True` makes Jinja invoke the
     # `uptodate` callable on every render; `ThemeAwareLoader`
-    # returns one that fails whenever the active theme differs
-    # from the one that loaded the cached source. The cache still
-    # functions for same-theme repeats (uptodate returns True, no
-    # reparse); only the cross-theme case invalidates. Without
+    # returns one that fails whenever the active theme has a
+    # different source for the template. The cache still functions
+    # for same-theme repeats and for templates that the themes
+    # share (uptodate returns True, no reparse). Without
     # this pair switching themes in the admin appears to do
     # nothing.
     app.jinja_env.auto_reload = True

@@ -348,6 +348,60 @@ def test_theme_override_of_a_plugin_template_survives_another_themes_request(
     ]
 
 
+def test_theme_switch_keeps_plugin_templates_no_theme_overrides(
+    db_session: Session,
+    patched_session_locals: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Alternating between themes compiles only the templates that differ."""
+    from bragi.core.models.page import Page, PageStatus
+
+    owner = make_test_user(db_session)
+    for slug, theme in (("a", "default"), ("b", "serif")):
+        site = Site(
+            slug=slug,
+            hostname=f"{slug}.test",
+            title=slug,
+            canonical_url=f"https://{slug}.test",
+            active=True,
+            theme=theme,
+            owner_user_id=owner.id,
+        )
+        db_session.add(site)
+        db_session.flush()
+        db_session.add(
+            Page(
+                site_id=site.id,
+                slug="p",
+                title="p",
+                status=PageStatus.PUBLISHED,
+                author_id=owner.id,
+            )
+        )
+    db_session.commit()
+    app = create_delivery_app()
+    client = app.test_client()
+
+    def get(slug):
+        assert client.get("/p/", headers={"Host": f"{slug}.test"}).status_code == 200
+
+    get("a")
+    get("b")
+    compiled = []
+    real = app.jinja_env.compile
+
+    def spy(source, name=None, *args, **kwargs):
+        compiled.append(name)
+        return real(source, name, *args, **kwargs)
+
+    monkeypatch.setattr(app.jinja_env, "compile", spy)
+    get("a")
+    get("b")
+    # Precondition: the switch happened, base.html differs per theme.
+    assert "delivery/base.html" in compiled
+    assert sorted(set(compiled) - {"delivery/base.html"}) == []
+
+
 def test_theme_loader_outside_request_context_is_safe() -> None:
     """`ThemeAwareLoader` must not raise when there's no Flask context.
     Tests that import the loader directly (e.g. unit tests) shouldn't
