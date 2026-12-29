@@ -2123,11 +2123,11 @@ def test_storage_read_bytes_finds_original_under_sha_dir(
 
 
 def test_storage_remove_drops_rendition_file(tmp_attachments_root: Path) -> None:
-    from bragi.core.storage import remove_rendition, store_rendition
+    from bragi.core.storage import remove, store_rendition
 
     sha = "c" * 64
     store_rendition("blog", sha, width=320, format_slug="webp", data=b"WEBPbytes")
-    remove_rendition("blog", sha, width=320, format_slug="webp")
+    remove("blog", f"{sha}/320/webp")
     expected = tmp_attachments_root / "blog" / "cc" / sha / "320" / "webp"
     assert not expected.exists()
 

@@ -103,8 +103,7 @@ class UnsplashClient:
 
     def trigger_download_ping(self, photo: UnsplashPhoto) -> None:
         """Fire the API-required download tracker. Errors logged but
-        not raised; the user-facing flow has already committed by the
-        time this runs."""
+        not raised: a failed ping must not lose the photo."""
         try:
             resp = safe_get(photo.links.download_location, headers=self._auth_headers())
             resp.raise_for_status()

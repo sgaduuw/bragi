@@ -25,6 +25,7 @@ from sqlalchemy import or_ as sa_or
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from bragi.api import ImageMetadata
 from bragi.core.db import SessionLocal
 from bragi.core.image_metadata import strip_metadata
 from bragi.core.image_processor import resize_and_encode
@@ -35,6 +36,7 @@ from bragi.core.models.site import Site
 from bragi.core.storage import read_bytes as storage_read_bytes
 from bragi.core.storage import resolve as resolve_storage
 from bragi.core.storage import site_files, store_rendition, write_atomic
+from bragi.core.storage_refs import lock_site_files
 from bragi.core.themes import rendition_target_content_type, resolved_widths
 from bragi.core.time import naive_utcnow
 from bragi.settings import settings
@@ -98,8 +100,10 @@ def reindex(site_slug: str | None, dry_run: bool) -> None:
             ).scalars()
         }
 
-        attachments = list(db.execute(query).scalars())
-        for att in attachments:
+        for att_id in db.scalars(query.with_only_columns(Attachment.id)).all():
+            att = db.get(Attachment, att_id)
+            if att is None:
+                continue  # deleted in the admin since the listing
             counts["scanned"] += 1
             site = sites_by_id.get(att.site_id)
             if site is None:
@@ -125,6 +129,7 @@ def reindex(site_slug: str | None, dry_run: bool) -> None:
             # storage, so a missing source file isn't fatal during
             # planning.
             data: bytes | None = None
+            made: list[tuple[int, bytes, ImageMetadata]] = []
             for target_width in missing:
                 if dry_run:
                     click.echo(f"would add: {site.slug}/{att.filename} -> {target_width}w")
@@ -144,10 +149,33 @@ def reindex(site_slug: str | None, dry_run: bool) -> None:
                 if resized_meta is None:
                     counts["skipped_decode_failed"] += 1
                     continue
+                made.append((target_width, resized, resized_meta))
+
+            # Lock only now: resizing is slow.
+            if made:
+                lock_site_files(db, site.id)
+                # Compare the file too: SQLite reuses the id of a deleted image.
+                key = db.scalar(
+                    select(Attachment.storage_key).where(
+                        Attachment.id == att_id, Attachment.site_id == site.id
+                    )
+                )
+                if key != att.storage_key:
+                    db.rollback()
+                    continue
+                queued = set(
+                    db.scalars(
+                        select(AttachmentRendition.size_label).where(
+                            AttachmentRendition.attachment_id == att_id
+                        )
+                    )
+                )
+                made = [item for item in made if f"{item[0]}w" not in queued]
+            for target_width, resized, resized_meta in made:
                 resized_key, resized_size = backend.store(site.upload_folder, resized)
                 db.add(
                     AttachmentRendition(
-                        attachment_id=att.id,
+                        attachment_id=att_id,
                         size_label=f"{target_width}w",
                         # Backfill CLI still produces a single
                         # format per row; the worker-driven
@@ -162,11 +190,9 @@ def reindex(site_slug: str | None, dry_run: bool) -> None:
                     )
                 )
                 counts["added"] += 1
+            db.commit()
 
             counts["skipped_existing"] += len(existing_labels)
-
-        if not dry_run:
-            db.commit()
 
     label = "Dry run" if dry_run else "Reindex"
     click.echo(f"{label} complete:")

@@ -68,8 +68,7 @@ from bragi.core.models.attachment_rendition import AttachmentRendition
 from bragi.core.models.site import Site
 from bragi.core.pagination import last_page, list_args, page_arg, search_arg
 from bragi.core.permissions import has_role, require_role, resolve_site_or_abort
-from bragi.core.storage import resolve as resolve_storage
-from bragi.core.storage_refs import storage_key_in_use
+from bragi.core.storage_refs import remove_unused_files
 from bragi.settings import settings
 
 # Allowlist of MIME types accepted at upload time. Anything not
@@ -629,13 +628,9 @@ def _parse_focal(raw: str | None) -> float | None:
 def _delete_one_attachment(db: Session, site: Site, row: Attachment) -> BulkOutcome:
     """Delete one attachment in the current transaction.
 
-    Keep the writer lock across flush, reference checks, unlink and the
-    caller's single commit, so another upload cannot insert a reference
-    between checking and removing bytes. An upload that stored bytes before
-    our lock remains a separate upload-side race; fixing it requires storing
-    again inside the upload's insert transaction.
+    The files stay: after the commit, the caller passes the item's `files`
+    to `remove_unused_files`.
     """
-    folder = site.upload_folder
     storage_key = row.storage_key
     filename = row.filename
     rendition_keys = [
@@ -651,16 +646,10 @@ def _delete_one_attachment(db: Session, site: Site, row: Attachment) -> BulkOutc
         extras={
             "storage_key": storage_key,
             "renditions": len(rendition_keys),
+            "files": [storage_key, *rendition_keys],
         },
     )
     db.delete(row)
-    db.flush()  # apply cascade so refcount sees post-delete state
-
-    backend = resolve_storage(current_app)
-    for key in {storage_key, *rendition_keys}:
-        if not storage_key_in_use(db, site.id, key):
-            backend.remove(folder, key)
-
     return Ok(captured)
 
 
@@ -753,6 +742,7 @@ def delete_attachment(site_slug: str, attachment_id: int) -> ResponseReturnValue
         assert isinstance(outcome, Ok)  # attachments have no skip path today
         deleted = outcome.item
         db.commit()
+        remove_unused_files(db, site.id, site.upload_folder, deleted.extras["files"])
 
     audit(
         "attachment.deleted",
@@ -800,6 +790,8 @@ def bulk_delete_attachments(site_slug: str) -> ResponseReturnValue:
         )
 
         db.commit()
+        files = [key for item in result.deleted_rows for key in item.extras["files"]]
+        remove_unused_files(db, site.id, site.upload_folder, files)
 
     flash(
         format_bulk_result(result, singular="attachment", plural="attachments"),

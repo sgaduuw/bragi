@@ -11,7 +11,10 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - Deleting a file that another site also has now removes this site's copy from disk. It used to stay behind, also after both sites deleted the file. Copies left behind earlier are not cleaned up.
-- Deleting a dataset or uploading a new version while the database was busy could fail and still remove its file. The file now stays when the change fails.
+- Deleting media or a dataset, uploading a new version of a dataset, or switching themes could fail and still remove files. In a bulk delete that went for every file handled before the error. Files are now removed only after the change is saved.
+- Uploading a file while another request deletes the last copy of the same file no longer leaves an entry without its file.
+- `bragi media reindex` saves its work per image, and goes on when an image is deleted or gets a size queued while it runs.
+- Switching themes also removes smaller versions made by `bragi media reindex` from disk.
 - With several sites on different themes, a theme's own version of a plugin template, such as the site menu, stays in use. After a visit to a site without that version, the plugin's own copy was shown until the next restart.
 
 ## [1.57.0] - 2026-12-29
