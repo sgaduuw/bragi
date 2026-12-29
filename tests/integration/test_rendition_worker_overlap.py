@@ -77,7 +77,7 @@ def test_other_images_are_finished_when_one_is_deleted(
     db_session.rollback()
     calls = _during_first(monkeypatch, step, lambda: _bulk_delete(admin, [red_id]))
 
-    _work(admin)
+    assert "processed 3 rendition(s); 0 failed" in _work(admin)
 
     assert calls
     rows = _versions(db_session)
@@ -145,7 +145,7 @@ def test_a_version_claimed_again_is_left_to_the_other_worker(
         db_session.commit()
 
     calls = _during_first(monkeypatch, "resize_and_encode", claim_again)
-    _work(admin)
+    assert "processed 0 rendition(s); 0 failed" in _work(admin)
 
     assert calls == [1]  # The rest of the batch is not even started.
     rows = _versions(db_session)
@@ -222,3 +222,40 @@ def test_the_file_is_written_under_the_lock(
     _work(admin)
     assert len(errors) == 1
     assert "locked" in errors[0]
+
+
+def test_a_busy_database_is_not_a_failed_attempt(
+    admin: FlaskClient,  # noqa: F811
+    db_session: Session,  # noqa: F811
+    uploads: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The other versions still get done, and a later run takes this one."""
+    _upload(admin, "red")
+    lock = cli.lock_site_files
+    calls: list[int] = []
+
+    def lock_while_busy(db: Session, site_id: int) -> None:  # noqa: F811
+        calls.append(1)
+        if len(calls) == 1:
+            db.execute(text("PRAGMA busy_timeout = 0"))
+            db_session.execute(text("UPDATE sites SET id = id"))
+        try:
+            lock(db, site_id)
+        finally:
+            db_session.rollback()
+
+    monkeypatch.setattr(cli, "lock_site_files", lock_while_busy)
+    output = _work(admin)
+
+    assert "processed 2 rendition(s); 0 failed" in output
+    assert "database is locked" in output
+    assert [(r.status, r.attempts) for r in _versions(db_session)] == [
+        ("processing", 0),
+        ("done", 0),
+        ("done", 0),
+    ]
+
+    monkeypatch.setattr("bragi.settings.settings.attachment_rendition_reclaim_after_seconds", -1)
+    _work(admin)
+    assert {(r.status, r.attempts) for r in _versions(db_session)} == {("done", 0)}

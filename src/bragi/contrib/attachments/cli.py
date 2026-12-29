@@ -23,6 +23,7 @@ from sqlalchemy import and_ as sa_and
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import or_ as sa_or
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from bragi.api import ImageMetadata
@@ -340,6 +341,11 @@ def process_renditions(limit: int | None) -> None:
                 db.commit()
                 if saved is not None:
                     done_count += 1
+            except OperationalError as exc:
+                # A busy database says nothing about the image: use no attempt
+                # and keep the claim, so that a later run reclaims the row.
+                db.rollback()
+                click.echo(f"rendition {rendition_id} left for a later run: {exc.orig}", err=True)
             except Exception as exc:  # noqa: BLE001 -- worker resilience
                 db.rollback()
                 attempts = job.attempts + 1
