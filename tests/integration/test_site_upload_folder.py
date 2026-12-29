@@ -279,7 +279,8 @@ def test_the_documented_repair_brings_files_back(
 
 
 def test_migration_keeps_the_folder_in_use(migrated_db_url: str) -> None:
-    config = Config("alembic.ini")
+    config = Config()  # alembic.ini would switch off logging for later tests
+    config.set_main_option("script_location", "bragi:alembic")
     config.set_main_option("sqlalchemy.url", migrated_db_url)
     engine = create_engine(migrated_db_url)
     command.downgrade(config, "8d1f0b6c5e27")
