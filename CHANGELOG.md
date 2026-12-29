@@ -6,6 +6,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.57.0] - 2026-12-29
+
 ### Changed
 - Storage backends get a fixed folder name per site (`Site.upload_folder`) where they got the site's slug. For existing sites it is the current slug. `bragi site list` shows it. This release has a database migration.
 
