@@ -155,7 +155,11 @@ def reindex(site_slug: str | None, dry_run: bool) -> None:
             if made:
                 lock_site_files(db, site.id)
                 # Compare the file too: SQLite reuses the id of a deleted image.
-                key = db.scalar(select(Attachment.storage_key).where(Attachment.id == att_id))
+                key = db.scalar(
+                    select(Attachment.storage_key).where(
+                        Attachment.id == att_id, Attachment.site_id == site.id
+                    )
+                )
                 if key != att.storage_key:
                     db.rollback()
                     continue

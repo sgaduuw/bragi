@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,7 @@ from bragi.core.models import Dataset
 from bragi.core.models.attachment import Attachment
 from bragi.core.models.attachment_rendition import AttachmentRendition
 from bragi.core.storage_refs import remove_unused_files
-from tests.conftest import csrf_token
+from tests.conftest import csrf_token, make_test_site
 from tests.integration.test_dataset_write_failure import (  # noqa: F401
     db_session,
     patched_session_locals,
@@ -278,7 +279,7 @@ def _image(color: str) -> tuple[io.BytesIO, str, str]:
     return io.BytesIO(out.getvalue()), "photo.png", "image/png"
 
 
-@pytest.mark.parametrize("change", ["replaced", "queued"])
+@pytest.mark.parametrize("change", ["replaced", "queued", "moved"])
 def test_reindex_of_an_image_changed_meanwhile(
     admin: FlaskClient,  # noqa: F811
     db_session: Session,  # noqa: F811
@@ -301,6 +302,10 @@ def test_reindex_of_an_image_changed_meanwhile(
             assert _post(admin, "attachments/new", file=_image("blue")) == 302
             assert db_session.scalar(select(Attachment.id)) == old_id
             db_session.execute(text("DELETE FROM attachment_renditions"))
+            db_session.commit()
+        elif change == "moved":  # The same photo on another site, with the reused id.
+            other = make_test_site(db_session, slug="other", hostname="other.test", title="Other")
+            db_session.execute(text("UPDATE attachments SET site_id = :id"), {"id": other.id})
             db_session.commit()
         else:
             assert _post(admin, "attachments/regenerate-missing") == 302
@@ -366,13 +371,15 @@ def test_clean_up_holds_the_lock_while_it_removes_files(
     db_session.commit()
     locked = []
 
-    def used(db: Session, site_id: int) -> set[str]:  # noqa: F811
-        raw = db.connection().connection.driver_connection
-        assert raw is not None
-        locked.append(raw.in_transaction)
-        return set()
+    raw = db_session.connection().connection.driver_connection
+    assert raw is not None
 
-    monkeypatch.setattr("bragi.core.storage_refs.storage_keys_in_use", used)
+    def remove(folder: str, key: str) -> None:
+        locked.append(raw.in_transaction)
+        storage.remove(folder, key)
+
+    backend = replace(storage.LocalStorageBackend, remove=remove)
+    monkeypatch.setattr(storage, "resolve", lambda: backend)
     remove_unused_files(db_session, site_id, "new", [key])
     assert locked == [True]
     assert storage.site_files("new") == []
