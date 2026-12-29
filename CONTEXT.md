@@ -922,50 +922,32 @@ in the admin footer. The image is byte-equivalent to a direct
 
 `docker.yml` (which previously fired on tag push) is deleted from
 v1.27.1; container builds now gate exclusively on the GitHub
-Release event so PyPI propagation precedes the Docker `pip install`.
+Release event, after the upload to PyPI.
 
-### Why the propagation gate probes with `pip download`, not curl
+### Why the Dockerfiles retry the install
 
-The `publish-docker` job's `Wait for PyPI propagation` step polls
-with `python3 -m pip download --no-deps` against the version it
-is about to install, not a `curl` against PyPI's JSON metadata
-endpoint. The earlier curl probe (v1.27.0 through v1.27.5) ran
-into a real CDN-state divergence: PyPI's JSON endpoint serves
-200 for the new version well before pip's CDN node behind the
-install path can resolve the wheel. v1.27.2, v1.27.4, and
-v1.27.5 all saw the docker `pip install` race the propagation
-even at a 120s budget (doubled from 60s in v1.27.3 after the
-first occurrence). v1.27.6 observed the same lag from a fresh
-data point: parallel matrix jobs against the same publish-pypi
-completion picked different CDN nodes, one resolving on attempt
-1 (~2s), the other on attempt 2 (~11s).
+PyPI does not show a new version everywhere at once: its CDN nodes
+catch up one by one. The Dockerfiles therefore retry `pip install`,
+120 times with 15 seconds in between, so for about 30 minutes. PyPI
+lets its index be cached for 10 minutes, and 4 of the 7 releases from
+v1.54.0 to v1.57.1 waited just over that (604 to 613 seconds). Nothing
+in `release.yml` waits for PyPI.
 
-The probe is identity-typed with the install command (`pip
-download` of the same wheel), which removes the JSON-endpoint
-divergence. Budget raised from 120s to 600s (60 x 10s). The
-general lesson holds: **for any "wait for external state" gate
-in CI, probe what the next step will do, not a cheaper proxy.**
+Two separate wait steps came before this, and both passed while the
+install still failed. A `curl` on the JSON metadata (v1.27.1 to
+v1.27.5) got a 200 well before pip could find the version. A
+`pip download` on the runner (v1.27.6 to v1.57.1) used the right
+command from the wrong place: the build container has another network
+path and can reach another CDN node. That failed the images of bragi
+v1.33.0 and of the Zelda theme's v0.4.20. **For any "wait for
+external state" step in CI, let the consumer itself retry; a check
+beside it can only be a proxy.**
 
-**Caveat learned on v1.33.0 (necessary, not sufficient):** the
-gate runs `pip download` on the *runner*, but the real
-`pip install` runs inside the *buildx build container*, a
-different network egress that resolves through a different CDN
-node. On v1.33.0 the runner-side gate went green yet buildx's
-in-container `pip install bragi-cms==1.33.0` still failed with
-"No matching distribution found (from versions: ...1.32.0)" ~1
-minute later: the wheel had propagated to the runner's node but
-not yet to buildx's. So a green gate reduces but does not
-eliminate the race. The backstop is the operator re-run: once
-PyPI has fully propagated (minutes later), `gh run rerun
-<id> --failed` rebuilds only the failed `publish-docker` jobs
-(publish-pypi is preserved, so no duplicate-version upload).
-Do NOT treat a green propagation gate as proof the image build
-will resolve; if publish-docker fails on "No matching
-distribution," it is this race, and the fix is wait-and-rerun,
-not a code change. A future hardening would move the probe
-*inside* the same buildx context (or add a retry around the
-build's `pip install`), so the gate and the consumer share a
-CDN path.
+The cost: an install that fails for another reason takes at least 30
+minutes to fail, and at most the hour that `publish-docker` may run.
+pip's own error is in the log of every attempt. If
+PyPI needs longer than that, `gh run rerun <id> --failed` rebuilds
+only the images; publish-pypi is not repeated.
 
 ## Deferred surfaces
 

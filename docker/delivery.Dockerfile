@@ -15,7 +15,13 @@ WORKDIR /app
 ARG BRAGI_VERSION
 RUN test -n "${BRAGI_VERSION}" \
     || (echo "BRAGI_VERSION build-arg is required" && exit 1)
-RUN pip install --no-cache-dir "bragi-cms==${BRAGI_VERSION}"
+# Retried because PyPI can be late, see docker/admin.Dockerfile.
+RUN for i in $(seq 120); do \
+        pip install --no-cache-dir "bragi-cms==${BRAGI_VERSION}" && exit 0; \
+        echo "attempt ${i} of 120 failed"; \
+        sleep 15; \
+    done; \
+    exit 1
 
 # Drop root (same as admin). Delivery doesn't ship scheduler.sh.
 # Even though delivery is read-only at the schema level, a worker

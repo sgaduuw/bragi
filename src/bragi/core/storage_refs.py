@@ -67,6 +67,13 @@ def storage_keys_in_use(db: Session, site_id: int) -> set[str]:
     for original, size_label, format_slug, key in db.execute(
         versions.where(Attachment.site_id == site_id)
     ):
-        # Without a key it is queued: the worker will write this file.
-        keys.add(key or f"{original}/{size_label.removesuffix('w')}/{format_slug}")
+        keys.add(key or rendition_key(original, size_label, format_slug))
     return keys
+
+
+def rendition_key(original: str, size_label: str, format_slug: str) -> str:
+    """The key of a smaller version, also while its row is queued without one.
+
+    The worker will write this file, and an earlier one may still be there.
+    """
+    return f"{original}/{size_label.removesuffix('w')}/{format_slug}"

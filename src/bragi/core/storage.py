@@ -155,7 +155,7 @@ def store_rendition(
     """
     path = _rendition_path(folder, sha, width, format_slug)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
+    write_atomic(path, data)
 
 
 def store_original(folder: str, *, content_type: str | None, data: bytes) -> tuple[str, int]:
