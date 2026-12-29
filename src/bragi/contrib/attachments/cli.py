@@ -23,6 +23,7 @@ from sqlalchemy import and_ as sa_and
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import or_ as sa_or
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from bragi.api import ImageMetadata
@@ -221,11 +222,9 @@ def process_renditions(limit: int | None) -> None:
     `store_rendition(...)`, then marks the row `done`. Encoder /
     IO failures bump `attempts` and re-pend until
     `Settings.attachment_rendition_max_attempts` (default 3),
-    after which the row is `failed`. Rendition generation is
-    idempotent (re-running produces the same bytes at the same
-    storage key), so reclaim of a row that the previous worker
-    actually completed-but-didn't-commit just re-does the same
-    write.
+    after which the row is `failed`. Each row is saved on its own,
+    and only while this run still holds its claim: a row that was
+    deleted or reclaimed meanwhile is skipped.
     """
     batch = limit if limit is not None else settings.attachment_rendition_worker_batch
     max_attempts = settings.attachment_rendition_max_attempts
@@ -276,60 +275,94 @@ def process_renditions(limit: int | None) -> None:
         )
         db.commit()
 
-        rows = (
-            db.execute(
-                select(AttachmentRendition)
-                .where(AttachmentRendition.id.in_(pending_ids))
-                .order_by(AttachmentRendition.id)
-            )
-            .scalars()
-            .all()
-        )
-
         done_count = 0
         failed_count = 0
-        for row in rows:
+        for rendition_id in pending_ids:
+            # Encoding is slow and holds no lock, so the row can go meanwhile.
+            # The id alone doesn't tell: SQLite reuses the id of a deleted row.
+            # A row with another claim, or none, is not ours to change.
+            claimed = (
+                AttachmentRendition.id == rendition_id,
+                AttachmentRendition.status == "processing",
+                AttachmentRendition.claimed_at == now,
+            )
+            job = db.execute(
+                select(
+                    AttachmentRendition.size_label,
+                    AttachmentRendition.format,
+                    AttachmentRendition.attempts,
+                    Attachment.storage_key,
+                    Attachment.content_type,
+                    Site.id.label("site_id"),
+                    Site.upload_folder,
+                )
+                .join(Attachment, AttachmentRendition.attachment_id == Attachment.id)
+                .join(Site, Attachment.site_id == Site.id)
+                .where(*claimed)
+            ).one_or_none()
+            if job is None:
+                continue
             try:
-                attachment = db.get(Attachment, row.attachment_id)
-                if attachment is None:
-                    raise RuntimeError("parent attachment missing")
-                site = db.get(Site, attachment.site_id)
-                if site is None:
-                    raise RuntimeError("parent site missing")
-                original = storage_read_bytes(site.upload_folder, attachment.storage_key)
-                width = int(row.size_label.rstrip("w"))
+                original = storage_read_bytes(job.upload_folder, job.storage_key)
+                width = int(job.size_label.rstrip("w"))
                 rendition_bytes = resize_and_encode(
                     original,
                     target_width=width,
-                    target_format=row.format,
-                    source_content_type=attachment.content_type,
+                    target_format=job.format,
+                    source_content_type=job.content_type,
                 )
                 if rendition_bytes is None:
-                    raise RuntimeError(f"encoder returned None for {width}w / {row.format}")
+                    raise RuntimeError(f"encoder returned None for {width}w / {job.format}")
                 with Image.open(io.BytesIO(rendition_bytes)) as img:
                     actual_width, actual_height = img.width, img.height
-                store_rendition(
-                    site.upload_folder,
-                    attachment.storage_key,
-                    width=width,
-                    format_slug=row.format,
-                    data=rendition_bytes,
+                lock_site_files(db, job.site_id)
+                saved = db.scalar(
+                    update(AttachmentRendition)
+                    .where(*claimed)
+                    .values(
+                        storage_key=f"{job.storage_key}/{width}/{job.format}",
+                        width=actual_width,
+                        height=actual_height,
+                        bytes_size=len(rendition_bytes),
+                        status="done",
+                        processed_at=naive_utcnow(),
+                        claimed_at=None,
+                    )
+                    .returning(AttachmentRendition.id)
                 )
-                row.storage_key = f"{attachment.storage_key}/{width}/{row.format}"
-                row.width = actual_width
-                row.height = actual_height
-                row.bytes_size = len(rendition_bytes)
-                row.status = "done"
-                row.processed_at = naive_utcnow()
-                row.claimed_at = None
-                done_count += 1
+                if saved is not None:
+                    store_rendition(
+                        job.upload_folder,
+                        job.storage_key,
+                        width=width,
+                        format_slug=job.format,
+                        data=rendition_bytes,
+                    )
+                db.commit()
+                if saved is not None:
+                    done_count += 1
+            except OperationalError as exc:
+                # A busy database says nothing about the image: use no attempt
+                # and keep the claim, so that a later run reclaims the row.
+                db.rollback()
+                click.echo(f"rendition {rendition_id} left for a later run: {exc.orig}", err=True)
             except Exception as exc:  # noqa: BLE001 -- worker resilience
-                row.attempts += 1
-                row.last_error = str(exc)
-                row.status = "failed" if row.attempts >= max_attempts else "pending"
-                row.claimed_at = None
-                failed_count += 1
-        db.commit()
+                db.rollback()
+                attempts = job.attempts + 1
+                saved = db.scalar(
+                    update(AttachmentRendition)
+                    .where(*claimed)
+                    .values(
+                        attempts=attempts,
+                        last_error=str(exc),
+                        status="failed" if attempts >= max_attempts else "pending",
+                        claimed_at=None,
+                    )
+                    .returning(AttachmentRendition.id)
+                )
+                db.commit()
+                if saved is not None:
+                    failed_count += 1
 
     click.echo(f"processed {done_count} rendition(s); {failed_count} failed/re-pended")
 
