@@ -18,12 +18,14 @@ from werkzeug.test import TestResponse
 
 from bragi.apps.admin import create_admin_app
 from bragi.apps.delivery import create_delivery_app
+from bragi.contrib.attachments.admin import _delete_one_attachment
 from bragi.contrib.attachments.cli import media_group
 from bragi.contrib.attachments.service import create_attachment_from_bytes
 from bragi.contrib.auth_local.passwords import hash_password
 from bragi.contrib.sites.admin import _sync_renditions_for_theme
 from bragi.contrib.sites.cli import site_group
 from bragi.core import storage
+from bragi.core.bulk_action import Ok
 from bragi.core.export import export_site
 from bragi.core.models.attachment import Attachment
 from bragi.core.models.attachment_rendition import AttachmentRendition
@@ -212,9 +214,18 @@ def test_a_new_site_with_a_slug_used_before_gets_its_own_folder(
     assert make_test_site(db_session, slug="x", hostname="x.test", title="X").upload_folder == "x"
 
 
-def test_a_theme_switch_removes_renditions_of_a_renamed_site(
-    admin: FlaskClient, db_session: Session, site_id: int, photo: str, uploads: Path
+@pytest.mark.parametrize("queued", [False, True], ids=["done", "queued"])
+@pytest.mark.parametrize("how", ["theme switch", "delete"])
+def test_renditions_of_a_renamed_site_are_removed(
+    admin: FlaskClient,
+    db_session: Session,
+    site_id: int,
+    photo: str,
+    uploads: Path,
+    how: str,
+    queued: bool,
 ) -> None:
+    """`queued`: being made again, while the old file is still there."""
     key = photo.rsplit("/", 1)[1]
     row = db_session.scalars(select(Attachment)).one()
     row.width, row.height = 1000, 600
@@ -225,15 +236,21 @@ def test_a_theme_switch_removes_renditions_of_a_renamed_site(
             size_label="21w",
             format="webp",
             content_type="image/webp",
-            status="done",
-            storage_key=f"{key}/21/webp",
+            status="pending" if queued else "done",
+            storage_key=None if queued else f"{key}/21/webp",
         )
     )
-    db_session.get_one(Site, site_id).slug = "eelco"
+    site = db_session.get_one(Site, site_id)
+    site.slug = "eelco"
     db_session.commit()
-    dropped = _sync_renditions_for_theme(
-        db_session, site_id=site_id, new_theme_slug=None, app=admin.application
-    )
+    if how == "delete":
+        outcome = _delete_one_attachment(db_session, site, row)
+        assert isinstance(outcome, Ok)
+        dropped = outcome.item.extras["files"]
+    else:
+        dropped = _sync_renditions_for_theme(
+            db_session, site_id=site_id, new_theme_slug=None, app=admin.application
+        )
     db_session.commit()
     remove_unused_files(db_session, site_id, "new", dropped)
     assert not list(uploads.rglob("21/webp"))

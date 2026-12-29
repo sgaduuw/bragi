@@ -15,6 +15,7 @@ import click
 import jinja2
 from flask import Blueprint, Flask, g, redirect, session, url_for
 from flask.typing import ResponseReturnValue
+from werkzeug.exceptions import BadRequest
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from bragi import __version__
@@ -254,6 +255,13 @@ def create_admin_app() -> Flask:
         slug = getattr(g, "site_slug", None)
         if isinstance(slug, str):
             values["site_slug"] = slug
+
+    @app.errorhandler(OverflowError)
+    def _number_too_large(exc: OverflowError) -> ResponseReturnValue:
+        """Answer 400 to a number the database can't hold, from an address,
+        a form or the API. Not a 500: only the request is wrong."""
+        app.logger.warning("Number too large in a request", exc_info=exc)
+        return app.handle_user_exception(BadRequest("That number is too large."))
 
     # Every admin response is auth-bearing; force `no-store` on
     # every status code so no intermediary or browser caches a

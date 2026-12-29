@@ -44,7 +44,7 @@ from bragi.core.renditions import (
     load_featured_image as _load_default_featured_image,
 )
 from bragi.core.security import current_user, is_superuser
-from bragi.core.storage_refs import remove_unused_files
+from bragi.core.storage_refs import remove_unused_files, rendition_key
 from bragi.core.themes import rendition_target_content_type, resolved_widths
 from bragi.core.url import page_url_for
 from bragi.settings import settings
@@ -327,8 +327,10 @@ def _sync_renditions_for_theme(
         # Delete rows for widths the new theme no longer wants.
         for row in rows:
             if row.size_label not in new_size_labels:
-                if row.storage_key:
-                    dropped.append(row.storage_key)
+                dropped.append(
+                    row.storage_key
+                    or rendition_key(attachment.storage_key, row.size_label, row.format)
+                )
                 db.delete(row)
 
         # Enqueue missing (width, format) combinations.

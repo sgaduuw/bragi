@@ -13,9 +13,11 @@ still works via FlaskGroup's app-factory discovery.
 
 from __future__ import annotations
 
+import os
 import sys
 import tarfile
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -233,6 +235,38 @@ def db_vacuum() -> None:
     click.echo("db vacuum: ok")
 
 
+def _add_new_files(tar: tarfile.TarFile, added: dict[Path, bool]) -> None:
+    """Add the attachments that aren't in `added`, and note them there, with
+    True for a file. A missing folder adds nothing; an unreadable one raises."""
+
+    def ignore_deleted(exc: OSError) -> None:
+        if not isinstance(exc, FileNotFoundError):
+            raise exc
+
+    root = Path(settings.attachments_root).resolve()
+    for folder, subfolders, names in os.walk(root, onerror=ignore_deleted):
+        here = Path(folder)
+        if added.get(here):
+            # An old `<sha>` file, now uploaded again as a folder. We have the
+            # same bytes, and an archive can't hold both. ponytail: a smaller
+            # size made since is left out; "Remake all sizes" makes it again.
+            subfolders.clear()
+            continue
+        for path in (here, *(here / name for name in sorted(subfolders + names))):
+            if path in added or str(path) == tar.name:
+                continue
+            arcname = str(Path("attachments") / path.relative_to(root))
+            is_file = path.is_file() and not path.is_symlink()
+            with suppress(FileNotFoundError):  # deleted since the listing
+                if is_file:
+                    # Open it first: it may be replaced at any moment.
+                    with path.open("rb") as file:
+                        tar.addfile(tar.gettarinfo(arcname=arcname, fileobj=file), file)
+                else:
+                    tar.add(path, arcname, recursive=False)
+                added[path] = is_file
+
+
 @bragi.command("backup")
 @click.option(
     "--output",
@@ -245,14 +279,15 @@ def db_vacuum() -> None:
 def backup(output_path: Path | None) -> None:
     """Produce a one-file backup of the DB + attachments.
 
-    Two steps:
+    Everything goes into a `.tar.gz` at `--output` (or a timestamped
+    name in the CWD), in this order, so that the site can stay in use:
 
-    1. `VACUUM INTO <tempfile>` snapshots the SQLite database
-       without copying WAL state; the resulting file is a
-       consistent, restorable DB.
-    2. The snapshot DB and the contents of
-       `Settings.attachments_root` are written into a `.tar.gz`
-       at `--output` (or a timestamped name in the CWD).
+    1. The contents of `Settings.attachments_root`.
+    2. The database. `VACUUM INTO <tempfile>` makes a consistent,
+       restorable copy without WAL state.
+    3. The files added since step 1. The database copy may mention
+       them, just as it may not know yet that a file from step 1 was
+       deleted. A file nothing mentions does no harm.
 
     Restore is documented as "extract the tarball, drop the DB +
     attachments into a fresh deployment, restart". There is no
@@ -288,14 +323,16 @@ def backup(output_path: Path | None) -> None:
         # however unusual on a host with a stock /tmp) by doubling
         # it, matching SQLite literal-string syntax.
         snapshot_lit = str(snapshot).replace("'", "''")
-        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-            conn.execute(text(f"VACUUM INTO '{snapshot_lit}'"))
-
-        attachments_root = Path(settings.attachments_root)
-        with tarfile.open(output_path, "w:gz") as tar:
+        # Under its own name only when complete.
+        partial = output_path.with_name(output_path.name + ".partial")
+        with tarfile.open(partial, "w:gz") as tar:
+            added: dict[Path, bool] = {}
+            _add_new_files(tar, added)
+            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                conn.execute(text(f"VACUUM INTO '{snapshot_lit}'"))
             tar.add(snapshot, arcname="bragi.db")
-            if attachments_root.is_dir():
-                tar.add(attachments_root, arcname="attachments")
+            _add_new_files(tar, added)
+        partial.replace(output_path)
 
     size_mb = output_path.stat().st_size / (1024 * 1024)
     click.echo(f"backup written: {output_path} ({size_mb:.2f} MiB)")

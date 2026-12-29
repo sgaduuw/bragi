@@ -8,8 +8,8 @@ and retain its files and logs for diagnosis. Returning to the previous image
 alone does not undo database migrations or media changes.
 
 This procedure covers SQLite and the built-in local storage backend. It
-requires a short maintenance window. A backup made while writers are active
-is not guaranteed to be a consistent database/media pair.
+requires a short maintenance window. A backup made while the site is in use
+can be restored too, but lacks every change made after it.
 
 ## Keep a recovery set
 
@@ -75,11 +75,12 @@ custom deployment. `run --no-deps` runs only the backup command, without
 starting the migration scheduler. Save configuration and version information
 separately as described above.
 
-Why stop writers? `VACUUM INTO` gives a consistent database snapshot. Media
-are then copied separately. An attachment removed between those steps can
-leave a database reference with no bytes in the archive. A concurrent upload
-can instead leave extra bytes without the corresponding database row. SQLite
-snapshot consistency does not make the file archive atomic.
+Why stop writers? Changes made after the database is copied are not in the
+backup, so they are lost if you have to go back to it. The archive itself is
+usable either way: media are copied first, then the database, and then the
+media added since. Versions up to 1.57.1 copied the media last, so there a
+file deleted during the backup could be missing while the database still
+mentions it.
 
 ## Attempt the upgrade
 
