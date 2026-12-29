@@ -10,11 +10,9 @@ the local-disk storage backend. The Attachment row records
 metadata; the bytes themselves are content-addressed under
 `Settings.attachments_root`.
 
-Deletion removes the Attachment row and the on-disk file. The
-storage layer is naive about refcount (a second Attachment row
-with the same storage_key would lose its file); the check here
-counts other rows pointing at the same key and skips the unlink
-if any remain.
+Deletion removes the Attachment row and the on-disk file, unless
+something else on the same site still uses that file. The storage
+layer doesn't check that itself.
 """
 
 from __future__ import annotations

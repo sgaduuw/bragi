@@ -234,9 +234,9 @@ development environment includes it. No production backup is loaded.
 
 Deletion removes the attachment record and its rendition records. Unshared
 files are removed too. Markdown references remain, while featured-image and
-site-default selections are cleared. A surviving attachment record can keep
-shared bytes alive; that alone does not preserve a deleted featured-image
-selection.
+site-default selections are cleared. A file stays on disk as long as a dataset
+or a smaller version on the same site uses it. A copy on another site does not
+keep it.
 
 Before confirming deletion, review the listed published content, drafts,
 working copies, saved revisions and site defaults. Published featured images
