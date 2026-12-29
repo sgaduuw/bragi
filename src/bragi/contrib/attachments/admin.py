@@ -67,11 +67,11 @@ from bragi.core.list_filters import Filters, filter_tabs
 from bragi.core.media_usage import attachment_usage, media_usage_inputs
 from bragi.core.models.attachment import Attachment
 from bragi.core.models.attachment_rendition import AttachmentRendition
-from bragi.core.models.dataset import Dataset
 from bragi.core.models.site import Site
 from bragi.core.pagination import last_page, list_args, page_arg, search_arg
 from bragi.core.permissions import has_role, require_role, resolve_site_or_abort
 from bragi.core.storage import resolve as resolve_storage
+from bragi.core.storage_refs import storage_key_in_use
 from bragi.settings import settings
 
 # Allowlist of MIME types accepted at upload time. Anything not
@@ -658,21 +658,9 @@ def _delete_one_attachment(db: Session, site: Site, row: Attachment) -> BulkOutc
     db.delete(row)
     db.flush()  # apply cascade so refcount sees post-delete state
 
-    # Check all sites and keep the lock until the caller commits.
     backend = resolve_storage(current_app)
     for key in {storage_key, *rendition_keys}:
-        still_used = (
-            db.execute(
-                select(Attachment).where(Attachment.storage_key == key).limit(1)
-            ).scalar_one_or_none()
-            or db.execute(
-                select(AttachmentRendition).where(AttachmentRendition.storage_key == key).limit(1)
-            ).scalar_one_or_none()
-            or db.execute(
-                select(Dataset).where(Dataset.storage_key == key).limit(1)
-            ).scalar_one_or_none()
-        )
-        if still_used is None:
+        if not storage_key_in_use(db, site.id, key):
             backend.remove(folder, key)
 
     return Ok(captured)

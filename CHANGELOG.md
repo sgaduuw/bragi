@@ -6,6 +6,12 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- Storage backends must keep the files of each site's folder apart. Bragi now removes a file from a site's folder as soon as that site no longer uses it, also when another site has the same file.
+
+### Fixed
+- Deleting a file that another site also has now removes this site's copy from disk. It used to stay behind, also after both sites deleted the file.
+
 ## [1.57.0] - 2026-12-29
 
 ### Changed

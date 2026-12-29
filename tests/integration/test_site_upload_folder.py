@@ -318,3 +318,50 @@ def test_migration_keeps_the_folder_in_use(migrated_db_url: str) -> None:
         ("three", "three"),
         ("two", "two"),
     ]
+
+
+def test_deleting_a_file_that_another_site_also_has(
+    admin: FlaskClient, db_session: Session, site_id: int, photo: str, uploads: Path
+) -> None:
+    make_test_site(db_session, slug="other", hostname="other.test", title="Other")
+    csv = b"a,b\n1,2\n"
+
+    def files(folder: str) -> int:
+        return len([p for p in (uploads / folder).rglob("*") if p.is_file()])
+
+    def post(path: str, **data: object) -> str:
+        data = {"_csrf_token": csrf_token(admin), **data}
+        return admin.post(f"/admin/sites/{path}", data=data).get_data(as_text=True)
+
+    def delete_media(slug: str, name: str) -> None:
+        rows = select(Attachment.id).join(Site, Site.id == Attachment.site_id)
+        id_ = db_session.scalars(rows.where(Site.slug == slug, Attachment.filename == name)).one()
+        path = f"{slug}/attachments/{id_}/delete"
+        preview = post(path)
+        post(path, **dict(re.findall(r'type="hidden" name="([^"]+)" value="([^"]*)"', preview)))
+        db_session.expire_all()
+        assert db_session.get(Attachment, id_) is None
+
+    for slug in ("new", "other"):
+        for name in ("one", "two"):
+            file = (io.BytesIO(csv), f"{name}.csv")
+            fields = {"name": name, "slug": name, "source_type": "csv"}
+            post(f"{slug}/datasets/new", file=file, **fields)
+        post(f"{slug}/attachments/new", file=(io.BytesIO(csv), "a.txt", "text/plain"))
+    assert (files("new"), files("other")) == (2, 1)  # "new" also has the photo
+
+    # A site keeps its copy as long as something on that site uses it.
+    post("new/datasets/one/delete")
+    delete_media("new", "a.txt")
+    assert (files("new"), files("other")) == (2, 1)
+    post("new/datasets/two/reupload", file=(io.BytesIO(b"a\n3\n"), "two.csv"))
+    assert (files("new"), files("other")) == (2, 1)
+    post("new/datasets/two/delete")
+    delete_media("new", "photo.jpg")
+    assert (files("new"), files("other")) == (0, 1)
+
+    delete_media("other", "a.txt")
+    post("other/datasets/one/delete")
+    assert files("other") == 1
+    post("other/datasets/two/delete")
+    assert files("other") == 0

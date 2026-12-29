@@ -329,9 +329,15 @@ def test_bulk_delete_refcount_preserves_shared_storage_key(
             for r in db.execute(select(Attachment).where(Attachment.site_id == other.id)).scalars()  # type: ignore[attr-defined]
         }
 
+    # Each site has its own copy; "other" reads only from its own folder.
+    others = [tmp_attachments_root / "other" / key[:2] / key / "original.txt" for key in (k1, k2)]
+    for path in others:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"other site's copy")
+
     # Plant the on-disk files at the layout `_delete_one_attachment`
     # expects. The blog copies are the ones the bulk delete will try
-    # to remove (or skip); the test asserts on the blog paths.
+    # to remove.
     blog_k1 = tmp_attachments_root / "blog" / k1[:2] / k1 / "original.txt"
     blog_k2 = tmp_attachments_root / "blog" / k2[:2] / k2 / "original.txt"
     blog_k3 = tmp_attachments_root / "blog" / k3[:2] / k3 / "original.txt"
@@ -352,27 +358,8 @@ def test_bulk_delete_refcount_preserves_shared_storage_key(
     assert remaining == other_ids
 
     # The load-bearing assertions: FILE EXISTENCE on disk.
-    #
-    # blog_k1 and blog_k2 must survive because the cross-site
-    # surviving rows on "other" still reference K1 / K2. If
-    # `_delete_one_attachment`'s refcount loop ran against a stale
-    # view of the table that didn't see the cross-site referrers,
-    # it would have unlinked these files.
-    assert blog_k1.exists(), (
-        "blog K1 bytes were unlinked despite a surviving cross-site Attachment "
-        "row still referencing K1 (refcount loop missed the cross-site row)"
-    )
-    assert blog_k2.exists(), (
-        "blog K2 bytes were unlinked despite a surviving cross-site Attachment "
-        "row still referencing K2 (refcount loop missed the cross-site row)"
-    )
-    # blog_k3 must be gone: no row anywhere references K3 after the
-    # batch finishes flushing all three deletes.
-    assert not blog_k3.exists(), (
-        "blog K3 bytes survived on disk despite no row referencing K3 "
-        "after the batch deletes flushed (refcount loop saw a stale view "
-        "of the post-flush state)"
-    )
+    assert not [p for p in (blog_k1, blog_k2, blog_k3) if p.exists()]
+    assert all(path.exists() for path in others)
 
 
 # --------------------------- auth + form shape ---------------------------
