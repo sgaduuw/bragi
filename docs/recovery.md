@@ -80,7 +80,8 @@ backup, so they are lost if you have to go back to it. The archive itself is
 usable either way: media are copied first, then the database, and then the
 media added since. Versions up to 1.57.1 copied the media last, so there a
 file deleted during the backup could be missing while the database still
-mentions it.
+mentions it. If the uploads folder is a symbolic link, archives made by those
+versions contain no media at all: copy the folder itself as well.
 
 ## Attempt the upgrade
 

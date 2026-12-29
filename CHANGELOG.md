@@ -9,10 +9,10 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [1.57.2] - 2026-12-30
 
 ### Changed
-- Building the container images waits up to 30 minutes for PyPI to list the new version. The separate check before it could pass too early, which made the images of a release late.
+- Building the container images waits about 30 minutes for PyPI to list the new version. The separate check before it could pass too early, which made the images of a release late.
 
 ### Fixed
-- `bragi backup` can run while the site is in use. A file uploaded or deleted during the backup could leave a database that mentions a file the backup doesn't have, or stop the backup with an error. A backup that fails no longer leaves an incomplete archive under the normal name, and a backup of an uploads folder that is a symbolic link now has the files instead of the link.
+- `bragi backup` can run while the site is in use. A file uploaded or deleted during the backup could leave a database that mentions a file the backup doesn't have, or stop the backup with an error. A backup that fails no longer leaves an incomplete archive under the normal name, and a backup of an uploads folder that is a symbolic link now has the files instead of the link. Backups that earlier versions made of such a folder contain no media: make a new one after upgrading, and copy the folder itself before you upgrade.
 - "Remake all sizes" and `bragi media regenerate-all` also remove the files of image sizes that are no longer made. Files left by earlier runs stay.
 - Deleting an image or switching the theme also removes the old files of sizes that are waiting to be made again.
 - `bragi media strip-metadata` no longer brings back an image that is deleted while it is being cleaned.
