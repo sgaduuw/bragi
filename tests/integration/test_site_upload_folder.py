@@ -31,6 +31,7 @@ from bragi.core.models.local_credential import LocalCredential
 from bragi.core.models.site import Site
 from bragi.core.models.user import User
 from bragi.core.render.markdown import render_markdown
+from bragi.core.storage_refs import storage_key_in_use
 from tests.conftest import csrf_token, make_test_site
 
 EMAIL = "ada@example.com"
@@ -365,3 +366,30 @@ def test_deleting_a_file_that_another_site_also_has(
     assert files("other") == 1
     post("other/datasets/two/delete")
     assert files("other") == 0
+
+
+def test_smaller_versions_count_as_use_only_on_their_own_site(
+    db_session: Session, site_id: int
+) -> None:
+    other = make_test_site(db_session, slug="other", hostname="other.test", title="Other")
+    renditions = {}
+    for id_ in (site_id, other.id):
+        row = Attachment(
+            site_id=id_, filename="a", content_type="image/png", size_bytes=1, storage_key="b" * 64
+        )
+        db_session.add(row)
+        db_session.flush()
+        renditions[id_] = AttachmentRendition(
+            attachment_id=row.id,
+            size_label="320w",
+            format="original",
+            content_type="image/png",
+            storage_key="c" * 64,
+        )
+        db_session.add(renditions[id_])
+    db_session.flush()
+    assert storage_key_in_use(db_session, site_id, "c" * 64)
+    db_session.delete(renditions[site_id])
+    db_session.flush()
+    assert not storage_key_in_use(db_session, site_id, "c" * 64)
+    assert storage_key_in_use(db_session, other.id, "c" * 64)
