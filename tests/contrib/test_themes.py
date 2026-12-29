@@ -205,10 +205,7 @@ def test_theme_swap_between_sites_invalidates_template_cache(
     lifetime of the process; switching the theme in the admin
     appears to do nothing.
 
-    Fix: `auto_reload=True` on the delivery jinja_env plus a
-    theme-aware `uptodate` callable from `ThemeAwareLoader` that
-    forces recompile when the active site's theme has changed
-    since the cached version was loaded.
+    `ThemeTemplateCache` keeps the templates of each theme apart.
     """
     owner = make_test_user(db_session)
     db_session.add(
@@ -294,6 +291,158 @@ def test_theme_swap_between_sites_invalidates_template_cache(
     # in the opposite direction either.
     resp_alpha_again = client.get("/__base", headers={"Host": "alpha.example.com"})
     assert b"ALPHA_BASE" in resp_alpha_again.data
+
+
+def test_theme_override_of_a_plugin_template_survives_another_themes_request(
+    db_session: Session,
+    patched_session_locals: sessionmaker[Session],
+) -> None:
+    """A theme's `_site_nav.html` stays in use after another theme's site
+    loaded the nav plugin's own copy, which comes from its blueprint
+    rather than through `ThemeAwareLoader`."""
+    owner = make_test_user(db_session)
+    for slug, theme in (("alpha", "alpha-theme"), ("plain", None)):
+        db_session.add(
+            Site(
+                slug=slug,
+                hostname=f"{slug}.example.com",
+                title=slug,
+                canonical_url=f"https://{slug}.example.com",
+                active=True,
+                theme=theme,
+                owner_user_id=owner.id,
+            )
+        )
+    db_session.commit()
+
+    app = create_delivery_app()
+    app.extensions["registry"].add_theme(
+        ThemeSpec(
+            slug="alpha-theme",
+            display_name="Alpha",
+            template_loader=jinja2.DictLoader({"delivery/_site_nav.html": "ALPHA_NAV"}),
+        )
+    )
+
+    @app.route("/__nav")
+    def _nav():
+        from flask import render_template
+
+        return render_template("delivery/_site_nav.html")
+
+    client = app.test_client()
+
+    def nav(host: str) -> bytes:
+        resp = client.get("/__nav", headers={"Host": f"{host}.example.com"})
+        assert resp.status_code == 200
+        return resp.data
+
+    assert [nav(h) == b"ALPHA_NAV" for h in ("plain", "alpha", "plain", "alpha")] == [
+        False,
+        True,
+        False,
+        True,
+    ]
+
+
+def test_theme_switch_reuses_compiled_templates(
+    db_session: Session,
+    patched_session_locals: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Alternating between themes compiles nothing once both are cached."""
+    from bragi.core.models.page import Page, PageStatus
+
+    owner = make_test_user(db_session)
+    for slug, theme in (("a", "default"), ("b", "serif")):
+        site = Site(
+            slug=slug,
+            hostname=f"{slug}.test",
+            title=slug,
+            canonical_url=f"https://{slug}.test",
+            active=True,
+            theme=theme,
+            owner_user_id=owner.id,
+        )
+        db_session.add(site)
+        db_session.flush()
+        db_session.add(
+            Page(
+                site_id=site.id,
+                slug="p",
+                title="p",
+                status=PageStatus.PUBLISHED,
+                author_id=owner.id,
+            )
+        )
+    db_session.commit()
+    app = create_delivery_app()
+    client = app.test_client()
+
+    def get(slug):
+        assert client.get("/p/", headers={"Host": f"{slug}.test"}).status_code == 200
+
+    get("a")
+    get("b")
+    compiled = []
+    real = app.jinja_env.compile
+
+    def spy(source, name=None, *args, **kwargs):
+        compiled.append(name)
+        return real(source, name, *args, **kwargs)
+
+    monkeypatch.setattr(app.jinja_env, "compile", spy)
+    get("a")
+    get("b")
+    assert compiled == []
+
+
+def test_shared_macro_file_uses_the_active_themes_partial() -> None:
+    """Jinja keeps what a template imports on the compiled template, so a
+    macro file that all themes share still needs a copy per theme."""
+    from types import SimpleNamespace
+
+    from flask import g, render_template
+
+    shared = {
+        "t/page.html": '{% from "t/macros.html" import card %}{{ card() }}',
+        "t/macros.html": '{% from "t/icon.html" import icon %}'
+        "{% macro card() %}{{ icon() }}{% endmacro %}",
+    }
+    app = create_delivery_app()
+    app.jinja_loader.fallback.loaders.append(jinja2.DictLoader(shared))
+    for slug in ("x", "y"):
+        icon = "{% macro icon() %}ICON_" + slug + "{% endmacro %}"
+        app.extensions["registry"].add_theme(
+            ThemeSpec(
+                slug=slug,
+                display_name=slug,
+                template_loader=jinja2.DictLoader({"t/icon.html": icon}),
+            )
+        )
+
+    def render(slug: str) -> str:
+        with app.test_request_context("/"):
+            g.site = SimpleNamespace(theme=slug, id=1)
+            return render_template("t/page.html")
+
+    assert [render(s) for s in "xyxy"] == ["ICON_x", "ICON_y", "ICON_x", "ICON_y"]
+
+
+def test_edited_template_file_shows_without_restart(tmp_path: Path) -> None:
+    import os
+
+    from flask import render_template
+
+    app = create_delivery_app()
+    app.jinja_loader.fallback.loaders.append(jinja2.FileSystemLoader(tmp_path))
+    page = tmp_path / "page.html"
+    page.write_text("before")
+    with app.test_request_context("/"):
+        assert render_template("page.html") == "before"
+        page.write_text("after")
+        os.utime(page, (1, 1))  # A new mtime, however fast the test runs.
+        assert render_template("page.html") == "after"
 
 
 def test_theme_loader_outside_request_context_is_safe() -> None:

@@ -44,7 +44,7 @@ from bragi.core.renditions import (
     load_featured_image as _load_default_featured_image,
 )
 from bragi.core.security import current_user, is_superuser
-from bragi.core.storage import remove_rendition
+from bragi.core.storage_refs import remove_unused_files
 from bragi.core.themes import rendition_target_content_type, resolved_widths
 from bragi.core.url import page_url_for
 from bragi.settings import settings
@@ -288,15 +288,16 @@ def _sync_home_page_redirect(
 
 def _sync_renditions_for_theme(
     db: Any, *, site_id: int, new_theme_slug: str | None, app: Any
-) -> None:
+) -> list[str]:
     """Enqueue / delete renditions to match the new theme's widths.
 
     Called inside the site-edit transaction so the rendition-table
     change lands atomically with the theme switch. For every image
     attachment on the site, missing `(width, format)` slots the
     new theme wants get a `status='pending'` row (the worker picks
-    them up later), and rows + on-disk files at widths the new
-    theme no longer wants are removed. The stored original at
+    them up later), and rows at widths the new theme no longer
+    wants are removed. Returns the storage keys of those, for
+    `remove_unused_files` after the commit. The stored original at
     `<sha>/original.<ext>` is never touched: only the per-width
     rendition variants are. Non-image attachments (no `width`)
     are skipped.
@@ -306,9 +307,7 @@ def _sync_renditions_for_theme(
     new_widths = set(resolved_widths(new_theme))
     new_size_labels = {f"{w}w" for w in new_widths}
 
-    site = db.get(Site, site_id)
-    if site is None:
-        return
+    dropped: list[str] = []
     attachments = (
         db.execute(select(Attachment).where(Attachment.site_id == site_id)).scalars().all()
     )
@@ -325,21 +324,11 @@ def _sync_renditions_for_theme(
             .all()
         )
 
-        # Delete rows + files for widths the new theme no longer wants.
+        # Delete rows for widths the new theme no longer wants.
         for row in rows:
             if row.size_label not in new_size_labels:
                 if row.storage_key:
-                    try:
-                        width_int = int(row.size_label.rstrip("w"))
-                    except ValueError:
-                        width_int = 0
-                    if width_int:
-                        remove_rendition(
-                            site.upload_folder,
-                            attachment.storage_key,
-                            width=width_int,
-                            format_slug=row.format,
-                        )
+                    dropped.append(row.storage_key)
                 db.delete(row)
 
         # Enqueue missing (width, format) combinations.
@@ -359,6 +348,7 @@ def _sync_renditions_for_theme(
                     status="pending",
                 )
             )
+    return dropped
 
 
 def _public_origin(site: Site) -> str:
@@ -669,10 +659,13 @@ def _render_edit_form(site: Site, db: Session, form_action: str) -> ResponseRetu
     old_home_page_id = site.home_page_id
     # Theme-switch hook: enqueue pending renditions for any
     # (width, format) the new theme wants but doesn't have, and
-    # delete rendition rows + files for widths the new theme
-    # no longer wants. Original is untouched.
+    # delete rendition rows for widths the new theme no longer
+    # wants; their files go after the commit. Original is untouched.
+    dropped_files: list[str] = []
     if theme_value != site.theme:
-        _sync_renditions_for_theme(db, site_id=site.id, new_theme_slug=theme_value, app=current_app)
+        dropped_files = _sync_renditions_for_theme(
+            db, site_id=site.id, new_theme_slug=theme_value, app=current_app
+        )
     values = form | {
         "canonical_url": form["canonical_url"] or f"https://{form['hostname']}",
         "theme": theme_value,
@@ -693,6 +686,8 @@ def _render_edit_form(site: Site, db: Session, form_action: str) -> ResponseRetu
 
     slug = site.slug
     db.commit()
+    if dropped_files:
+        remove_unused_files(db, site.id, site.upload_folder, dropped_files)
     # A home page chosen here resolves the welcome notice.
     invalidate_admin_notices(site)
     flash(f"Site '{slug}' updated.", "success")

@@ -6,6 +6,21 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.57.1] - 2026-12-29
+
+### Changed
+- Storage backends must keep the files of each site's folder apart. Bragi now removes a file from a site's folder as soon as that site no longer uses it, also when another site has the same file.
+
+### Fixed
+- Deleting a file that another site also has now removes this site's copy from disk. It used to stay behind, also after both sites deleted the file. Copies left behind earlier are not cleaned up.
+- Deleting media or a dataset, uploading a new version of a dataset, or switching themes could fail and still remove files. In a bulk delete that went for every file handled before the error. Files are now removed only after the change is saved.
+- Uploading a file while another request deletes the last copy of the same file no longer leaves an entry without its file.
+- `bragi media reindex` saves its work per image, and goes on when an image is deleted or gets a size queued while it runs.
+- A new image no longer gets smaller versions of a just deleted image. That could happen when `bragi media process-renditions` was running during the delete and the upload.
+- `bragi media process-renditions` saves its work per smaller version, and goes on when an image is deleted while it runs. It used to lose the work of the whole batch.
+- Switching themes also removes smaller versions made by `bragi media reindex` from disk.
+- With several sites on different themes, a theme's own version of a plugin template, such as the site menu, stays in use. After a visit to a site without that version, the plugin's own copy was shown until the next restart.
+
 ## [1.57.0] - 2026-12-29
 
 ### Changed

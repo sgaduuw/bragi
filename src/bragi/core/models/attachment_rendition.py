@@ -10,11 +10,8 @@ original lives next to them as `original.<ext>`.
 
 CASCADE on delete: removing the parent Attachment removes its
 renditions in the same statement, mirroring how PostRevision and
-PageRevision cascade. Refcount-aware unlink of the underlying
-storage bytes is the caller's responsibility (the existing
-attachments admin delete path handles this for the parent;
-renditions sharing storage with other rows are left in place by
-design).
+PageRevision cascade. The caller removes the files after the
+commit, with `bragi.core.storage_refs.remove_unused_files`.
 
 Generated asynchronously: a worker claims pending rows
 (`status='pending'` -> `'processing'`) and either completes them

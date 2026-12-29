@@ -10,8 +10,8 @@ transaction.
 The helper does NOT commit. The caller commits once at the end of
 the batch. This preserves per-contrib "fire hooks before commit"
 semantics for whatever the per-row callable needs (post / page hook
-fanout, attachment refcount-aware on-disk cleanup) and gives bulk
-one commit for N rows.
+fanout) and gives bulk one commit for N rows. Files of deleted media
+go after that commit, see `bragi.core.storage_refs`.
 """
 
 from __future__ import annotations

@@ -10,11 +10,9 @@ the local-disk storage backend. The Attachment row records
 metadata; the bytes themselves are content-addressed under
 `Settings.attachments_root`.
 
-Deletion removes the Attachment row and the on-disk file. The
-storage layer is naive about refcount (a second Attachment row
-with the same storage_key would lose its file); the check here
-counts other rows pointing at the same key and skips the unlink
-if any remain.
+Deletion removes the Attachment row and the on-disk file, unless
+something else on the same site still uses that file. The storage
+layer doesn't check that itself.
 """
 
 from __future__ import annotations
@@ -67,11 +65,10 @@ from bragi.core.list_filters import Filters, filter_tabs
 from bragi.core.media_usage import attachment_usage, media_usage_inputs
 from bragi.core.models.attachment import Attachment
 from bragi.core.models.attachment_rendition import AttachmentRendition
-from bragi.core.models.dataset import Dataset
 from bragi.core.models.site import Site
 from bragi.core.pagination import last_page, list_args, page_arg, search_arg
 from bragi.core.permissions import has_role, require_role, resolve_site_or_abort
-from bragi.core.storage import resolve as resolve_storage
+from bragi.core.storage_refs import remove_unused_files
 from bragi.settings import settings
 
 # Allowlist of MIME types accepted at upload time. Anything not
@@ -631,13 +628,9 @@ def _parse_focal(raw: str | None) -> float | None:
 def _delete_one_attachment(db: Session, site: Site, row: Attachment) -> BulkOutcome:
     """Delete one attachment in the current transaction.
 
-    Keep the writer lock across flush, reference checks, unlink and the
-    caller's single commit, so another upload cannot insert a reference
-    between checking and removing bytes. An upload that stored bytes before
-    our lock remains a separate upload-side race; fixing it requires storing
-    again inside the upload's insert transaction.
+    The files stay: after the commit, the caller passes the item's `files`
+    to `remove_unused_files`.
     """
-    folder = site.upload_folder
     storage_key = row.storage_key
     filename = row.filename
     rendition_keys = [
@@ -653,28 +646,10 @@ def _delete_one_attachment(db: Session, site: Site, row: Attachment) -> BulkOutc
         extras={
             "storage_key": storage_key,
             "renditions": len(rendition_keys),
+            "files": [storage_key, *rendition_keys],
         },
     )
     db.delete(row)
-    db.flush()  # apply cascade so refcount sees post-delete state
-
-    # Check all sites and keep the lock until the caller commits.
-    backend = resolve_storage(current_app)
-    for key in {storage_key, *rendition_keys}:
-        still_used = (
-            db.execute(
-                select(Attachment).where(Attachment.storage_key == key).limit(1)
-            ).scalar_one_or_none()
-            or db.execute(
-                select(AttachmentRendition).where(AttachmentRendition.storage_key == key).limit(1)
-            ).scalar_one_or_none()
-            or db.execute(
-                select(Dataset).where(Dataset.storage_key == key).limit(1)
-            ).scalar_one_or_none()
-        )
-        if still_used is None:
-            backend.remove(folder, key)
-
     return Ok(captured)
 
 
@@ -767,6 +742,7 @@ def delete_attachment(site_slug: str, attachment_id: int) -> ResponseReturnValue
         assert isinstance(outcome, Ok)  # attachments have no skip path today
         deleted = outcome.item
         db.commit()
+        remove_unused_files(db, site.id, site.upload_folder, deleted.extras["files"])
 
     audit(
         "attachment.deleted",
@@ -814,6 +790,8 @@ def bulk_delete_attachments(site_slug: str) -> ResponseReturnValue:
         )
 
         db.commit()
+        files = [key for item in result.deleted_rows for key in item.extras["files"]]
+        remove_unused_files(db, site.id, site.upload_folder, files)
 
     flash(
         format_bulk_result(result, singular="attachment", plural="attachments"),

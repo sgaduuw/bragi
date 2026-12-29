@@ -36,6 +36,7 @@ from bragi.core.models.attachment import Attachment
 from bragi.core.models.attachment_rendition import AttachmentRendition
 from bragi.core.models.site import Site
 from bragi.core.storage import store_original
+from bragi.core.storage_refs import lock_site_files
 from bragi.core.themes import rendition_target_content_type, resolved_widths
 
 
@@ -73,6 +74,8 @@ def create_attachment_from_bytes(
 ) -> AttachmentResult:
     """Write `data` to storage, create or reuse an Attachment row.
 
+    Takes the write lock, so keep slow work out until the commit.
+
     Callers MUST flush/commit the session themselves after calling this.
     The function calls `db.flush()` to populate `attachment.id` (needed
     for the rendition FKs) but does NOT call `db.commit()`. This lets
@@ -87,6 +90,7 @@ def create_attachment_from_bytes(
     # The original is public, so its metadata must never reach storage.
     data = strip_metadata(data)
     folder = db.get_one(Site, site_id).upload_folder
+    lock_site_files(db, site_id)
     storage_key, size = store_original(folder, content_type=content_type, data=data)
 
     existing = db.execute(

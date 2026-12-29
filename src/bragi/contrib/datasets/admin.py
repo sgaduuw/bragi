@@ -32,12 +32,13 @@ from bragi.contrib.datasets.rerender import rerender_for_dataset
 from bragi.core.audit import audit
 from bragi.core.db import SessionLocal
 from bragi.core.htmx import is_htmx
-from bragi.core.models import Attachment, AttachmentRendition, Dataset, DatasetQuery
+from bragi.core.models import Dataset, DatasetQuery
 from bragi.core.models.dataset import DATASET_FORMATS, DATASET_SOURCE_TYPES
 from bragi.core.models.site import Site
 from bragi.core.pagination import list_args, search_arg
 from bragi.core.permissions import has_role, require_role, resolve_site_or_abort
 from bragi.core.storage import resolve as resolve_storage
+from bragi.core.storage_refs import lock_site_files, remove_unused_files
 from bragi.settings import settings
 
 bp = Blueprint(
@@ -76,28 +77,6 @@ def _validate_upload(data: bytes, filename: str, source_type: str) -> str | None
         except DatasetError as exc:
             return f"File doesn't open as {source_type}: {exc}"
     return None
-
-
-def _storage_key_shared(db: Session, key: str, *, exclude_dataset_id: int | None) -> bool:
-    """True when other rows still reference `key`'s bytes.
-
-    Storage is content-addressed and shared with attachments, so
-    blind removal could delete bytes another row still serves.
-    """
-    others = select(Dataset.id).where(Dataset.storage_key == key)
-    if exclude_dataset_id is not None:
-        others = others.where(Dataset.id != exclude_dataset_id)
-    return (
-        db.execute(others.limit(1)).scalar_one_or_none() is not None
-        or db.execute(
-            select(Attachment.id).where(Attachment.storage_key == key).limit(1)
-        ).scalar_one_or_none()
-        is not None
-        or db.execute(
-            select(AttachmentRendition.id).where(AttachmentRendition.storage_key == key).limit(1)
-        ).scalar_one_or_none()
-        is not None
-    )
 
 
 @bp.route("/", methods=["GET"])
@@ -168,6 +147,7 @@ def new_dataset(site_slug: str) -> ResponseReturnValue:
         if existing is not None:
             return _again(f"A dataset with slug {slug!r} already exists.")
         backend = resolve_storage(current_app)
+        lock_site_files(db, site_id)
         storage_key, size = backend.store(folder, data)
         row = Dataset(
             site_id=site_id,
@@ -264,17 +244,18 @@ def reupload(site_slug: str, dataset_slug: str) -> ResponseReturnValue:
             flash(error, "error")
             return redirect(url_for("dataset_admin.detail", dataset_slug=dataset_slug))
 
+        lock_site_files(db, site.id)
+        db.refresh(row)  # Another upload may have replaced the file.
         backend = resolve_storage(current_app)
         old_key = row.storage_key
         new_key, size = backend.store(site.upload_folder, data)
         row.storage_key = new_key
         row.size_bytes = size
         row.content_sha = hashlib.sha256(data).hexdigest()
-        if old_key != new_key and not _storage_key_shared(db, old_key, exclude_dataset_id=row.id):
-            backend.remove(site.upload_folder, old_key)
         site_id = site.id
         row_id = row.id
         db.commit()
+        remove_unused_files(db, site_id, site.upload_folder, [old_key])
 
     stats = rerender_for_dataset(site_id, dataset_slug)
     audit(
@@ -308,10 +289,8 @@ def delete(site_slug: str, dataset_slug: str) -> ResponseReturnValue:
         # The FK `ondelete=CASCADE` (set on every connection via
         # PRAGMA foreign_keys=ON) handles the DatasetQuery child rows.
         db.delete(row)
-        if not _storage_key_shared(db, key, exclude_dataset_id=row_id):
-            backend = resolve_storage(current_app)
-            backend.remove(site.upload_folder, key)
         db.commit()
+        remove_unused_files(db, site_id, site.upload_folder, [key])
 
     # Referencing content now bakes the error card on rerender,
     # immediately rather than on next save (spec: delete path).
