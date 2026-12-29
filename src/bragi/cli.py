@@ -16,6 +16,7 @@ from __future__ import annotations
 import sys
 import tarfile
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -233,6 +234,16 @@ def db_vacuum() -> None:
     click.echo("db vacuum: ok")
 
 
+def _add_new_files(tar: tarfile.TarFile, known: set[Path]) -> set[Path]:
+    """Add the attachments that aren't in `known`; return all there are now."""
+    root = Path(settings.attachments_root)
+    found = {root, *root.rglob("*")} if root.is_dir() else set()
+    for path in sorted(found - known):
+        with suppress(FileNotFoundError):  # deleted since the listing
+            tar.add(path, arcname=Path("attachments") / path.relative_to(root), recursive=False)
+    return found
+
+
 @bragi.command("backup")
 @click.option(
     "--output",
@@ -245,14 +256,15 @@ def db_vacuum() -> None:
 def backup(output_path: Path | None) -> None:
     """Produce a one-file backup of the DB + attachments.
 
-    Two steps:
+    Everything goes into a `.tar.gz` at `--output` (or a timestamped
+    name in the CWD), in this order, so that the site can stay in use:
 
-    1. `VACUUM INTO <tempfile>` snapshots the SQLite database
-       without copying WAL state; the resulting file is a
-       consistent, restorable DB.
-    2. The snapshot DB and the contents of
-       `Settings.attachments_root` are written into a `.tar.gz`
-       at `--output` (or a timestamped name in the CWD).
+    1. The contents of `Settings.attachments_root`.
+    2. The database. `VACUUM INTO <tempfile>` makes a consistent,
+       restorable copy without WAL state.
+    3. The files added since step 1. The database copy may mention
+       them, just as it may not know yet that a file from step 1 was
+       deleted. A file nothing mentions does no harm.
 
     Restore is documented as "extract the tarball, drop the DB +
     attachments into a fresh deployment, restart". There is no
@@ -288,14 +300,15 @@ def backup(output_path: Path | None) -> None:
         # however unusual on a host with a stock /tmp) by doubling
         # it, matching SQLite literal-string syntax.
         snapshot_lit = str(snapshot).replace("'", "''")
-        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-            conn.execute(text(f"VACUUM INTO '{snapshot_lit}'"))
-
-        attachments_root = Path(settings.attachments_root)
-        with tarfile.open(output_path, "w:gz") as tar:
+        # Under its own name only when complete.
+        partial = output_path.with_name(output_path.name + ".partial")
+        with tarfile.open(partial, "w:gz") as tar:
+            copied = _add_new_files(tar, set())
+            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                conn.execute(text(f"VACUUM INTO '{snapshot_lit}'"))
             tar.add(snapshot, arcname="bragi.db")
-            if attachments_root.is_dir():
-                tar.add(attachments_root, arcname="attachments")
+            _add_new_files(tar, copied)
+        partial.replace(output_path)
 
     size_mb = output_path.stat().st_size / (1024 * 1024)
     click.echo(f"backup written: {output_path} ({size_mb:.2f} MiB)")

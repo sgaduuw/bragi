@@ -2616,6 +2616,79 @@ def test_regenerate_all_purges_and_reenqueues(
     assert len(rows) == 9
 
 
+@pytest.mark.parametrize("via", ["cli", "admin"])
+def test_regenerate_all_removes_files_of_sizes_no_longer_made(
+    admin_app: Flask,
+    db_session_factory: sessionmaker[Session],
+    tmp_attachments_root: Path,
+    via: str,
+) -> None:
+    key = "a" * 64
+    folder = tmp_attachments_root / "blog" / "aa" / key
+    files = {name: folder / name for name in ("original.png", "999/webp", "800/webp")}
+    for path in files.values():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+    with db_session_factory() as db:
+        blog = db.execute(select(Site).where(Site.slug == "blog")).scalar_one()
+        attachment = Attachment(
+            site_id=blog.id,
+            filename="a.png",
+            content_type="image/png",
+            size_bytes=1,
+            storage_key=key,
+            width=2000,
+            height=1000,
+        )
+        db.add(attachment)
+        db.flush()
+        for width in (999, 800):
+            db.add(
+                AttachmentRendition(
+                    attachment_id=attachment.id,
+                    size_label=f"{width}w",
+                    format="webp",
+                    content_type="image/webp",
+                    status="done",
+                    storage_key=f"{key}/{width}/webp",
+                )
+            )
+        db.commit()
+
+    if via == "cli":
+        args = ["media", "regenerate-all", "--site", "blog", "--yes"]
+        result = admin_app.test_cli_runner().invoke(args=args)
+        assert result.exit_code == 0, result.output
+    else:
+        client = admin_app.test_client()
+        _login(client)
+        token = csrf_token(client, path="/admin/sites/blog/attachments/new")
+        url = "/admin/sites/blog/attachments/regenerate-all"
+        assert client.post(url, data={"_csrf_token": token}).status_code == 302
+
+    with db_session_factory() as db:
+        sizes = set(db.scalars(select(AttachmentRendition.size_label)))
+    assert "800w" in sizes and "999w" not in sizes
+    # 800 is made again, so its file stays until the new one replaces it.
+    left = [name for name, path in files.items() if path.exists()]
+    assert left == ["original.png", "800/webp"]
+
+
+@pytest.mark.parametrize("number", [2**63, 10**30])
+def test_a_number_too_large_for_the_database_is_a_bad_request(
+    admin_app: Flask, number: int
+) -> None:
+    client = admin_app.test_client()
+    _login(client)
+    base = "/admin/sites/blog/attachments"
+    token = csrf_token(client, path=f"{base}/new")
+
+    assert client.get(f"{base}/{number}/edit").status_code == 400
+    form = {"ids": str(number), "_csrf_token": token}
+    assert client.post(f"{base}/bulk-delete", data=form).status_code == 400
+    assert client.get(f"{base}/{2**63 - 1}/edit").status_code == 404
+
+
 def test_picker_thumbnail_uses_smallest_webp_when_available(
     admin_app: Flask,
     db_session_factory: sessionmaker[Session],

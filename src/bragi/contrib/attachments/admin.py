@@ -43,7 +43,7 @@ from werkzeug.utils import secure_filename
 from bragi.api import Crumb, set_breadcrumbs
 from bragi.contrib.attachments.cli import (
     _enqueue_missing_renditions,
-    _purge_renditions,
+    _remake_renditions,
 )
 from bragi.contrib.attachments.delivery import build_attachment_response
 from bragi.contrib.attachments.service import create_attachment_from_bytes
@@ -262,9 +262,7 @@ def regenerate_all(site_slug: str) -> ResponseReturnValue:
     with SessionLocal() as db:
         site = resolve_site_or_abort(db, site_slug)
         require_role("editor", site.id)
-        _purge_renditions(db, site)
-        added = _enqueue_missing_renditions(db, site, current_app)
-        db.commit()
+        added = _remake_renditions(db, site, current_app)
     flash(f"All image sizes dropped; queued again: {added}.", "success")
     return redirect(url_for("attachment_admin.list_attachments", site_slug=site_slug))
 

@@ -975,6 +975,20 @@ def test_api_list_bad_pagination_400(
     assert resp.status_code == 400
 
 
+def test_api_number_too_large_for_the_database_400(
+    client: FlaskClient, db_session: Session
+) -> None:
+    user = db_session.execute(select(User).where(User.email == OWNER_EMAIL)).scalar_one()
+    headers = {"Authorization": f"Bearer {_mint(db_session, user.id)}"}
+    posts = "/admin/api/sites/blog/posts"
+    for resp in (
+        client.get(f"{posts}/?offset={2**63}", headers=headers),
+        client.patch(f"{posts}/{2**63}/", json={"title": "x"}, headers=headers),
+    ):
+        assert resp.status_code == 400
+        assert resp.get_json()["error"]
+
+
 @pytest.mark.parametrize("cookie", [False, True])
 @pytest.mark.parametrize("scopes", [[], [TokenScope.POST_WRITE]])
 def test_bearer_credentials_cannot_mutate_html_admin(client, db_session, cookie, scopes):

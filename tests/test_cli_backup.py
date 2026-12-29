@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import sqlite3
 import tarfile
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from click.testing import CliRunner
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from bragi.cli import bragi as cms
@@ -168,3 +171,95 @@ def test_backup_refuses_non_sqlite_engine(
     assert result.exit_code == 2
     assert "requires SQLite" in (result.stderr or result.output)
     assert "pg_dump" in (result.stderr or result.output)
+
+
+def _backup_while(
+    during_snapshot: Callable[[], object],
+    db: Session,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> set[str]:
+    """Back up, run `during_snapshot` around the database copy, list the files."""
+    test_engine = db.get_bind()
+    monkeypatch.setattr("bragi.cli.engine", test_engine)
+    monkeypatch.setattr("bragi.cli.settings.attachments_root", str(tmp_path / "uploads"))
+    copied = []
+
+    def hook(_conn: object, _cur: object, statement: str, *_: object) -> None:
+        if statement.startswith("VACUUM INTO"):
+            during_snapshot()
+            copied.append(statement)
+
+    event.listen(test_engine, "before_cursor_execute", hook)
+    output = tmp_path / "out.tar.gz"
+    try:
+        result = CliRunner().invoke(cms, ["backup", "--output", str(output)])
+    finally:
+        event.remove(test_engine, "before_cursor_execute", hook)
+    assert result.exit_code == 0, repr(result.exception)
+    assert len(copied) == 1
+    with tarfile.open(output, "r:gz") as tar:
+        names = tar.getnames()
+        for member in tar.getmembers():
+            if member.isfile():
+                assert tar.extractfile(member).read()  # type: ignore[union-attr]
+    assert "bragi.db" in names
+    assert len(names) == len(set(names))
+    return set(names)
+
+
+def test_backup_keeps_files_added_or_removed_around_the_database_copy(
+    populated_db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The copy may hold a row for either file, so both must be in the backup."""
+    uploads = tmp_path / "uploads"
+    (uploads / "blog" / "aa").mkdir(parents=True)
+    old, new = uploads / "blog" / "aa" / "old", uploads / "blog" / "bb" / "new"
+    old.write_text("old")
+
+    def change() -> None:
+        old.unlink()
+        new.parent.mkdir()
+        new.write_text("new")
+
+    names = _backup_while(change, populated_db, tmp_path, monkeypatch)
+
+    assert {"attachments/blog/aa/old", "attachments/blog/bb/new"} <= names
+
+
+def test_a_failed_backup_leaves_no_archive_that_looks_complete(
+    populated_db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "uploads").mkdir()
+    output = tmp_path / "out.tar.gz"
+    output.write_bytes(b"an earlier backup")
+
+    def fail() -> None:
+        raise OSError("disk full")
+
+    with pytest.raises(AssertionError, match="disk full"):
+        _backup_while(fail, populated_db, tmp_path, monkeypatch)
+
+    assert output.read_bytes() == b"an earlier backup"
+
+
+def test_backup_continues_when_a_file_is_deleted_while_copying(
+    populated_db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    for name in ("a", "b", "c"):
+        (uploads / name).write_text(name)
+    real = tarfile.TarFile.gettarinfo
+
+    def delete_b_first(self: tarfile.TarFile, name: object = None, *args: Any, **kw: Any) -> Any:
+        if str(name).endswith("/b"):
+            (uploads / "b").unlink(missing_ok=True)
+        return real(self, name, *args, **kw)
+
+    monkeypatch.setattr(tarfile.TarFile, "gettarinfo", delete_b_first)
+
+    names = _backup_while(lambda: None, populated_db, tmp_path, monkeypatch)
+
+    assert {"attachments/a", "attachments/c"} <= names
+    assert "attachments/b" not in names

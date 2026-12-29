@@ -340,8 +340,11 @@ files) plus the contents of `Settings.attachments_root` as
 `attachments/`. Default output: `bragi-backup-YYYYMMDD-HHMMSS.tar.gz`
 in the current working directory.
 
-The database snapshot and media copy are separate steps. Stop all writers
-for a consistent pair, including delivery and background jobs. A missing
+The site can stay in use: the files are copied first, then the database, and
+then the files added since, so the backup has every file its database mentions.
+It can also hold files that were deleted meanwhile. Before an upgrade, do stop
+all writers: a change made after the backup is lost if you have to restore it.
+An unfinished archive has `.partial` added to its name. A missing
 attachments directory is silently omitted. Configuration, secrets, application
 versions and external storage must be retained separately.
 

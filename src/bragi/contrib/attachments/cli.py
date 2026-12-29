@@ -37,7 +37,7 @@ from bragi.core.models.site import Site
 from bragi.core.storage import read_bytes as storage_read_bytes
 from bragi.core.storage import resolve as resolve_storage
 from bragi.core.storage import site_files, store_rendition, write_atomic
-from bragi.core.storage_refs import lock_site_files
+from bragi.core.storage_refs import lock_site_files, remove_unused_files
 from bragi.core.themes import rendition_target_content_type, resolved_widths
 from bragi.core.time import naive_utcnow
 from bragi.settings import settings
@@ -367,23 +367,29 @@ def process_renditions(limit: int | None) -> None:
     click.echo(f"processed {done_count} rendition(s); {failed_count} failed/re-pended")
 
 
-def _purge_renditions(db: Session, site: Site) -> int:
-    """Delete every rendition row for `site`. Returns the count.
+def _remake_renditions(db: Session, site: Site, app: Any) -> int:
+    """Drop every rendition of `site` and queue the ones its theme wants.
 
-    Shared between the `bragi media regenerate-all` CLI and the
-    admin POST endpoint. The on-disk rendition files are left
-    behind; the worker will overwrite them on the next pass.
-    Caller owns the transaction commit.
+    Shared between the `bragi media regenerate-all` CLI and the admin
+    POST endpoint. Commits, and removes the files of sizes that are no
+    longer made. The others stay until the worker replaces them. Returns
+    the number queued.
     """
-    attachment_ids = [
-        a.id for a in db.execute(select(Attachment).where(Attachment.site_id == site.id)).scalars()
-    ]
-    if not attachment_ids:
-        return 0
-    result = db.execute(
-        sa_delete(AttachmentRendition).where(AttachmentRendition.attachment_id.in_(attachment_ids))
-    )
-    return int(getattr(result, "rowcount", 0) or 0)
+    # Before reading the keys: the worker may be finishing a file.
+    lock_site_files(db, site.id)
+    keys = db.scalars(
+        sa_delete(AttachmentRendition)
+        .where(
+            AttachmentRendition.attachment_id.in_(
+                select(Attachment.id).where(Attachment.site_id == site.id)
+            )
+        )
+        .returning(AttachmentRendition.storage_key)
+    ).all()
+    added = _enqueue_missing_renditions(db, site, app)
+    db.commit()
+    remove_unused_files(db, site.id, site.upload_folder, [key for key in keys if key])
+    return added
 
 
 def _enqueue_missing_renditions(db: Session, site: Site, app: Any) -> int:
@@ -492,9 +498,7 @@ def regenerate_all(site_slug: str, yes: bool) -> None:
         if site is None:
             click.echo(f"No site with slug {site_slug!r}.", err=True)
             raise click.exceptions.Exit(1)
-        _purge_renditions(db, site)
-        added = _enqueue_missing_renditions(db, site, current_app)
-        db.commit()
+        added = _remake_renditions(db, site, current_app)
     click.echo(f"Enqueued {added} pending rendition(s) for site {site_slug!r}.")
 
 
@@ -532,6 +536,11 @@ def strip_stored_metadata(site_slug: str | None, dry_run: bool) -> None:
                     click.echo(f"not cleaned: {path}: {exc}", err=True)
                     continue
                 dirty = clean != data
+                if not dry_run:
+                    lock_site_files(db, site.id)
+                    if not path.exists():
+                        db.rollback()  # deleted while it was being cleaned
+                        continue
                 if dirty:
                     cleaned += 1
                     click.echo(f"{'would clean' if dry_run else 'cleaned'}: {path}")
