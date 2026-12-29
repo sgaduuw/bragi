@@ -247,7 +247,7 @@ def register_template_globals(env: jinja2.Environment) -> None:
     def _active_theme_slug() -> str:
         """Resolved theme slug for the current request, defaulting to 'default'.
 
-        Mirrors `ThemeAwareLoader._active_theme_slug` but exposed as a
+        Mirrors `bragi.core.themes._active_theme` but exposed as a
         Jinja global so templates can reference theme-relative static
         paths (e.g. resume.css) without hard-coding the slug.
 
