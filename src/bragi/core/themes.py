@@ -5,9 +5,9 @@ The delivery app wraps its existing loader chain with
 active site's theme slug (`g.site.theme`, or `"default"` when
 NULL) through the registry and tries the theme's
 `template_loader` first. Misses fall through to the fallback
-chain (`bragi/templates/`, then plugin templates), so a theme
-that overrides only one or two templates still picks up
-everything else.
+chain (`bragi/templates/`), and Flask looks in the plugins' own
+templates last, so a theme that overrides only one or two
+templates still picks up everything else.
 
 The in-tree `bragi.contrib.theme_default` package registers the
 `"default"` slug and owns the canonical site shell. A site with
@@ -76,7 +76,8 @@ class ThemeTemplateCache(LRUCache):
     """Jinja's template cache, with a separate entry per theme.
 
     Only the two methods that `jinja2.Environment` uses, directly and
-    through `get`, take the theme into account.
+    through `get`, take the theme into account. `Environment.overlay()`
+    gives the overlay a plain cache, which would mix themes.
     """
 
     @staticmethod

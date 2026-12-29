@@ -429,6 +429,22 @@ def test_shared_macro_file_uses_the_active_themes_partial() -> None:
     assert [render(s) for s in "xyxy"] == ["ICON_x", "ICON_y", "ICON_x", "ICON_y"]
 
 
+def test_edited_template_file_shows_without_restart(tmp_path: Path) -> None:
+    import os
+
+    from flask import render_template
+
+    app = create_delivery_app()
+    app.jinja_loader.fallback.loaders.append(jinja2.FileSystemLoader(tmp_path))
+    page = tmp_path / "page.html"
+    page.write_text("before")
+    with app.test_request_context("/"):
+        assert render_template("page.html") == "before"
+        page.write_text("after")
+        os.utime(page, (1, 1))  # A new mtime, however fast the test runs.
+        assert render_template("page.html") == "after"
+
+
 def test_theme_loader_outside_request_context_is_safe() -> None:
     """`ThemeAwareLoader` must not raise when there's no Flask context.
     Tests that import the loader directly (e.g. unit tests) shouldn't
