@@ -659,8 +659,8 @@ def _render_edit_form(site: Site, db: Session, form_action: str) -> ResponseRetu
     old_home_page_id = site.home_page_id
     # Theme-switch hook: enqueue pending renditions for any
     # (width, format) the new theme wants but doesn't have, and
-    # delete rendition rows + files for widths the new theme
-    # no longer wants. Original is untouched.
+    # delete rendition rows for widths the new theme no longer
+    # wants; their files go after the commit. Original is untouched.
     dropped_files: list[str] = []
     if theme_value != site.theme:
         dropped_files = _sync_renditions_for_theme(

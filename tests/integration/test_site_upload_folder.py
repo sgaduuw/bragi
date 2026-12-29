@@ -31,7 +31,7 @@ from bragi.core.models.local_credential import LocalCredential
 from bragi.core.models.site import Site
 from bragi.core.models.user import User
 from bragi.core.render.markdown import render_markdown
-from bragi.core.storage_refs import remove_unused_files, storage_key_in_use
+from bragi.core.storage_refs import remove_unused_files, storage_keys_in_use
 from tests.conftest import csrf_token, make_test_site
 
 EMAIL = "ada@example.com"
@@ -390,8 +390,8 @@ def test_smaller_versions_count_as_use_only_on_their_own_site(
         )
         db_session.add(renditions[id_])
     db_session.flush()
-    assert storage_key_in_use(db_session, site_id, "c" * 64)
+    assert "c" * 64 in storage_keys_in_use(db_session, site_id)
     db_session.delete(renditions[site_id])
     db_session.flush()
-    assert not storage_key_in_use(db_session, site_id, "c" * 64)
-    assert storage_key_in_use(db_session, other.id, "c" * 64)
+    assert "c" * 64 not in storage_keys_in_use(db_session, site_id)
+    assert "c" * 64 in storage_keys_in_use(db_session, other.id)

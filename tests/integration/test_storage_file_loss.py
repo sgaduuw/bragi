@@ -14,6 +14,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from bragi.contrib.attachments import cli, service
+from bragi.contrib.datasets import admin as dataset_admin
 from bragi.core import storage
 from bragi.core.models import Dataset
 from bragi.core.models.attachment import Attachment
@@ -150,6 +151,17 @@ def test_theme_switch_removes_files_only_when_it_is_saved(
     row.width, row.height = 30, 30
     key = f"{row.storage_key}/21/webp"
     storage.store_rendition("new", row.storage_key, width=21, format_slug="webp", data=b"small")
+    reindexed, _ = storage.store_bytes("new", b"made by reindex")
+    db_session.add(
+        AttachmentRendition(
+            attachment_id=row.id,
+            size_label="22w",
+            format="original",
+            content_type="image/webp",
+            status="done",
+            storage_key=reindexed,
+        )
+    )
     db_session.add(
         AttachmentRendition(
             attachment_id=row.id,
@@ -175,13 +187,9 @@ def test_theme_switch_removes_files_only_when_it_is_saved(
     status = admin.post(f"/admin/sites/{site_id}/edit", data=data).status_code
 
     assert status == (500 if fails else 302)
-    left = db_session.scalars(select(AttachmentRendition.storage_key)).all()
-    assert left == ([key] if fails else [])
-    if fails:
-        assert storage.read_bytes("new", key) == b"small"
-    else:
-        with pytest.raises(FileNotFoundError):
-            storage.read_bytes("new", key)
+    left = set(db_session.scalars(select(AttachmentRendition.storage_key)))
+    assert left == ({key, reindexed} if fails else set())
+    assert {k for k, _ in storage.site_files("new")} == {row.storage_key} | left
 
 
 def test_a_failed_clean_up_does_not_undo_or_fail_the_delete(
@@ -262,3 +270,109 @@ def test_reindex_of_an_image_deleted_meanwhile(
     versions = db_session.scalars(select(AttachmentRendition.storage_key)).all()
     assert len(versions) == (0 if deleted else 1)
     assert len(storage.site_files("new")) == len(before) + len(versions)
+
+
+def _image(color: str) -> tuple[io.BytesIO, str, str]:
+    out = io.BytesIO()
+    Image.new("RGB", (400, 300), color).save(out, "PNG")
+    return io.BytesIO(out.getvalue()), "photo.png", "image/png"
+
+
+@pytest.mark.parametrize("change", ["replaced", "queued"])
+def test_reindex_of_an_image_changed_meanwhile(
+    admin: FlaskClient,  # noqa: F811
+    db_session: Session,  # noqa: F811
+    uploads: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    assert _post(admin, "attachments/new", file=_image("red")) == 302
+    db_session.execute(text("DELETE FROM attachment_renditions"))
+    db_session.commit()
+    old_id = db_session.scalar(select(Attachment.id))
+    lock = cli.lock_site_files
+    calls: list[int] = []
+
+    def lock_after_a_change(db: Session, site_id: int) -> None:  # noqa: F811
+        calls.append(site_id)
+        if change == "replaced":
+            db_session.execute(text("DELETE FROM attachments"))
+            db_session.commit()
+            assert _post(admin, "attachments/new", file=_image("blue")) == 302
+            assert db_session.scalar(select(Attachment.id)) == old_id
+            db_session.execute(text("DELETE FROM attachment_renditions"))
+            db_session.commit()
+        else:
+            assert _post(admin, "attachments/regenerate-missing") == 302
+        lock(db, site_id)
+
+    monkeypatch.setattr(cli, "lock_site_files", lock_after_a_change)
+    result = admin.application.test_cli_runner().invoke(args=["media", "reindex"])
+
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1
+    done = select(AttachmentRendition.id).where(AttachmentRendition.status == "done")
+    assert db_session.scalars(done).all() == []
+
+
+def test_reupload_during_another_reupload(
+    admin: FlaskClient,  # noqa: F811
+    db_session: Session,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The last upload wins, also when it has the contents from before the other."""
+    assert _new_dataset(admin, "d", DATA) == 302
+    lock = dataset_admin.lock_site_files
+    calls: list[int] = []
+
+    def lock_after_another_upload(db: Session, site_id: int) -> None:  # noqa: F811
+        calls.append(site_id)
+        if len(calls) == 1:
+            file = (io.BytesIO(b"a\n2\n"), "d.csv")
+            assert _post(admin, "datasets/d/reupload", file=file) == 302
+        lock(db, site_id)
+
+    monkeypatch.setattr(dataset_admin, "lock_site_files", lock_after_another_upload)
+    assert _post(admin, "datasets/d/reupload", file=(io.BytesIO(DATA), "d.csv")) == 302
+
+    assert len(calls) == 2
+    [key] = db_session.scalars(select(Dataset.storage_key))
+    assert storage.read_bytes("new", key) == DATA
+    assert [k for k, _ in storage.site_files("new")] == [key]
+
+
+def test_clean_up_reads_the_used_files_once(
+    db_session: Session,  # noqa: F811
+    site_id: int,  # noqa: F811
+) -> None:
+    statements: list[str] = []
+    raw = db_session.connection().connection.driver_connection
+    assert raw is not None
+    raw.set_trace_callback(statements.append)
+    remove_unused_files(db_session, site_id, "new", [str(n) for n in range(500)])
+    raw.set_trace_callback(None)
+    assert any("attachment_renditions" in s for s in statements)
+    assert len(statements) < 10
+
+
+def test_clean_up_holds_the_lock_while_it_removes_files(
+    db_session: Session,  # noqa: F811
+    site_id: int,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    [row] = _add_media(db_session, site_id, b"photo")
+    key = row.storage_key
+    db_session.delete(row)
+    db_session.commit()
+    locked = []
+
+    def used(db: Session, site_id: int) -> set[str]:  # noqa: F811
+        raw = db.connection().connection.driver_connection
+        assert raw is not None
+        locked.append(raw.in_transaction)
+        return set()
+
+    monkeypatch.setattr("bragi.core.storage_refs.storage_keys_in_use", used)
+    remove_unused_files(db_session, site_id, "new", [key])
+    assert locked == [True]
+    assert storage.site_files("new") == []

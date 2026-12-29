@@ -154,9 +154,19 @@ def reindex(site_slug: str | None, dry_run: bool) -> None:
             # Lock only now: resizing is slow.
             if made:
                 lock_site_files(db, site.id)
-                if db.scalar(select(Attachment.id).where(Attachment.id == att_id)) is None:
+                # Compare the file too: SQLite reuses the id of a deleted image.
+                key = db.scalar(select(Attachment.storage_key).where(Attachment.id == att_id))
+                if key != att.storage_key:
                     db.rollback()
                     continue
+                queued = set(
+                    db.scalars(
+                        select(AttachmentRendition.size_label).where(
+                            AttachmentRendition.attachment_id == att_id
+                        )
+                    )
+                )
+                made = [item for item in made if f"{item[0]}w" not in queued]
             for target_width, resized, resized_meta in made:
                 resized_key, resized_size = backend.store(site.upload_folder, resized)
                 db.add(
