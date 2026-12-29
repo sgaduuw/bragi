@@ -19,12 +19,12 @@ WORKDIR /app
 ARG BRAGI_VERSION
 RUN test -n "${BRAGI_VERSION}" \
     || (echo "BRAGI_VERSION build-arg is required" && exit 1)
-# A new version doesn't show up everywhere on PyPI at once. Retry here for
-# about 10 minutes: a check elsewhere can pass while this build still gets
-# an older index (v1.33.0).
-RUN for i in $(seq 40); do \
+# A new version doesn't show up everywhere on PyPI at once. Retry here
+# for about 30 minutes: PyPI's index may be cached for 10, and a check
+# elsewhere can pass while this build still gets an older one (v1.33.0).
+RUN for i in $(seq 120); do \
         pip install --no-cache-dir "bragi-cms==${BRAGI_VERSION}" && exit 0; \
-        echo "attempt ${i} of 40 failed"; \
+        echo "attempt ${i} of 120 failed"; \
         sleep 15; \
     done; \
     exit 1

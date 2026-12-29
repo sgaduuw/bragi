@@ -928,11 +928,13 @@ Release event, after the upload to PyPI.
 
 PyPI does not show a new version everywhere at once: its CDN nodes
 catch up one by one. The Dockerfiles therefore retry `pip install`,
-40 times with 15 seconds in between. Nothing in `release.yml` waits
-for PyPI.
+120 times with 15 seconds in between, so for about 30 minutes. PyPI
+lets its index be cached for 10 minutes, and 4 of the 7 releases from
+v1.54.0 to v1.57.1 waited just over that (604 to 613 seconds). Nothing
+in `release.yml` waits for PyPI.
 
 Two separate wait steps came before this, and both passed while the
-install still failed. A `curl` on the JSON metadata (v1.27.0 to
+install still failed. A `curl` on the JSON metadata (v1.27.1 to
 v1.27.5) got a 200 well before pip could find the version. A
 `pip download` on the runner (v1.27.6 to v1.57.1) used the right
 command from the wrong place: the build container has another network
@@ -941,8 +943,9 @@ v1.33.0 and of the Zelda theme's v0.4.20. **For any "wait for
 external state" step in CI, let the consumer itself retry; a check
 beside it can only be a proxy.**
 
-The cost: an install that fails for another reason takes at least 10
-minutes to fail. pip's own error is in the log of every attempt. If
+The cost: an install that fails for another reason takes at least 30
+minutes to fail, and at most the hour that `publish-docker` may run.
+pip's own error is in the log of every attempt. If
 PyPI needs longer than that, `gh run rerun <id> --failed` rebuilds
 only the images; publish-pypi is not repeated.
 

@@ -11,7 +11,7 @@ DOCKER = Path(__file__).parents[2] / "docker"
 
 
 @pytest.mark.parametrize("image", ["admin", "delivery"])
-@pytest.mark.parametrize(("missing", "status", "tries"), [(0, 0, 1), (2, 0, 3), (999, 1, 40)])
+@pytest.mark.parametrize(("missing", "status", "tries"), [(0, 0, 1), (2, 0, 3), (999, 1, 120)])
 def test_install_is_retried(
     tmp_path: Path, image: str, missing: int, status: int, tries: int
 ) -> None:

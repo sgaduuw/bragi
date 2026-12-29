@@ -5,7 +5,8 @@ name: Diagnose PyPI routing
 # `pip download` of it works. The build log shows pip's own error; this
 # workflow also shows the raw responses: a 404 (stale CDN), 403 (rate
 # limit), TCP error, or something stranger. It runs on the runner, not
-# in the build container, which can reach another CDN node.
+# in the build container, which can reach another CDN node. A runner
+# Python older than bragi's `requires-python` also gives "not found".
 #
 # Dispatch with the version under investigation:
 #
