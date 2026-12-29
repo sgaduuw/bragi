@@ -82,7 +82,10 @@ def create_delivery_app() -> Flask:
         chain: jinja2.BaseLoader = jinja2.ChoiceLoader([app.jinja_loader, package_loader])
     else:
         chain = package_loader
-    app.jinja_loader = ThemeAwareLoader(chain)
+    app.jinja_loader = chain
+    # Around Flask's own loader, which adds the plugins' blueprint templates
+    # to `app.jinja_loader`. Those need the theme check below as well.
+    app.jinja_env.loader = ThemeAwareLoader(app.create_global_jinja_loader())
     # Jinja's Environment caches compiled templates by name. Once
     # `delivery/base.html` is compiled under one site's theme,
     # subsequent requests for the same name from a site with a

@@ -12,6 +12,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - Deleting a file that another site also has now removes this site's copy from disk. It used to stay behind, also after both sites deleted the file. Copies left behind earlier are not cleaned up.
 - Deleting a dataset or uploading a new version while the database was busy could fail and still remove its file. The file now stays when the change fails.
+- With several sites on different themes, a theme's own version of a plugin template, such as the site menu, stays in use. After a visit to a site without that version, the plugin's own copy was shown until the next restart.
 
 ## [1.57.0] - 2026-12-29
 

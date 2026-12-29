@@ -296,6 +296,58 @@ def test_theme_swap_between_sites_invalidates_template_cache(
     assert b"ALPHA_BASE" in resp_alpha_again.data
 
 
+def test_theme_override_of_a_plugin_template_survives_another_themes_request(
+    db_session: Session,
+    patched_session_locals: sessionmaker[Session],
+) -> None:
+    """A theme's `_site_nav.html` stays in use after another theme's site
+    loaded the nav plugin's own copy: plugin templates come from their
+    blueprint, so they need the theme check as well."""
+    owner = make_test_user(db_session)
+    for slug, theme in (("alpha", "alpha-theme"), ("plain", None)):
+        db_session.add(
+            Site(
+                slug=slug,
+                hostname=f"{slug}.example.com",
+                title=slug,
+                canonical_url=f"https://{slug}.example.com",
+                active=True,
+                theme=theme,
+                owner_user_id=owner.id,
+            )
+        )
+    db_session.commit()
+
+    app = create_delivery_app()
+    app.extensions["registry"].add_theme(
+        ThemeSpec(
+            slug="alpha-theme",
+            display_name="Alpha",
+            template_loader=jinja2.DictLoader({"delivery/_site_nav.html": "ALPHA_NAV"}),
+        )
+    )
+
+    @app.route("/__nav")
+    def _nav():
+        from flask import render_template
+
+        return render_template("delivery/_site_nav.html")
+
+    client = app.test_client()
+
+    def nav(host: str) -> bytes:
+        resp = client.get("/__nav", headers={"Host": f"{host}.example.com"})
+        assert resp.status_code == 200
+        return resp.data
+
+    assert [nav(h) == b"ALPHA_NAV" for h in ("plain", "alpha", "plain", "alpha")] == [
+        False,
+        True,
+        False,
+        True,
+    ]
+
+
 def test_theme_loader_outside_request_context_is_safe() -> None:
     """`ThemeAwareLoader` must not raise when there's no Flask context.
     Tests that import the loader directly (e.g. unit tests) shouldn't
