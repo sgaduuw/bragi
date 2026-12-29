@@ -6,6 +6,9 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- Building the container images waits up to 30 minutes for PyPI to list the new version. The separate check before it could pass too early, which made the images of a release late.
+
 ## [1.57.1] - 2026-12-29
 
 ### Changed

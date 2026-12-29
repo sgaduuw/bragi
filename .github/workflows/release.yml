@@ -4,10 +4,9 @@ on:
   release:
     types: [published]
   # workflow_dispatch is the operator-recovery path for cases where
-  # publish-pypi succeeded but publish-docker exhausted its PyPI
-  # propagation budget (matrix runners can hit a CDN edge stuck
-  # behind pypi.org's primary node by tens of minutes; see v1.31.0
-  # for the incident that prompted this trigger). Dispatch with the
+  # publish-pypi succeeded but publish-docker failed, for instance
+  # because PyPI took longer to list the new version than the
+  # Dockerfiles keep retrying. Dispatch with the
   # already-published version to re-fire publish-docker alone;
   # publish-pypi self-skips on this path so PyPI is not re-uploaded.
   workflow_dispatch:
@@ -71,6 +70,8 @@ jobs:
         (github.event_name == 'workflow_dispatch' && needs.publish-pypi.result == 'skipped')
       )
     runs-on: ubuntu-latest
+    # The Dockerfiles retry any failed install, also one that is slow to fail.
+    timeout-minutes: 60
     strategy:
       matrix:
         image: [admin, delivery]
@@ -80,20 +81,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
-
-      # The propagation gate below uses `python3 -m pip download`
-      # against the pinned bragi-cms version. pip honours the
-      # `Requires-Python` constraint advertised on the simple index,
-      # so this Python MUST satisfy the bragi-cms floor: ubuntu-latest
-      # currently ships Python 3.12.3 by default, and v1.31.0 raised
-      # the floor to 3.14, which would make pip silently refuse to
-      # resolve the just-published wheel (the error reads
-      # `Could not find a version that satisfies` and looks identical
-      # to a propagation lag). Pin a Python that satisfies the floor.
-      # If the bragi-cms floor moves again, bump this too.
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.14"
 
       - name: Resolve version
         id: version
@@ -109,43 +96,6 @@ jobs:
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-
-      # The publish-pypi job above succeeded, but the pip resolver
-      # behind `pip install` can lag PyPI's JSON metadata at busy
-      # CDN nodes. v1.27.2, v1.27.4, and v1.27.5 all saw the docker
-      # job's `pip install` race the propagation while the old probe
-      # (curl against the JSON endpoint) already reported 200. Probe
-      # with pip itself so the gate exercises the same resolver path
-      # the docker build is about to take; only when pip can actually
-      # resolve AND fetch the wheel do we proceed. The temporary
-      # download directory is discarded; this step does not pre-warm
-      # any pip cache the docker build reads.
-      - name: Wait for PyPI propagation
-        # Budget is 1800s (180 x 10s). The 600s ceiling stood from
-        # v1.27.6 through v1.31.0; the v1.31.0 incident that
-        # raised it to 1800s turned out to be a Python-version skew
-        # in this very gate (the setup-python step above is the
-        # actual fix), not CDN-side lag. The wider budget is kept
-        # as belt-and-suspenders for genuine CDN outliers.
-        run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          for i in $(seq 1 180); do
-            rm -rf /tmp/pypi-check
-            mkdir -p /tmp/pypi-check
-            if python3 -m pip download \
-                --no-deps \
-                --quiet \
-                --dest /tmp/pypi-check \
-                "bragi-cms==${VERSION}" 2>/dev/null; then
-              echo "bragi-cms==${VERSION} resolvable on PyPI (attempt ${i})"
-              rm -rf /tmp/pypi-check
-              exit 0
-            fi
-            echo "attempt ${i}: bragi-cms==${VERSION} not yet resolvable on PyPI"
-            sleep 10
-          done
-          echo "PyPI did not surface bragi-cms==${VERSION} after 1800s; check publish-pypi step output and re-run this job"
-          exit 1
 
       # QEMU registers binfmt handlers for foreign architectures
       # so the amd64 runner can execute arm64 build steps under
