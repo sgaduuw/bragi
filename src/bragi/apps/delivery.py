@@ -25,7 +25,7 @@ from bragi.core.middleware.site_resolver import register_site_resolver
 from bragi.core.registry import Registry
 from bragi.core.render.markdown import install_app_renderer
 from bragi.core.render.transforms import TransformRegistry
-from bragi.core.themes import ThemeAwareLoader
+from bragi.core.themes import ThemeAwareLoader, ThemeTemplateCache
 from bragi.core.time import utc_iso
 from bragi.plugins import create_plugin_manager
 from bragi.settings import assert_secret_key_safe, settings
@@ -82,22 +82,11 @@ def create_delivery_app() -> Flask:
         chain: jinja2.BaseLoader = jinja2.ChoiceLoader([app.jinja_loader, package_loader])
     else:
         chain = package_loader
-    app.jinja_loader = chain
-    # Around Flask's own loader, which adds the plugins' blueprint templates
-    # to `app.jinja_loader`. Those need the theme check below as well.
-    app.jinja_env.loader = ThemeAwareLoader(app.create_global_jinja_loader())
-    # Jinja's Environment caches compiled templates by name. Once
-    # `delivery/base.html` is compiled under one site's theme,
-    # subsequent requests for the same name from a site with a
-    # different theme return the cached compile and never consult
-    # `ThemeAwareLoader`. `auto_reload=True` makes Jinja invoke the
-    # `uptodate` callable on every render; `ThemeAwareLoader`
-    # returns one that fails whenever the active theme has a
-    # different source for the template. The cache still functions
-    # for same-theme repeats and for templates that the themes
-    # share (uptodate returns True, no reparse). Without
-    # this pair switching themes in the admin appears to do
-    # nothing.
+    app.jinja_loader = ThemeAwareLoader(chain)
+    # Compiled templates are cached by name; keep those of each theme apart.
+    # 400 is Jinja's default size.
+    app.jinja_env.cache = ThemeTemplateCache(400)  # type: ignore[assignment]
+    # Pick up edited template files without a restart.
     app.jinja_env.auto_reload = True
 
     pm = create_plugin_manager()
