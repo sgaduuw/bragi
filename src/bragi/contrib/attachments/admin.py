@@ -414,7 +414,6 @@ def upload_attachment(site_slug: str) -> ResponseReturnValue:
         site = resolve_site_or_abort(db, site_slug)
         require_role("author", site.id)
         site_id = site.id
-        site_slug_for_storage = site.slug
         # Carry the theme slug across the session boundary so the
         # enqueue block below doesn't have to re-load the Site row.
         site_theme_slug = site.theme
@@ -493,7 +492,6 @@ def upload_attachment(site_slug: str) -> ResponseReturnValue:
         result = create_attachment_from_bytes(
             db,
             site_id=site_id,
-            site_slug=site_slug_for_storage,
             site_theme_slug=site_theme_slug,
             filename=filename,
             content_type=content_type,
@@ -639,7 +637,7 @@ def _delete_one_attachment(db: Session, site: Site, row: Attachment) -> BulkOutc
     our lock remains a separate upload-side race; fixing it requires storing
     again inside the upload's insert transaction.
     """
-    site_slug_for_storage = site.slug
+    folder = site.upload_folder
     storage_key = row.storage_key
     filename = row.filename
     rendition_keys = [
@@ -675,7 +673,7 @@ def _delete_one_attachment(db: Session, site: Site, row: Attachment) -> BulkOutc
             ).scalar_one_or_none()
         )
         if still_used is None:
-            backend.remove(site_slug_for_storage, key)
+            backend.remove(folder, key)
 
     return Ok(captured)
 

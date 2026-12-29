@@ -68,11 +68,11 @@ def build_attachment_response(site: object, storage_key: str) -> Response:
 
     `site` is typed as `object` because the route layer has
     already done the multisite scoping; this helper only needs
-    `site.id` and `site.slug`. Keeping it loose here avoids a
+    `site.id` and `site.upload_folder`. Keeping it loose here avoids a
     circular import on `bragi.core.models.site.Site`.
     """
     site_id: int = site.id  # type: ignore[attr-defined]
-    site_slug: str = site.slug  # type: ignore[attr-defined]
+    folder: str = site.upload_folder  # type: ignore[attr-defined]
 
     with SessionLocal() as db:
         row = db.execute(
@@ -105,7 +105,7 @@ def build_attachment_response(site: object, storage_key: str) -> Response:
             filename = parent.filename if parent is not None else storage_key
 
     try:
-        data = resolve_storage(current_app).read(site_slug, storage_key)
+        data = resolve_storage(current_app).read(folder, storage_key)
     except FileNotFoundError:
         abort(404)
 

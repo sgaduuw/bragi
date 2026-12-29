@@ -6,6 +6,17 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.57.0] - 2026-12-29
+
+### Changed
+- Storage backends get a fixed folder name per site (`Site.upload_folder`) where they got the site's slug. For existing sites it is the current slug. `bragi site list` shows it. This release has a database migration.
+
+### Fixed
+- Images and datasets stay online when a site's slug changes. They were looked up under the new slug while the files were still under the old one. If you changed a slug in an earlier version and files are missing, see "Files missing after changing a site's slug" in `docs/recovery.md`.
+- `bragi media strip-metadata` corrects the recorded file size after an earlier run was interrupted.
+- Images still stored in the layout from before the renditions can get smaller versions, can be uploaded again and no longer break a theme switch. For smaller versions that failed before, run `bragi media regenerate-all --site <slug> --yes`.
+- A dataset opens again when the media library has a file with exactly the same contents.
+
 ## [1.56.1] - 2026-12-28
 
 ### Security

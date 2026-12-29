@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 from bragi.core.image_metadata import strip_metadata
 from bragi.core.models.attachment import Attachment
 from bragi.core.models.attachment_rendition import AttachmentRendition
+from bragi.core.models.site import Site
 from bragi.core.storage import store_original
 from bragi.core.themes import rendition_target_content_type, resolved_widths
 
@@ -56,7 +57,6 @@ def create_attachment_from_bytes(
     db: Session,
     *,
     site_id: int,
-    site_slug: str,
     site_theme_slug: str | None,
     filename: str,
     content_type: str,
@@ -86,7 +86,8 @@ def create_attachment_from_bytes(
     """
     # The original is public, so its metadata must never reach storage.
     data = strip_metadata(data)
-    storage_key, size = store_original(site_slug, content_type=content_type, data=data)
+    folder = db.get_one(Site, site_id).upload_folder
+    storage_key, size = store_original(folder, content_type=content_type, data=data)
 
     existing = db.execute(
         select(Attachment).where(

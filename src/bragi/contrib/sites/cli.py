@@ -167,7 +167,10 @@ def list_sites() -> None:
 
     for site in sites:
         active_marker = "" if site.active else " [inactive]"
-        click.echo(f"{site.id:>4}  {site.slug:<20}  {site.hostname}{active_marker}")
+        click.echo(
+            f"{site.id:>4}  {site.slug:<20}  {site.hostname}{active_marker}"
+            f"  uploads: {site.upload_folder}"
+        )
 
 
 @site_group.group("alias", help="Manage hostname aliases for a Site.")
