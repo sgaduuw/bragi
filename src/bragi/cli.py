@@ -13,6 +13,7 @@ still works via FlaskGroup's app-factory discovery.
 
 from __future__ import annotations
 
+import os
 import sys
 import tarfile
 import tempfile
@@ -234,14 +235,35 @@ def db_vacuum() -> None:
     click.echo("db vacuum: ok")
 
 
-def _add_new_files(tar: tarfile.TarFile, known: set[Path]) -> set[Path]:
-    """Add the attachments that aren't in `known`; return all there are now."""
-    root = Path(settings.attachments_root)
-    found = {root, *root.rglob("*")} if root.is_dir() else set()
-    for path in sorted(found - known):
-        with suppress(FileNotFoundError):  # deleted since the listing
-            tar.add(path, arcname=Path("attachments") / path.relative_to(root), recursive=False)
-    return found
+def _add_new_files(tar: tarfile.TarFile, added: dict[Path, bool]) -> None:
+    """Add the attachments that aren't in `added`, and note them there, with
+    True for a file. A missing folder adds nothing; an unreadable one raises."""
+
+    def ignore_deleted(exc: OSError) -> None:
+        if not isinstance(exc, FileNotFoundError):
+            raise exc
+
+    root = Path(settings.attachments_root).resolve()
+    for folder, subfolders, names in os.walk(root, onerror=ignore_deleted):
+        here = Path(folder)
+        if added.get(here):
+            # An old `<sha>` file, now uploaded again as a folder. We have the
+            # same bytes, and an archive can't hold both.
+            subfolders.clear()
+            continue
+        for path in (here, *(here / name for name in sorted(subfolders + names))):
+            if path in added or str(path) == tar.name:
+                continue
+            arcname = str(Path("attachments") / path.relative_to(root))
+            is_file = path.is_file() and not path.is_symlink()
+            with suppress(FileNotFoundError):  # deleted since the listing
+                if is_file:
+                    # Open it first: it may be replaced at any moment.
+                    with path.open("rb") as file:
+                        tar.addfile(tar.gettarinfo(arcname=arcname, fileobj=file), file)
+                else:
+                    tar.add(path, arcname, recursive=False)
+                added[path] = is_file
 
 
 @bragi.command("backup")
@@ -303,11 +325,12 @@ def backup(output_path: Path | None) -> None:
         # Under its own name only when complete.
         partial = output_path.with_name(output_path.name + ".partial")
         with tarfile.open(partial, "w:gz") as tar:
-            copied = _add_new_files(tar, set())
+            added: dict[Path, bool] = {}
+            _add_new_files(tar, added)
             with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
                 conn.execute(text(f"VACUUM INTO '{snapshot_lit}'"))
             tar.add(snapshot, arcname="bragi.db")
-            _add_new_files(tar, copied)
+            _add_new_files(tar, added)
         partial.replace(output_path)
 
     size_mb = output_path.stat().st_size / (1024 * 1024)

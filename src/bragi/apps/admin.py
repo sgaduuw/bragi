@@ -260,7 +260,7 @@ def create_admin_app() -> Flask:
     def _number_too_large(exc: OverflowError) -> ResponseReturnValue:
         """Answer 400 to a number the database can't hold, from an address,
         a form or the API. Not a 500: only the request is wrong."""
-        app.logger.warning("Number too large in a request: %s", exc)
+        app.logger.warning("Number too large in a request", exc_info=exc)
         return app.handle_user_exception(BadRequest("That number is too large."))
 
     # Every admin response is auth-bearing; force `no-store` on

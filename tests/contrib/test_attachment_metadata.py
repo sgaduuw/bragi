@@ -29,7 +29,7 @@ from bragi.core.image_metadata import strip_metadata
 from bragi.core.models.attachment import Attachment
 from bragi.core.models.attachment_rendition import AttachmentRendition
 from bragi.core.models.site import Site
-from bragi.core.storage_refs import remove_unused_files
+from bragi.core.storage_refs import lock_site_files, remove_unused_files
 from tests.conftest import make_test_site
 
 SECRET = b"secret-place"
@@ -348,14 +348,14 @@ def test_strip_metadata_does_not_bring_back_a_deleted_image(
     db_session.commit()
     site_id = site.id
 
-    def strip_while_it_is_deleted(data: bytes) -> bytes:
+    def deleted_just_before(db: Session, locked_id: int) -> None:
         db_session.delete(row)
         db_session.commit()
         remove_unused_files(db_session, site_id, "blog", [key])
         assert not path.exists()
-        return strip_metadata(data)
+        lock_site_files(db, locked_id)
 
-    monkeypatch.setattr(attachments_cli, "strip_metadata", strip_while_it_is_deleted)
+    monkeypatch.setattr(attachments_cli, "lock_site_files", deleted_just_before)
     result = _run()
 
     assert result.exit_code == 0, result.output

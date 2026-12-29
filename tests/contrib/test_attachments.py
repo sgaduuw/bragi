@@ -2616,13 +2616,16 @@ def test_regenerate_all_purges_and_reenqueues(
     assert len(rows) == 9
 
 
+@pytest.mark.parametrize("queued", [False, True], ids=["done", "queued"])
 @pytest.mark.parametrize("via", ["cli", "admin"])
 def test_regenerate_all_removes_files_of_sizes_no_longer_made(
     admin_app: Flask,
     db_session_factory: sessionmaker[Session],
     tmp_attachments_root: Path,
     via: str,
+    queued: bool,
 ) -> None:
+    """`queued`: remade before, so the old files wait for new ones."""
     key = "a" * 64
     folder = tmp_attachments_root / "blog" / "aa" / key
     files = {name: folder / name for name in ("original.png", "999/webp", "800/webp")}
@@ -2649,8 +2652,8 @@ def test_regenerate_all_removes_files_of_sizes_no_longer_made(
                     size_label=f"{width}w",
                     format="webp",
                     content_type="image/webp",
-                    status="done",
-                    storage_key=f"{key}/{width}/webp",
+                    status="pending" if queued else "done",
+                    storage_key=None if queued else f"{key}/{width}/webp",
                 )
             )
         db.commit()

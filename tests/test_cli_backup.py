@@ -8,6 +8,7 @@ present), and verifies the auto-named filename pattern.
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 import tarfile
 from collections.abc import Callable
@@ -20,6 +21,7 @@ from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from bragi.cli import bragi as cms
+from bragi.core import storage
 from bragi.core.models.site import Site
 from tests.conftest import make_test_user
 
@@ -178,11 +180,13 @@ def _backup_while(
     db: Session,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    root: Path | None = None,
 ) -> set[str]:
     """Back up, run `during_snapshot` around the database copy, list the files."""
     test_engine = db.get_bind()
     monkeypatch.setattr("bragi.cli.engine", test_engine)
-    monkeypatch.setattr("bragi.cli.settings.attachments_root", str(tmp_path / "uploads"))
+    root = root or tmp_path / "uploads"
+    monkeypatch.setattr("bragi.cli.settings.attachments_root", str(root))
     copied = []
 
     def hook(_conn: object, _cur: object, statement: str, *_: object) -> None:
@@ -243,23 +247,130 @@ def test_a_failed_backup_leaves_no_archive_that_looks_complete(
     assert output.read_bytes() == b"an earlier backup"
 
 
+def _at_first_entry(monkeypatch: pytest.MonkeyPatch, change: Callable[[], object]) -> None:
+    """Run `change` when the copying starts, so after the files were listed."""
+    real = tarfile.TarFile.gettarinfo
+    calls = []
+
+    def hook(self: tarfile.TarFile, *args: Any, **kw: Any) -> tarfile.TarInfo:
+        if not calls:
+            calls.append(1)
+            change()
+        return real(self, *args, **kw)
+
+    monkeypatch.setattr(tarfile.TarFile, "gettarinfo", hook)
+
+
+@pytest.fixture
+def uploads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "uploads"
+    root.mkdir()
+    monkeypatch.setattr("bragi.settings.settings.attachments_root", str(root))
+    return root
+
+
 def test_backup_continues_when_a_file_is_deleted_while_copying(
-    populated_db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    populated_db: Session, uploads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    uploads = tmp_path / "uploads"
-    uploads.mkdir()
     for name in ("a", "b", "c"):
         (uploads / name).write_text(name)
-    real = tarfile.TarFile.gettarinfo
-
-    def delete_b_first(self: tarfile.TarFile, name: object = None, *args: Any, **kw: Any) -> Any:
-        if str(name).endswith("/b"):
-            (uploads / "b").unlink(missing_ok=True)
-        return real(self, name, *args, **kw)
-
-    monkeypatch.setattr(tarfile.TarFile, "gettarinfo", delete_b_first)
+    _at_first_entry(monkeypatch, (uploads / "b").unlink)
 
     names = _backup_while(lambda: None, populated_db, tmp_path, monkeypatch)
 
-    assert {"attachments/a", "attachments/c"} <= names
-    assert "attachments/b" not in names
+    assert names == {"bragi.db", "attachments", "attachments/a", "attachments/c"}
+
+
+def test_backup_has_a_file_deleted_before_its_copy_and_uploaded_again(
+    populated_db: Session, uploads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    photo = uploads / "photo"
+    photo.write_text("same")
+    _at_first_entry(monkeypatch, photo.unlink)
+
+    names = _backup_while(lambda: photo.write_text("same"), populated_db, tmp_path, monkeypatch)
+
+    assert "attachments/photo" in names
+
+
+def test_backup_of_an_old_file_uploaded_again_can_be_restored(
+    populated_db: Session, uploads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The new upload is a folder with the name of the old file."""
+    data = b"same bytes"
+    key = hashlib.sha256(data).hexdigest()
+    flat = storage.storage_path_for("blog", key)
+    flat.parent.mkdir(parents=True)
+    flat.write_bytes(data)
+
+    def upload_again() -> None:
+        storage.remove("blog", key)
+        storage.store_original("blog", content_type="image/png", data=data)
+        assert flat.is_dir()
+
+    _backup_while(upload_again, populated_db, tmp_path, monkeypatch)
+
+    with tarfile.open(tmp_path / "out.tar.gz") as tar:
+        tar.extractall(tmp_path / "restored", filter="data")
+    restored = tmp_path / "restored" / "attachments"
+    monkeypatch.setattr("bragi.settings.settings.attachments_root", str(restored))
+    assert storage.read_bytes("blog", key) == data
+
+
+@pytest.mark.parametrize("new", [b"short", b"longer" * 9])
+def test_backup_copies_a_whole_file_when_it_is_replaced_meanwhile(
+    populated_db: Session,
+    uploads: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    new: bytes,
+) -> None:
+    old = b"0123456789"
+    (uploads / "photo").write_bytes(old)
+    real = tarfile.TarFile.gettarinfo
+
+    def replace_after(self: tarfile.TarFile, *args: Any, **kw: Any) -> tarfile.TarInfo:
+        info = real(self, *args, **kw)
+        if info.name.endswith("photo"):
+            storage.write_atomic(uploads / "photo", new)
+        return info
+
+    monkeypatch.setattr(tarfile.TarFile, "gettarinfo", replace_after)
+    _backup_while(lambda: None, populated_db, tmp_path, monkeypatch)
+
+    with tarfile.open(tmp_path / "out.tar.gz") as tar:
+        assert tar.extractfile("attachments/photo").read() in (old, new)  # type: ignore[union-attr]
+
+
+def test_backup_stops_at_a_folder_it_cannot_read(
+    populated_db: Session, uploads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (uploads / "blog").mkdir(mode=0)
+    try:
+        with pytest.raises(AssertionError, match="PermissionError"):
+            _backup_while(lambda: None, populated_db, tmp_path, monkeypatch)
+    finally:
+        (uploads / "blog").chmod(0o755)
+    assert not (tmp_path / "out.tar.gz").exists()
+
+
+def test_backup_of_a_linked_uploads_folder_can_be_restored(
+    populated_db: Session, uploads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    disk = uploads.rename(tmp_path / "disk")
+    (disk / "a").write_text("a")
+    uploads.symlink_to(disk)
+
+    _backup_while(lambda: None, populated_db, tmp_path, monkeypatch)
+
+    with tarfile.open(tmp_path / "out.tar.gz") as tar:
+        tar.extractall(tmp_path / "restored", filter="data")
+    assert (tmp_path / "restored" / "attachments" / "a").read_text() == "a"
+
+
+def test_backup_written_into_the_uploads_folder_leaves_itself_out(
+    populated_db: Session, uploads: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (uploads / "a").write_text("a")
+    names = _backup_while(lambda: None, populated_db, uploads, monkeypatch, root=uploads)
+    assert names == {"bragi.db", "attachments", "attachments/a"}

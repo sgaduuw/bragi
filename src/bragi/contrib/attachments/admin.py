@@ -68,7 +68,7 @@ from bragi.core.models.attachment_rendition import AttachmentRendition
 from bragi.core.models.site import Site
 from bragi.core.pagination import last_page, list_args, page_arg, search_arg
 from bragi.core.permissions import has_role, require_role, resolve_site_or_abort
-from bragi.core.storage_refs import remove_unused_files
+from bragi.core.storage_refs import remove_unused_files, rendition_key
 from bragi.settings import settings
 
 # Allowlist of MIME types accepted at upload time. Anything not
@@ -632,11 +632,10 @@ def _delete_one_attachment(db: Session, site: Site, row: Attachment) -> BulkOutc
     storage_key = row.storage_key
     filename = row.filename
     rendition_keys = [
-        r.storage_key
-        for r in db.execute(
+        r.storage_key or rendition_key(storage_key, r.size_label, r.format)
+        for r in db.scalars(
             select(AttachmentRendition).where(AttachmentRendition.attachment_id == row.id)
-        ).scalars()
-        if r.storage_key is not None
+        )
     ]
     captured = DeletedItem(
         id=row.id,

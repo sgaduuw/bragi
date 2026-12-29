@@ -383,3 +383,16 @@ def test_clean_up_holds_the_lock_while_it_removes_files(
     remove_unused_files(db_session, site_id, "new", [key])
     assert locked == [True]
     assert storage.site_files("new") == []
+
+
+def test_a_remade_size_never_shows_a_half_written_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("bragi.settings.settings.attachments_root", str(tmp_path))
+    key = "a" * 64
+    storage.store_rendition("blog", key, width=8, format_slug="webp", data=b"old")
+    [path] = [p for p in tmp_path.rglob("*") if p.is_file()]
+    with path.open("rb") as reader:
+        storage.store_rendition("blog", key, width=8, format_slug="webp", data=b"new one")
+        assert reader.read() == b"old"
+    assert storage.read_bytes("blog", f"{key}/8/webp") == b"new one"

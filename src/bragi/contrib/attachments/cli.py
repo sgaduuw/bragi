@@ -37,7 +37,11 @@ from bragi.core.models.site import Site
 from bragi.core.storage import read_bytes as storage_read_bytes
 from bragi.core.storage import resolve as resolve_storage
 from bragi.core.storage import site_files, store_rendition, write_atomic
-from bragi.core.storage_refs import lock_site_files, remove_unused_files
+from bragi.core.storage_refs import (
+    lock_site_files,
+    remove_unused_files,
+    storage_keys_in_use,
+)
 from bragi.core.themes import rendition_target_content_type, resolved_widths
 from bragi.core.time import naive_utcnow
 from bragi.settings import settings
@@ -375,20 +379,17 @@ def _remake_renditions(db: Session, site: Site, app: Any) -> int:
     longer made. The others stay until the worker replaces them. Returns
     the number queued.
     """
-    # Before reading the keys: the worker may be finishing a file.
-    lock_site_files(db, site.id)
-    keys = db.scalars(
-        sa_delete(AttachmentRendition)
-        .where(
+    keys = storage_keys_in_use(db, site.id)
+    db.execute(
+        sa_delete(AttachmentRendition).where(
             AttachmentRendition.attachment_id.in_(
                 select(Attachment.id).where(Attachment.site_id == site.id)
             )
         )
-        .returning(AttachmentRendition.storage_key)
-    ).all()
+    )
     added = _enqueue_missing_renditions(db, site, app)
     db.commit()
-    remove_unused_files(db, site.id, site.upload_folder, [key for key in keys if key])
+    remove_unused_files(db, site.id, site.upload_folder, keys)
     return added
 
 
