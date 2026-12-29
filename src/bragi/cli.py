@@ -248,7 +248,8 @@ def _add_new_files(tar: tarfile.TarFile, added: dict[Path, bool]) -> None:
         here = Path(folder)
         if added.get(here):
             # An old `<sha>` file, now uploaded again as a folder. We have the
-            # same bytes, and an archive can't hold both.
+            # same bytes, and an archive can't hold both. ponytail: a smaller
+            # size made since is left out; "Remake all sizes" makes it again.
             subfolders.clear()
             continue
         for path in (here, *(here / name for name in sorted(subfolders + names))):
