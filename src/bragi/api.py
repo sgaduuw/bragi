@@ -547,7 +547,8 @@ class StorageBackendSpec:
     spec from `register_storage_backend`.
 
     `folder` is `Site.upload_folder`: unique per site, and the same
-    for as long as the site exists.
+    for as long as the site exists. Keep the files of each folder apart:
+    `remove` for one folder must not affect the same bytes in another.
 
     `store` is idempotent: the same bytes produce the same key
     and the second call short-circuits. `remove` is also

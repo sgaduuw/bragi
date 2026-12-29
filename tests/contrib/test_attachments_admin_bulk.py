@@ -2,12 +2,8 @@
 
 Mirrors the post / page bulk-delete tests (T5 / T7) on the auth
 ordering, cross-site, empty-form, and over-cap shapes. Adds the
-refcount-correctness-across-batch test: a batch that deletes rows
-sharing a storage_key with a SURVIVING (not-in-batch) row must
-leave that storage_key's bytes on disk, while an unshared key in
-the same batch is unlinked. This pins the lock-window-collapse
-invariant from `_delete_one_attachment` (see #171) across the N
-deletes of a single batch.
+test that a batch removes the files of its own site and leaves the
+copies that another site has of the same files.
 """
 
 from __future__ import annotations
@@ -212,51 +208,15 @@ def test_bulk_delete_three_attachments_deletes_all_via_bulk(
 # --------------------------- refcount across batch ---------------------------
 
 
-def test_bulk_delete_refcount_preserves_shared_storage_key(
+def test_bulk_delete_leaves_the_copies_of_another_site(
     admin_app: Flask,
     db_session_factory: sessionmaker[Session],
     tmp_attachments_root: Path,
 ) -> None:
-    """Refcount-correctness across a single batch.
+    """Files are kept or removed per site, across a single batch.
 
-    Setup:
-      - Site "blog" (the request site) has THREE Attachment rows
-        scheduled for bulk delete:
-          K1 (shared with a surviving cross-site row),
-          K2 (shared with a different surviving cross-site row),
-          K3 (unshared anywhere).
-      - Site "other" has TWO surviving Attachment rows referencing
-        K1 and K2 respectively. These rows are NOT in the bulk batch.
-
-      Why cross-site for the surviving rows: the Attachment model
-      enforces `UNIQUE(site_id, storage_key)`, so the only way to
-      have two Attachment rows reference the same storage_key is
-      across sites. The refcount loop in `_delete_one_attachment`
-      queries `Attachment.storage_key == key` over the WHOLE table
-      (not site-scoped), so a cross-site reference does protect
-      the key from being removed.
-
-      The on-disk layout is site-scoped
-      (`<root>/<site_slug>/<sha[:2]>/<sha>/original.<ext>`), so the
-      "blog" and "other" copies of K1 and K2 live at different
-      paths. The test asserts the BLOG copies survive (the refcount
-      loop sees the cross-site row and skips `backend.remove`),
-      while the unshared K3's blog copy is removed.
-
-    Bulk-delete the three batch members on blog.
-    Assertions on disk (not just DB):
-      - blog/K1/original.txt survives  (cross-site reference protects)
-      - blog/K2/original.txt survives  (cross-site reference protects)
-      - blog/K3/original.txt is gone   (no cross-site reference)
-
-    This pins the property that `bulk_delete` running
-    `_delete_one_attachment` N times keeps the writer lock from the
-    first per-row flush through the single commit, and that each
-    per-row refcount check sees the cumulative post-flush state of
-    the batch AND any out-of-batch rows. Without this, an in-batch
-    flush of a row with a shared key would compute refcount on a
-    stale view and either remove the file (losing the cross-site
-    referrer's bytes) or leave it on disk after legitimate cleanup.
+    "blog" deletes three files; "other" also has two of them. Each site has
+    its own copy, so all three blog copies go and the copies of "other" stay.
     """
     client = admin_app.test_client()
     _login(client)
@@ -329,9 +289,15 @@ def test_bulk_delete_refcount_preserves_shared_storage_key(
             for r in db.execute(select(Attachment).where(Attachment.site_id == other.id)).scalars()  # type: ignore[attr-defined]
         }
 
+    # Each site has its own copy; "other" reads only from its own folder.
+    others = [tmp_attachments_root / "other" / key[:2] / key / "original.txt" for key in (k1, k2)]
+    for path in others:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"other site's copy")
+
     # Plant the on-disk files at the layout `_delete_one_attachment`
     # expects. The blog copies are the ones the bulk delete will try
-    # to remove (or skip); the test asserts on the blog paths.
+    # to remove.
     blog_k1 = tmp_attachments_root / "blog" / k1[:2] / k1 / "original.txt"
     blog_k2 = tmp_attachments_root / "blog" / k2[:2] / k2 / "original.txt"
     blog_k3 = tmp_attachments_root / "blog" / k3[:2] / k3 / "original.txt"
@@ -352,27 +318,8 @@ def test_bulk_delete_refcount_preserves_shared_storage_key(
     assert remaining == other_ids
 
     # The load-bearing assertions: FILE EXISTENCE on disk.
-    #
-    # blog_k1 and blog_k2 must survive because the cross-site
-    # surviving rows on "other" still reference K1 / K2. If
-    # `_delete_one_attachment`'s refcount loop ran against a stale
-    # view of the table that didn't see the cross-site referrers,
-    # it would have unlinked these files.
-    assert blog_k1.exists(), (
-        "blog K1 bytes were unlinked despite a surviving cross-site Attachment "
-        "row still referencing K1 (refcount loop missed the cross-site row)"
-    )
-    assert blog_k2.exists(), (
-        "blog K2 bytes were unlinked despite a surviving cross-site Attachment "
-        "row still referencing K2 (refcount loop missed the cross-site row)"
-    )
-    # blog_k3 must be gone: no row anywhere references K3 after the
-    # batch finishes flushing all three deletes.
-    assert not blog_k3.exists(), (
-        "blog K3 bytes survived on disk despite no row referencing K3 "
-        "after the batch deletes flushed (refcount loop saw a stale view "
-        "of the post-flush state)"
-    )
+    assert not [p for p in (blog_k1, blog_k2, blog_k3) if p.exists()]
+    assert all(path.exists() for path in others)
 
 
 # --------------------------- auth + form shape ---------------------------
