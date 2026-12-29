@@ -1,14 +1,11 @@
 name: Diagnose PyPI routing
 
-# Operator-dispatched diagnostic for the case where release.yml's
-# publish-docker `Wait for PyPI propagation` step exhausts its budget
-# while local pip download against the same version resolves in under
-# a second. The release.yml gate swallows pip's stderr with
-# `2>/dev/null`, so we cannot tell from that step whether the failure
-# is a 404 (stale CDN), 403 (rate limit), TCP error, or something
-# stranger. This workflow surfaces the actual response, then we can
-# decide whether to file with GitHub support, sidestep via Codespace,
-# or remove the propagation gate entirely.
+# Operator-dispatched diagnostic for the case where the image build in
+# release.yml keeps failing to install the new version while a local
+# `pip download` of it works. The build log shows pip's own error; this
+# workflow also shows the raw responses: a 404 (stale CDN), 403 (rate
+# limit), TCP error, or something stranger. It runs on the runner, not
+# in the build container, which can reach another CDN node.
 #
 # Dispatch with the version under investigation:
 #
