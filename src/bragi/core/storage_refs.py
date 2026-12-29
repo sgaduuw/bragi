@@ -67,6 +67,6 @@ def storage_keys_in_use(db: Session, site_id: int) -> set[str]:
     for original, size_label, format_slug, key in db.execute(
         versions.where(Attachment.site_id == site_id)
     ):
-        # Without a key it is queued: the worker writes the file before it sets the key.
+        # Without a key it is queued: the worker will write this file.
         keys.add(key or f"{original}/{size_label.removesuffix('w')}/{format_slug}")
     return keys
