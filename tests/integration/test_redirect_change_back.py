@@ -632,3 +632,57 @@ def test_long_circle_made_by_hand_is_reported(
         *((f"/{a}/", f"/{b}/", "exact") for a, b in zip("12345", "23451", strict=True)),
     )
     assert blog.delivery.get("/1/", base_url=HOST).status_code == 500
+
+
+def test_imported_rule_into_a_circle_left_by_edits(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Nothing to repair: the import is right, and the post is gone."""
+    blog.move("blog", "about")
+    blog.slug("about", "blog")
+    _add_rules(db_session_factory, ("/2019/gone.html", "/blog/gone/", "exact"))
+    assert blog.delivery.get("/2019/gone.html", base_url=HOST).status_code == 404
+
+
+def test_imported_rule_into_a_short_circle_left_by_edits(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    blog.slug("blog", "new")
+    blog.slug("blog", "blog")
+    _add_rules(db_session_factory, ("/2019/gone.html", "/blog/gone/", "exact"))
+    assert blog.delivery.get("/2019/gone.html", base_url=HOST).status_code == 404
+
+
+@pytest.mark.parametrize("target", ["/b?x=1", "/b#part"])
+def test_circle_through_a_query_or_fragment(
+    blog: Blog, db_session_factory: sessionmaker[Session], target: str
+) -> None:
+    _add_rules(db_session_factory, ("/a", target, "exact"), ("/b", "/a", "exact"))
+    assert blog.delivery.get("/a", base_url=HOST).status_code == 500
+
+
+def test_rule_that_doubles_the_address_stays_small(
+    blog: Blog, db_session_factory: sessionmaker[Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    _add_rules(db_session_factory, ("/(.*)", r"/\1/\1", "regex"))
+    assert blog.delivery.get("/gone", base_url=HOST).status_code == 500
+    (line,) = [r.getMessage() for r in caplog.records if "Redirect loop" in r.getMessage()]
+    assert len(line) < 1000
+    with db_session_factory() as db:  # "/gone" passes the limit after nine times
+        assert db.scalars(select(Redirect.hit_count)).one() < 12
+
+
+def test_long_address_below_a_moved_page_is_not_a_circle(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _add_rules(db_session_factory, ("/old/", "/docs/", "prefix"))
+    path = "x" * 4000
+    resp = blog.delivery.get(f"/old/{path}", base_url=HOST)
+    assert (resp.status_code, resp.location) == (301, f"/docs/{path}")
+
+
+def test_same_path_on_another_host_is_not_a_circle(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _add_rules(db_session_factory, ("/a", "https://other.example/a", "exact"))
+    assert blog.delivery.get("/a", base_url=HOST).location == "https://other.example/a"

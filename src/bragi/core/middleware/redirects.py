@@ -48,8 +48,11 @@ from werkzeug.wrappers import Response
 from bragi.core.errors import render_error
 from bragi.core.models.redirect import RedirectSource
 
-# More than a page is ever renamed; only a chain without an end gets here.
+# Far more than a page is renamed in practice, so a chain that gets here
+# has no end.
 MAX_REDIRECT_HOPS = 20
+# A regex rule can double the address with every hop.
+MAX_ADDED_LENGTH = 2048
 
 
 def _live_address(target: str) -> str | None:
@@ -75,11 +78,11 @@ def _live_address(target: str) -> str | None:
     return (response.location or target) if response.status_code < 400 else None
 
 
-def _no_end(path: str, chain: list[str], sources: set[str]) -> Response:
-    """The answer for a chain of rules that leads nowhere."""
-    if sources <= RedirectSource.FROM_EDITS:
+def _no_end(chain: list[str], circle: list[str]) -> Response:
+    """The answer for a chain that leads nowhere; `circle` are its rules' sources."""
+    if RedirectSource.FROM_EDITS.issuperset(circle):
         return render_error(404)
-    current_app.logger.warning("Redirect loop detected on %r (chain: %s)", path, chain)
+    current_app.logger.warning("Redirect loop detected on %.200r (chain: %.500s)", chain[0], chain)
     return render_error(500)
 
 
@@ -96,7 +99,7 @@ def register_redirect_handler(app: Flask) -> None:
         initial_path = request.path
         current_path = initial_path
         seen = [initial_path]
-        sources: set[str] = set()
+        sources: list[str] = []
         first_status: int | None = None
         final_target: str | None = None
 
@@ -118,21 +121,25 @@ def register_redirect_handler(app: Flask) -> None:
             if result.status_code == 410:
                 return render_error(410)
             final_target = result.target
-            sources.add(result.source)
-            # Targets are URLs; the next lookup needs a path, as in a request.
-            current_path = unquote(final_target)
-            # Direct or indirect loop: a target already in the chain
-            # means another step would revisit it.
-            if current_path in seen:
-                return _no_end(initial_path, [*seen, final_target], sources)
-            seen.append(current_path)
+            sources.append(result.source)
             # External absolute URLs end the chain: we can't (and
             # shouldn't try to) resolve them through our own
             # redirect table.
             if not final_target.startswith("/"):
                 break
+            # Targets are URLs; the next lookup needs a path, as in a request.
+            current_path = unquote(urlsplit(final_target).path)
+            # Direct or indirect loop: a target already in the chain
+            # means another step would revisit it. The rules before it only
+            # lead in and may be fine.
+            if current_path in seen:
+                return _no_end([*seen, final_target], sources[seen.index(current_path) :])
+            seen.append(current_path)
+            if len(current_path) > len(initial_path) + MAX_ADDED_LENGTH:
+                return _no_end(seen, sources[-1:])
         else:
-            return _no_end(initial_path, seen, sources)
+            # Where the circle starts is unknown, but by now it is in it.
+            return _no_end(seen, sources[MAX_REDIRECT_HOPS // 2 :])
 
         if final_target is None:
             return render_error(404)
