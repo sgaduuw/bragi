@@ -875,7 +875,7 @@ def test_restored_draft_blog_takes_posts_along(
         index.status = PageStatus.DRAFT
         query = select(PageRevision.id).where(PageRevision.slug == "journal")
         revision_id = db.scalars(query).first()
-        # As left before 1.57.5: the blog's own renames turn it off now.
+        # As left before 1.58.0: the blog's own renames turn it off now.
         db.execute(update(Redirect).values(active=Redirect.source_path == "/blog/hello/"))
         db.commit()
     path = f"/admin/sites/blog/pages/{blog.ids['blog']}"
