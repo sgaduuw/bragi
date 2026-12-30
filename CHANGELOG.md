@@ -6,6 +6,10 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- A home page that is moved or renamed below a draft keeps its earlier addresses. They gave a 404 instead of leading to the home page.
+- Moving a page out from under a home page that is itself below a draft no longer replaces redirects made by hand for the pages below it.
+
 ## [1.57.3] - 2026-12-30
 
 ### Fixed

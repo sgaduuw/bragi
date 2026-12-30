@@ -33,10 +33,11 @@ from bragi.core.editor_state import lock_editor_write
 from bragi.core.models.attachment import Attachment
 from bragi.core.models.attachment_rendition import AttachmentRendition
 from bragi.core.models.page import Page, PageKind, PageStatus
-from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
+from bragi.core.models.redirect import MatchType, Redirect
 from bragi.core.models.site import Site
 from bragi.core.models.site_alias import SiteAlias
 from bragi.core.permissions import accessible_sites_for, require_role, resolve_site_or_abort
+from bragi.core.redirects import redirect_home_page
 from bragi.core.renditions import (
     featured_image_thumb_key as _default_featured_image_thumb_key,
 )
@@ -256,34 +257,7 @@ def _sync_home_page_redirect(
     if new_home_page_id is not None:
         new_page = db.get(Page, new_home_page_id)
         if new_page is not None:
-            new_url = page_url_for(new_page, db=db)
-            match_type = (
-                MatchType.PREFIX if new_page.kind == PageKind.POST_INDEX else MatchType.EXACT
-            )
-            existing = db.execute(
-                select(Redirect).where(
-                    Redirect.site_id == site_id,
-                    Redirect.source_path == new_url,
-                    Redirect.match_type == match_type,
-                )
-            ).scalar_one_or_none()
-            if existing is not None:
-                existing.target = "/"
-                existing.status_code = 301
-                existing.active = True
-                existing.source = RedirectSource.HOME_PAGE_CHANGE
-            else:
-                db.add(
-                    Redirect(
-                        site_id=site_id,
-                        source_path=new_url,
-                        target="/",
-                        status_code=301,
-                        match_type=match_type,
-                        source=RedirectSource.HOME_PAGE_CHANGE,
-                        active=True,
-                    )
-                )
+            redirect_home_page(db, new_page)
 
 
 def _sync_renditions_for_theme(
