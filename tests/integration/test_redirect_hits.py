@@ -86,13 +86,15 @@ def test_redirects_while_the_database_is_locked(
     with closing(sqlite3.connect(db_file, isolation_level=None)) as other:
         other.execute("BEGIN IMMEDIATE")
         start = monotonic()
-        # The page view, which a bot doesn't get, waits by itself.
-        resp = client.get("/a", base_url=HOST, headers={"User-Agent": "Googlebot/2.1"})
+        resp = client.get("/a", base_url=HOST)
         waited = monotonic() - start
         other.execute("ROLLBACK")
     assert (resp.status_code, resp.location) == (301, "/d")
     assert waited < 2
-    assert [r.name for r in caplog.records if r.exc_info] == ["bragi.contrib.redirects.plugin"]
+    assert sorted(r.name for r in caplog.records if r.exc_info) == [
+        "bragi.contrib.analytics.plugin",
+        "bragi.contrib.redirects.plugin",
+    ]
     assert _hits(factory) == {"/a": 0, "/b": 0, "/c": 0}
 
     assert client.get("/a", base_url=HOST).status_code == 301

@@ -6,10 +6,11 @@ import logging
 
 from flask import Blueprint, Flask, current_app, g, request
 from flask.wrappers import Response
+from sqlalchemy import insert
 
 from bragi.api import AnalyticsEvent, NavItem, hookimpl
 from bragi.contrib.analytics.admin import bp as analytics_admin_bp
-from bragi.core.db import SessionLocal
+from bragi.core.db import write_without_waiting
 from bragi.core.models.analytics_event import (
     AnalyticsEvent as AnalyticsEventRow,
 )
@@ -23,8 +24,8 @@ LOG = logging.getLogger(__name__)
 def record_analytics_event(event: AnalyticsEvent) -> None:
     """Write one event row.
 
-    Best-effort: a DB failure logs and continues so analytics
-    backpressure never blocks the request that triggered it.
+    Best-effort: a DB failure logs and continues. An event is lost
+    rather than keeping the visitor waiting for a locked database.
     `occurred_at` defaults to "now" if the caller didn't set it.
     """
     # `event.occurred_at` may be aware (callers building events on
@@ -33,20 +34,18 @@ def record_analytics_event(event: AnalyticsEvent) -> None:
     # value to the naive-UTC storage shape.
     occurred = to_naive_utc(event.occurred_at) if event.occurred_at else naive_utcnow()
     try:
-        with SessionLocal() as db:
-            db.add(
-                AnalyticsEventRow(
-                    site_id=event.site_id,
-                    event_type=event.event_type,
-                    path=event.path,
-                    referrer=event.referrer,
-                    user_agent_class=event.user_agent_class,
-                    user_id=event.user_id,
-                    occurred_at=occurred,
-                    extra=event.extra or {},
-                )
+        write_without_waiting(
+            insert(AnalyticsEventRow).values(
+                site_id=event.site_id,
+                event_type=event.event_type,
+                path=event.path,
+                referrer=event.referrer,
+                user_agent_class=event.user_agent_class,
+                user_id=event.user_id,
+                occurred_at=occurred,
+                extra=event.extra or {},
             )
-            db.commit()
+        )
     except Exception:
         LOG.exception("Failed to record analytics event %r", event.event_type)
 

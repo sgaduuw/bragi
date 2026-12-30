@@ -1061,7 +1061,8 @@ The classes of contention, worst first:
 - **Multi-worker overlap**: two requests writing at once. Mitigated,
   not eliminated, by a generous `busy_timeout` (wait, don't error).
   No retries on top: a few waits exceed gunicorn's 30 s timeout.
-  Redirect hits and 404 records wait 50 ms (`write_without_waiting`).
+  Page views, redirect hits and 404 records wait 50 ms at most
+  (`write_without_waiting`): losing one beats keeping a visitor waiting.
 - **Long-held write transactions**: holding a write open across slow
   work (rendering, federation HTTP, image processing) widens the
   contention window. Keep writes short; do slow work first, then
