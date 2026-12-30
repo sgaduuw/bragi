@@ -318,7 +318,10 @@ is locked`, and `BRAGI_SLOW_WRITE_WARN_MS=2000`, the threshold above
 which a write transaction holding the lock emits a `held=Nms` WARNING
 on the `bragi.db.slow_write` logger. Raise the busy-timeout on deploys
 with sustained concurrent-write pressure; watch the `held=` lines to
-see whether contention is actually occurring.
+see whether contention is actually occurring. Page views,
+redirect hits and 404 records wait 50 ms at most, whatever the setting:
+one that finds the database locked for longer is lost, so that the
+visitor doesn't wait.
 
 ## Background task intervals
 

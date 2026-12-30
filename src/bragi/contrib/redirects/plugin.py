@@ -15,10 +15,9 @@ one malformed row never 500s the resolver.
 A match whose final target would leave the host its rule names gives
 a 404 (see `_keeps_host`).
 
-A resolved hit bumps the row's `hit_count` and updates
-`last_hit_at`. The bump is best-effort: a DB failure logs and
-the redirect is still served (a counter glitch never becomes a
-500).
+Rules used by a request get their `hit_count` and `last_hit_at`
+updated at its end. This is best-effort: a DB failure logs and the
+redirect is still served (a counter glitch never becomes a 500).
 """
 
 from __future__ import annotations
@@ -28,12 +27,12 @@ import re
 from typing import Any, cast
 from urllib.parse import urlsplit
 
-from flask import Blueprint
+from flask import Blueprint, Flask, Response, g, has_app_context
 from sqlalchemy import func, select, update
 
 from bragi.api import NavItem, RedirectTarget, hookimpl
 from bragi.contrib.redirects.admin import bp as redirect_admin_bp
-from bragi.core.db import SessionLocal
+from bragi.core.db import SessionLocal, write_without_waiting
 from bragi.core.models.page import Page, PageKind, PageStatus
 from bragi.core.models.post import Post
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
@@ -53,32 +52,25 @@ from bragi.core.url import (
 LOG = logging.getLogger(__name__)
 
 
-def _bump_hit(session: Any, row: Redirect) -> None:
-    """Best-effort hit_count bump. Failures log and roll back so the
-    redirect is still served when the counter update collides.
+@hookimpl
+def on_app_init(app: Flask, registry: object) -> None:
+    del registry
+    app.after_request(_count_hits)
 
-    Commits inside the resolver's own session intentionally: the
-    redirect resolver is a before_request hook that opens its own
-    SessionLocal scope, so this commit doesn't compete with an
-    outer transaction. If a future caller threads in a shared
-    session, this becomes a footgun; switch to flush + caller-side
-    commit at that point.
-    """
-    from bragi.core.db import run_with_write_retry
 
-    def _do() -> None:
-        row.hit_count = (row.hit_count or 0) + 1
-        row.last_hit_at = naive_utcnow()
-        session.commit()
-
-    try:
-        # Retry the bump on `database is locked` (frequent public-path
-        # write that contends with admin/tasks writers) before the
-        # best-effort swallow below.
-        run_with_write_retry("redirect.hit_bump", _do, session=session)
-    except Exception:
-        LOG.exception("Failed to bump hit_count for redirect id=%s", row.id)
-        session.rollback()
+def _count_hits(response: Response) -> Response:
+    """Count each rule this request used, once."""
+    ids = g.pop("redirects_used", None)
+    if ids:
+        try:
+            write_without_waiting(
+                update(Redirect)
+                .where(Redirect.id.in_(ids))
+                .values(hit_count=Redirect.hit_count + 1, last_hit_at=naive_utcnow())
+            )
+        except Exception:
+            LOG.exception("Failed to count hits for redirects %s", sorted(ids))
+    return response
 
 
 def _keeps_host(stored: str, resolved: str) -> bool:
@@ -224,7 +216,8 @@ def resolve_redirect(site: Any, path: str) -> RedirectTarget | None:
             status_code=row.status_code,
             source=row.source,
         )
-        _bump_hit(session, row)
+        if has_app_context():
+            g.setdefault("redirects_used", set()).add(row.id)
         return result
 
 

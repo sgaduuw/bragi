@@ -20,12 +20,10 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import Executable, create_engine, event
 from sqlalchemy.engine import Engine
-from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from bragi.settings import settings
@@ -102,39 +100,6 @@ def _txn_commit(conn: Any) -> None:
         slow_write_logger.warning("slow write transaction held=%dms", held_ms)
 
 
-def _is_locked_error(exc: BaseException) -> bool:
-    return isinstance(exc, OperationalError) and "database is locked" in str(exc).lower()
-
-
-def run_with_write_retry[T](
-    label: str,
-    fn: Callable[[], T],
-    *,
-    session: Session | None = None,
-    attempts: int = 3,
-    base_delay: float = 0.05,
-) -> T:
-    """Run a write `fn`, retrying on `database is locked` with backoff.
-
-    `busy_timeout` already waits for the write lock; this is the belt-
-    and-suspenders for the rare case it still raises under cross-process
-    contention. `session` (if given) is rolled back between attempts so
-    the retry replays from a clean transaction state. Re-raises the lock
-    error after the final attempt; non-lock errors propagate at once.
-    """
-    for attempt in range(attempts):
-        try:
-            return fn()
-        except OperationalError as exc:
-            if not _is_locked_error(exc) or attempt == attempts - 1:
-                raise
-            if session is not None:
-                session.rollback()
-            slow_write_logger.warning("write retry [%s] attempt=%d after lock", label, attempt + 1)
-            time.sleep(base_delay * (2**attempt))
-    raise AssertionError("unreachable")  # pragma: no cover
-
-
 class _SessionFactoryProxy:
     """Lazy proxy in front of the production `sessionmaker`.
 
@@ -164,3 +129,26 @@ class _SessionFactoryProxy:
 engine = create_engine(settings.database_url, future=True)
 SessionLocal = _SessionFactoryProxy()
 SessionLocal._factory = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
+
+
+def write_without_waiting(stmt: Executable) -> None:
+    """Run and commit one statement, for counters on the public site.
+
+    A visitor shouldn't wait the full `busy_timeout` for a count, so a
+    database that stays locked raises after 50 ms.
+    """
+    # Use the configured session bind but own the Core connection until
+    # timeout restoration. Session.commit() could return it to the pool early.
+    with SessionLocal() as db, cast(Engine, db.get_bind()).connect() as conn:
+        previous_timeout: int = conn.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
+        try:
+            conn.exec_driver_sql("PRAGMA busy_timeout=50")
+            conn.execute(stmt)
+            conn.commit()
+        finally:
+            try:
+                conn.rollback()
+                conn.exec_driver_sql(f"PRAGMA busy_timeout={int(previous_timeout)}")
+            except Exception:
+                conn.invalidate()
+                raise

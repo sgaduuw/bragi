@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import logging
 
-import pytest
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import OperationalError
 
 
 def test_settings_defaults_and_env(monkeypatch) -> None:
@@ -67,54 +65,3 @@ def test_held_logging_skips_read_only_transaction(monkeypatch) -> None:
         db.slow_write_logger.removeHandler(handler)
     # The CREATE transaction logs; the SELECT-only transaction does not.
     assert sum("held=" in m for m in records) == 1, records
-
-
-def _locked() -> OperationalError:
-    return OperationalError("SELECT 1", {}, Exception("database is locked"))
-
-
-def _other() -> OperationalError:
-    return OperationalError("SELECT 1", {}, Exception("some other failure"))
-
-
-def test_retry_succeeds_after_transient_lock() -> None:
-    from bragi.core.db import run_with_write_retry
-
-    calls = {"n": 0}
-
-    def fn() -> str:
-        calls["n"] += 1
-        if calls["n"] < 3:
-            raise _locked()
-        return "ok"
-
-    assert run_with_write_retry("t", fn, attempts=5, base_delay=0.0) == "ok"
-    assert calls["n"] == 3
-
-
-def test_retry_reraises_lock_after_exhausting_attempts() -> None:
-    from bragi.core.db import run_with_write_retry
-
-    calls = {"n": 0}
-
-    def fn() -> None:
-        calls["n"] += 1
-        raise _locked()
-
-    with pytest.raises(OperationalError):
-        run_with_write_retry("t", fn, attempts=2, base_delay=0.0)
-    assert calls["n"] == 2
-
-
-def test_retry_passes_through_non_lock_error_without_retrying() -> None:
-    from bragi.core.db import run_with_write_retry
-
-    calls = {"n": 0}
-
-    def fn() -> None:
-        calls["n"] += 1
-        raise _other()
-
-    with pytest.raises(OperationalError):
-        run_with_write_retry("t", fn, attempts=5, base_delay=0.0)
-    assert calls["n"] == 1  # no retry on a non-lock error

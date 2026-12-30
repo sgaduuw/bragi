@@ -14,6 +14,9 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Redirects no longer go on without end for addresses that don't exist, after a page was renamed several times and back or a blog came to sit below a page with its old name. They give a 404. If a redirect that was imported or made by hand is part of the circle, it is a 500 with a line in the log. One that only leads into the circle no longer counts, also for short circles.
 - An old address of a page that was renamed more than three times leads to the page in one step.
 - A redirect to an address with `?…` or `#…` keeps that part when the page it leads to was renamed later.
+- Redirects keep working while the database is locked. They gave a 500 when the visit could not be counted, and now only a line in the log.
+- Visitors no longer wait up to 10 seconds for a page while the database is locked. A page view that can't be recorded within 50 ms is lost, with a line in the log.
+- A redirect counts at most one hit per visit. One that applied again to its own result counted up to 20. Simultaneous visits no longer overwrite each other's count.
 
 ## [1.57.3] - 2026-12-30
 

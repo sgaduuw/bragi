@@ -1059,8 +1059,10 @@ The classes of contention, worst first:
   fresh `SessionLocal()`. This is now enforced (CLAUDE.md rule + a
   spy guard test); the redirects subscriber was the last violator.
 - **Multi-worker overlap**: two requests writing at once. Mitigated,
-  not eliminated, by a generous `busy_timeout` (wait, don't error)
-  and a retry-on-`SQLITE_BUSY` wrapper.
+  not eliminated, by a generous `busy_timeout` (wait, don't error).
+  No retries on top: a few waits exceed gunicorn's 30 s timeout.
+  Page views, redirect hits and 404 records wait 50 ms at most
+  (`write_without_waiting`): losing one beats keeping a visitor waiting.
 - **Long-held write transactions**: holding a write open across slow
   work (rendering, federation HTTP, image processing) widens the
   contention window. Keep writes short; do slow work first, then
@@ -1073,12 +1075,11 @@ The tiered response (the standing plan, least to most invasive):
    the end, making content+index+redirect+edges one atomic
    transaction; this shipped in 1.36.2 as the fix for the dropped-write
    bug, issue #430, and is now a CLAUDE.md rule); WAL + busy_timeout +
-   `synchronous=NORMAL` on every connect;
-   a busy-retry wrapper.
+   `synchronous=NORMAL` on every connect.
 2. **Offload write-heavy work to the `bragi-tasks` worker (the real
    SQLite-preserving lever).** Route non-critical, write-heavy hooks
    (FTS reindex, AP outbox fanout, webmention sends, analytics, and
-   the redirect hit-count bump which writes on every *resolution*, a
+   the redirect hit counts, written once per request that used one, a
    read path) off the request and onto the single background worker.
    Concurrent writers then collapse to "small request-path content
    writes + one serialized background writer."
