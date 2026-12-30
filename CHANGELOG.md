@@ -13,6 +13,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - After another page becomes the home page, earlier addresses of the former one lead to that page. Some kept leading to `/`.
 - Redirects no longer go on without end for addresses that don't exist, after a page was renamed several times and back or a blog came to sit below a page with its old name. They give a 404. If a redirect that was imported or made by hand is part of the circle, it is a 500 with a line in the log. One that only leads into the circle no longer counts, also for short circles.
 - An old address of a page that was renamed more than three times leads to the page in one step.
+- A redirect to an address with `?…` or `#…` keeps that part when the page it leads to was renamed later.
 
 ## [1.57.3] - 2026-12-30
 

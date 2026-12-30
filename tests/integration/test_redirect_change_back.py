@@ -686,3 +686,43 @@ def test_same_path_on_another_host_is_not_a_circle(
 ) -> None:
     _add_rules(db_session_factory, ("/a", "https://other.example/a", "exact"))
     assert blog.delivery.get("/a", base_url=HOST).location == "https://other.example/a"
+
+
+@pytest.mark.parametrize(
+    ("target", "match_type", "end"),
+    [
+        ("/faq/#x", "exact", "/docs/#x"),
+        ("/faq/#x", "prefix", "/docs/#x"),
+        ("/faq/?x=1#y", "prefix", "/docs/?x=1#y"),
+        ("/faq/?q=/a", "exact", "/docs/?q=/a"),
+    ],
+)
+def test_query_and_fragment_survive_a_later_rename(
+    blog: Blog, db_session_factory: sessionmaker[Session], target: str, match_type: str, end: str
+) -> None:
+    _add_rules(db_session_factory, ("/faq-x/", target, "exact"), ("/faq/", "/new/", match_type))
+    assert blog.delivery.get("/faq-x/", base_url=HOST).location == end.replace("docs", "new")
+    _add_rules(db_session_factory, ("/new/", "/docs/", "exact"), ("/docs/", "/x/", "exact"))
+    assert blog.lands_on("/faq-x/") == end
+
+
+def test_later_target_with_its_own_query_wins(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _add_rules(db_session_factory, ("/a", "/b?x=1", "exact"), ("/b", "/docs/?y=2", "exact"))
+    assert blog.lands_on("/a") == "/docs/?y=2"
+
+
+@pytest.mark.parametrize("target", ["//other.example/a", "//other.example/b"])
+def test_plugin_target_without_a_scheme_leaves_the_site(
+    blog: Blog,
+    db_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    target: str,
+) -> None:
+    _add_rules(db_session_factory, ("/a", "/x1", "exact"), ("/b", "/docs/", "exact"))
+    monkeypatch.setattr("bragi.contrib.redirects.plugin._keeps_host", lambda *_: True)
+    with db_session_factory() as db:
+        db.execute(update(Redirect).where(Redirect.source_path == "/a").values(target=target))
+        db.commit()
+    assert blog.delivery.get("/a", base_url=HOST).location == target

@@ -39,6 +39,7 @@ calling the hook (there's nothing to look up against).
 
 from __future__ import annotations
 
+import re
 from urllib.parse import unquote, urlsplit
 
 from flask import Flask, current_app, g, redirect, request
@@ -102,6 +103,7 @@ def register_redirect_handler(app: Flask) -> None:
         sources: list[str] = []
         first_status: int | None = None
         final_target: str | None = None
+        tail = ""  # the last `?query#fragment` of a target; rules match paths
 
         for _ in range(MAX_REDIRECT_HOPS):
             result = pm.hook.resolve_redirect(site=site, path=current_path)
@@ -126,9 +128,13 @@ def register_redirect_handler(app: Flask) -> None:
             # shouldn't try to) resolve them through our own
             # redirect table.
             if not final_target.startswith("/"):
+                tail = ""
                 break
+            target = final_target
+            final_target = re.split("[?#]", target, maxsplit=1)[0]
+            tail = target[len(final_target) :] or tail
             # Targets are URLs; the next lookup needs a path, as in a request.
-            current_path = unquote(urlsplit(final_target).path)
+            current_path = unquote(final_target)
             # Direct or indirect loop: a target already in the chain
             # means another step would revisit it. The rules before it only
             # lead in and may be fine.
@@ -146,4 +152,4 @@ def register_redirect_handler(app: Flask) -> None:
         # `first_status` is set whenever `final_target` is, by the
         # loop body's "first non-None hop" path.
         assert first_status is not None
-        return redirect(final_target, code=first_status)
+        return redirect(final_target + tail, code=first_status)
