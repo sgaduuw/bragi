@@ -671,10 +671,12 @@ Resolution order in the request pipeline:
 2. Plugin `resolve_redirect()` hook; first non-None wins.
 3. Redirects table: exact, then prefix (longest-first), then regex
    as last resort.
-4. Follow chain up to 3 hops, stopping at the first target that serves
+4. Follow the chain to its end, stopping at the first target that serves
    content (rules from earlier edits may lead on from an address that
    is live again); loop detected gets logged and served as 500, or as a
    plain 404 when all its rules come from edits (moved and moved back).
+   After 20 hops it counts as a loop: a rule can apply to its own result
+   (`/blog/` to `/blog/blog/`), which never comes back to an address.
 5. Still nothing: real 404. `status_code=410` short-circuits as
    "Gone".
 
