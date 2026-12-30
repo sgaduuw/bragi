@@ -184,7 +184,7 @@ wheels = [
 
 [[package]]
 name = "bragi-cms"
-version = "1.57.2"
+version = "1.57.3"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },

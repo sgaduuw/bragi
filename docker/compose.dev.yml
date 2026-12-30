@@ -4,14 +4,14 @@
 # prod container shape locally. The images install bragi from PyPI,
 # not from this checkout, so name the version:
 #
-#   BRAGI_VERSION=1.57.2 docker compose -f docker/compose.dev.yml up --build
+#   BRAGI_VERSION=1.57.3 docker compose -f docker/compose.dev.yml up --build
 services:
   bragi-tasks:
     build:
       context: ..
       dockerfile: docker/admin.Dockerfile
       args:
-        BRAGI_VERSION: ${BRAGI_VERSION:?a version on PyPI, such as 1.57.2}
+        BRAGI_VERSION: ${BRAGI_VERSION:?a version on PyPI, such as 1.57.3}
     command: ["/app/scheduler.sh"]
     environment:
       BRAGI_DATABASE_URL: sqlite:////data/bragi.db
@@ -40,7 +40,7 @@ services:
       context: ..
       dockerfile: docker/admin.Dockerfile
       args:
-        BRAGI_VERSION: ${BRAGI_VERSION:?a version on PyPI, such as 1.57.2}
+        BRAGI_VERSION: ${BRAGI_VERSION:?a version on PyPI, such as 1.57.3}
     depends_on:
       bragi-tasks:
         condition: service_healthy
@@ -68,7 +68,7 @@ services:
       context: ..
       dockerfile: docker/delivery.Dockerfile
       args:
-        BRAGI_VERSION: ${BRAGI_VERSION:?a version on PyPI, such as 1.57.2}
+        BRAGI_VERSION: ${BRAGI_VERSION:?a version on PyPI, such as 1.57.3}
     depends_on:
       bragi-tasks:
         condition: service_healthy
