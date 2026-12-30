@@ -173,8 +173,8 @@ posts without a time need a time entered, or cancellation to Draft.
   `<post_index>/<tag_segment>/<slug>/feed.xml` (per tag).
   Server-side Pygments highlighting for code blocks (Ansible /
   Python / Terraform lexers in core).
-- **Redirects as a core subsystem.** Slug renames auto-301;
-  moving a published page to a new parent inserts a 301 covering
+- **Redirects as a core subsystem.** Slug renames auto-301, for a
+  page also the pages below it; moving a published page to a new parent inserts a 301 covering
   the page and its whole subtree; importers preserve source URLs
   as redirect rows; resolution middleware runs on every public 404.
   `410 Gone` for tombstoned content.
@@ -276,7 +276,7 @@ in place rather than duplicating them.
   to bragi's canonical under the site's `post_index` page (e.g.
   `/blog/<slug>/`) so legacy bookmarks survive. Featured images
   (`feature_image`, or `og_image` as fallback) are downloaded as
-  bragi `Attachment` rows; `feature_image_alt` becomes the alt
+  bragi `Attachment` rows, with smaller versions; `feature_image_alt` becomes the alt
   text. Additional fields picked up: `featured` sets `is_pinned`
   on posts. Failed image downloads warn and continue without the
   image. `__GHOST_URL__` placeholders in post / page bodies,

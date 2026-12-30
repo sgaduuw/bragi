@@ -12,9 +12,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from bragi.core.models.redirect import Redirect, RedirectSource
+from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 
 
 def upsert_redirect(
@@ -41,7 +41,20 @@ def upsert_redirect(
     later `upsert_redirect` call's collision SELECT within the same
     request (the session has autoflush off), so two overlapping upserts
     can't stack a duplicate.
+
+    A PREFIX rule turns off an EXACT rule for the same address, which
+    would win from it and lead to where the content was before.
     """
+    if match_type == MatchType.PREFIX:
+        session.execute(
+            update(Redirect)
+            .where(
+                Redirect.site_id == site_id,
+                Redirect.source_path == source_path,
+                Redirect.match_type == MatchType.EXACT,
+            )
+            .values(active=False)
+        )
     existing = session.execute(
         select(Redirect).where(
             Redirect.site_id == site_id,

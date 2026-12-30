@@ -313,9 +313,10 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
     * Slug change. For posts, the new URL derives from the active
       site's POST_INDEX page via `post_url_for`. For pages, the
       URL is the slug-derived chain; a STATIC page gets an EXACT
-      301 from old chain → new, while a POST_INDEX page gets a
-      PREFIX 301 so its post subtree (`<old>/<post-slug>/`,
-      `<old>/tag/<tag-slug>/`) follows in one rule.
+      301 from old chain → new and a PREFIX 301 per child page,
+      while a POST_INDEX page gets a PREFIX 301 so its post subtree
+      (`<old>/<post-slug>/`, `<old>/tag/<tag-slug>/`) follows in
+      one rule.
 
     * Kind change. When a Page is demoted from POST_INDEX to STATIC
       (typically because another page was promoted in the same
@@ -437,6 +438,18 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
                     target=new_path,
                     match_type=match_type,
                 )
+                # A rule per child page, not one for all: a former
+                # index has a PREFIX rule at this address already,
+                # which leads its old posts to the new index.
+                if match_type == MatchType.EXACT:
+                    for child in session.scalars(select(Page).where(Page.parent_id == item.id)):
+                        _upsert_redirect(
+                            session,
+                            site_id=site_id,
+                            source_path=f"{old_path}{child.slug}/",
+                            target=page_url_for(child, db=session),
+                            match_type=MatchType.PREFIX,
+                        )
         if kind_changed and old_kind == PageKind.POST_INDEX and new_kind != PageKind.POST_INDEX:
             # Demotion: the page's subtree no longer hosts
             # posts/tags. Insert a PREFIX redirect to the

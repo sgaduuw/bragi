@@ -152,6 +152,44 @@ def test_page_moved_back_after_its_parent_was_renamed(blog: Blog) -> None:
     assert blog.lands_on("/d/about/") == "/about/"
 
 
+def test_pages_below_a_renamed_page_keep_their_old_address(blog: Blog) -> None:
+    blog.slug("about", "new")
+    assert blog.lands_on("/about/") == "/new/"
+    assert blog.lands_on("/about/child/") == "/new/child/"
+    blog.slug("child", "kid")
+    assert blog.lands_on("/about/child/") == "/new/kid/"
+    blog.slug("about", "about")
+    assert blog.lands_on("/new/kid/") == "/about/kid/"
+    assert blog.lands_on("/new/child/") == "/about/kid/"
+
+
+@pytest.mark.parametrize("change", ["rename", "move"])
+def test_a_rule_from_before_the_pages_below_were_covered(
+    blog: Blog, db_session_factory: sessionmaker[Session], change: str
+) -> None:
+    """Renaming used to leave a rule for the page alone, which wins from newer ones."""
+    _add_rules(db_session_factory, ("/about/", "/new/", "exact"), ("/new/", "/about/", "exact"))
+    if change == "rename":
+        blog.slug("about", "other")
+        now = "/other/"
+    else:
+        blog.move("about", "docs")
+        now = "/docs/about/"
+    assert blog.lands_on("/about/") == now
+    assert blog.lands_on("/new/") == now
+    assert blog.lands_on("/about/child/") == f"{now}child/"
+
+
+@pytest.mark.parametrize("path", ["/about/gone/", "/docs/about/gone/", "/blog/gone/", "/new/gone/"])
+def test_nothing_below_an_address_that_was_changed_back(blog: Blog, path: str) -> None:
+    """The rules lead in a circle there, which is no reason for a 500."""
+    blog.move("about", "docs")
+    blog.move("about", None)
+    blog.slug("blog", "new")
+    blog.slug("blog", "blog")
+    assert blog.delivery.get(path, base_url=HOST).status_code == 404
+
+
 def test_revalidating_a_cached_page_still_finds_the_live_address(blog: Blog) -> None:
     blog.slug("docs", "new")
     blog.slug("docs", "docs")
@@ -255,6 +293,10 @@ def test_former_index_renamed_and_back(blog: Blog) -> None:
     blog.slug("blog", "old")
     blog.slug("blog", "blog")
     assert blog.lands_on("/old/") == "/blog/"
+    assert blog.lands_on("/blog/hello/") == "/docs/hello/"
+    blog.move("child", "blog")
+    blog.slug("blog", "older")
+    assert blog.lands_on("/blog/child/") == "/older/child/"
     assert blog.lands_on("/blog/hello/") == "/docs/hello/"
 
 

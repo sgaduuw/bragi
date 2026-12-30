@@ -671,7 +671,8 @@ Resolution order in the request pipeline:
    as last resort.
 4. Follow chain up to 3 hops, stopping at the first target that serves
    content (rules from earlier edits may lead on from an address that
-   is live again); loop detected gets logged and served as 500.
+   is live again); loop detected gets logged and served as 500, or as a
+   plain 404 when all its rules come from edits (moved and moved back).
 5. Still nothing: real 404. `status_code=410` short-circuits as
    "Gone".
 

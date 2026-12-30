@@ -47,6 +47,9 @@ class RedirectSource:
     IMPORT_WORDPRESS = "import:wordpress"
     PLUGIN = "plugin"
 
+    # Written by edits of content, so one that is undone leaves a circle.
+    FROM_EDITS = frozenset({SLUG_CHANGE, KIND_CHANGE, PARENT_MOVE, TAG_CHANGE, HOME_PAGE_CHANGE})
+
 
 class Redirect(IdMixin, TimestampsMixin, Base):
     __tablename__ = "redirects"

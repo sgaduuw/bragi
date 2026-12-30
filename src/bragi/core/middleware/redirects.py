@@ -14,7 +14,9 @@ instead of two browser-visible round-trips. Following stops at the
 first target that serves content: rules left by earlier edits may lead
 on from an address that is live again. A direct or indirect
 loop (`/a → /b → /a`) is detected via the `seen` set and served
-as 500 with a log line so the operator notices.
+as 500 with a log line so the operator notices. A loop of rules that
+edits left behind is no mistake (a page was moved and moved back) and
+means that nothing is there: a plain 404.
 
 The first hop's status code propagates to the user-visible
 response: a 301 chain stays 301 regardless of any intermediate
@@ -41,9 +43,10 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.wrappers import Response
 
 from bragi.core.errors import render_error
+from bragi.core.models.redirect import RedirectSource
 
 # CONTEXT.md "Redirects as a first-class subsystem": chain follow
-# up to 3 hops, loop detected = 500. The cap balances cleanup of
+# up to 3 hops, loop detected = 500 (404 for rules from edits). The cap balances cleanup of
 # multi-rename chains against the risk of pathological cycles.
 MAX_REDIRECT_HOPS = 3
 
@@ -84,6 +87,7 @@ def register_redirect_handler(app: Flask) -> None:
         initial_path = request.path
         current_path = initial_path
         seen: set[str] = {initial_path}
+        sources: set[str] = set()
         first_status: int | None = None
         final_target: str | None = None
 
@@ -105,12 +109,15 @@ def register_redirect_handler(app: Flask) -> None:
             if result.status_code == 410:
                 return render_error(410)
             final_target = result.target
+            sources.add(result.source)
             # Targets are URLs; the next lookup needs a path, as in a request.
             current_path = unquote(final_target)
             # Direct or indirect loop: a target already in the chain
             # means another step would revisit it. Serve 500 with a
             # log line so the operator can fix the data.
             if current_path in seen:
+                if sources <= RedirectSource.FROM_EDITS:
+                    return render_error(404)
                 current_app.logger.warning(
                     "Redirect loop detected on %r (chain: %s)",
                     initial_path,

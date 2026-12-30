@@ -160,7 +160,12 @@ def test_each_in_tree_theme_externalizes_base_css(theme_slug: str) -> None:
     root = Path(__file__).resolve().parents[2] / f"src/bragi/contrib/{theme_slug}"
     css_path = root / "static/theme.css"
     assert css_path.is_file(), f"theme.css missing for {theme_slug}"
-    assert "footer.site" in css_path.read_text()
+    css = css_path.read_text()
+    assert "footer.site" in css
+    # Without these a picture next to text in a table shrinks to a few pixels,
+    # and the video link for readers without JavaScript is out of view.
+    assert ":is(td, th):has(img) { min-width:" in css
+    assert ".bragi-embed--youtube-cto noscript { position: absolute;" in css
 
     base = files(f"bragi.contrib.{theme_slug}.templates.delivery").joinpath("base.html").read_text()
     assert "static/theme.css" in base, f"{theme_slug} base.html does not link theme.css"

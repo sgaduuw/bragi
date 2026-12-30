@@ -240,7 +240,8 @@ def _resolve_feature_image(
         resp = safe_get(url, max_bytes=20_000_000)
         resp.raise_for_status()
         data = resp.content
-        content_type = resp.headers.get("Content-Type") or "application/octet-stream"
+        header = resp.headers.get("Content-Type") or "application/octet-stream"
+        content_type = header.split(";")[0].strip().lower()
         filename = _basename_from_url(url) or "ghost-feature-image"
     except Exception as exc:
         return None, f"feature image {url!r}: {exc}"

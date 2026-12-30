@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 from collections.abc import Iterator
 from pathlib import Path
@@ -9,6 +10,8 @@ from unittest.mock import MagicMock
 
 import pytest
 from click.testing import CliRunner
+from flask import Flask
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -16,12 +19,21 @@ from bragi.contrib.import_ghost import importer as ghost_importer
 from bragi.contrib.import_ghost.importer import apply, detect, plan
 from bragi.contrib.import_ghost.loader import load_export, looks_like_ghost
 from bragi.core.models.attachment import Attachment
+from bragi.core.models.attachment_rendition import AttachmentRendition
 from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.redirect import Redirect, RedirectSource
 from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag
 from bragi.core.models.user import User
-from tests.conftest import seed_blog_index
+from bragi.core.url import invalidate_post_index_cache
+from tests.conftest import make_test_site, seed_blog_index
+
+
+@pytest.fixture(autouse=True)
+def app_context() -> Iterator[None]:
+    """As under `bragi import` and in the admin."""
+    with Flask(__name__).app_context():
+        yield
 
 
 def _make_export(tmp_path: Path, posts: list[dict[str, object]], **extra: object) -> Path:
@@ -281,6 +293,7 @@ def test_apply_is_idempotent_via_source_id(
     payload["db"][0]["data"]["posts"][0]["html"] = "<p>edited</p>"
     p.write_text(json.dumps(payload))
 
+    invalidate_post_index_cache()  # each import has its own context
     result = apply(p, site, {})
     assert result.counts["posts"] == 1
     assert result.counts["posts_created"] == 0
@@ -515,6 +528,36 @@ def test_resolve_feature_image_creates_attachment_with_alt_text(
     assert att.external_source_id == "https://cdn.ghost.test/cover.png"
     assert att.alt_text == "A mountain"
     assert att.content_type == "image/png"
+
+
+def test_imported_image_gets_its_size_and_smaller_versions(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a size, delivery sends the original to every screen."""
+    from bragi.apps.admin import create_admin_app
+
+    monkeypatch.setattr("bragi.settings.settings.attachments_root", str(tmp_path))
+    site = make_test_site(db_session, slug="blog", hostname="blog.example.com", title="Blog")
+    image = io.BytesIO()
+    Image.new("RGB", (1000, 500)).save(image, "JPEG")
+    monkeypatch.setattr(
+        ghost_importer,
+        "safe_get",
+        _fake_safe_get_factory(
+            response_bytes=image.getvalue(), content_type="image/jpeg; charset=binary"
+        ),
+    )
+    with create_admin_app().app_context():
+        att, warn = ghost_importer._resolve_feature_image(
+            db_session, site=site, url="https://cdn.ghost.test/wide.jpg"
+        )
+    db_session.commit()
+    assert warn is None and att is not None
+    assert (att.content_type, att.width, att.height) == ("image/jpeg", 1000, 500)
+    sizes = db_session.scalars(
+        select(AttachmentRendition.size_label).where(AttachmentRendition.attachment_id == att.id)
+    ).all()
+    assert sizes
 
 
 def test_resolve_feature_image_returns_warning_on_fetch_failure(
@@ -1567,6 +1610,7 @@ def test_apply_re_import_substitutes_in_update_branch_idempotently(
 
     # Second import: hits the update branch. Substitutions must stay clean
     # and the persisted values must match the first import (no drift).
+    invalidate_post_index_cache()  # each import has its own context
     second = apply(p, site, {})
     assert second.counts["posts_created"] == 0
     assert second.counts["posts_updated"] == 1
