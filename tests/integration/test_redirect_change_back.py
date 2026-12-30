@@ -584,3 +584,20 @@ def test_posts_of_a_home_page_blog_that_moved_and_came_back(
     blog.slug("blog", "blog")
     blog.move("blog", None)
     assert blog.lands_on(path) == "/hello/"
+
+
+def test_changing_the_home_page_leaves_other_rules_alone(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _make_home(db_session_factory, blog.ids["docs"])
+    blog.slug("child", "new")
+    _add_rules(db_session_factory, ("/start/", "/", "exact"), ("/old/", "/x/", "exact"))
+    with db_session_factory() as db:  # made by the app, then changed by hand
+        db.execute(
+            update(Redirect).where(Redirect.source_path == "/old/").values(source="home-change")
+        )
+        db.commit()
+    _make_home(db_session_factory, blog.ids["blog"])
+    assert blog.lands_on("/start/") == "/"
+    assert blog.lands_on("/old/") == "/x/"
+    assert blog.lands_on("/about/child/") == "/about/new/"
