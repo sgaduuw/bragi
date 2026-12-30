@@ -10,6 +10,14 @@ import pytest
 DOCKER = Path(__file__).parents[2] / "docker"
 
 
+def test_the_local_stack_passes_the_version() -> None:
+    """Both Dockerfiles stop without it."""
+    text = (DOCKER / "compose.dev.yml").read_text()
+    builds = re.findall(r"^    build:\n((?:      .*\n)+)", text, re.M)
+    assert len(builds) == 3
+    assert all("BRAGI_VERSION: ${BRAGI_VERSION:?" in build for build in builds)
+
+
 @pytest.mark.parametrize("image", ["admin", "delivery"])
 @pytest.mark.parametrize(("missing", "status", "tries"), [(0, 0, 1), (2, 0, 3), (999, 1, 120)])
 def test_install_is_retried(

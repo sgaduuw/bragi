@@ -406,8 +406,14 @@ def test_loop_through_encoded_target_is_caught(
         ("/writing/tag/x/", "/writing/tag/%E6%97%A5/"),
         ("/writing/tag/日/", "/writing/tag/x/"),
     ):
+        # By hand: a circle that edits left behind looks the same as no rule.
         upsert_redirect(
-            db_session, site_id=site.id, source_path=source, target=target, match_type="exact"
+            db_session,
+            site_id=site.id,
+            source_path=source,
+            target=target,
+            match_type="exact",
+            source="manual",
         )
     db_session.commit()
     assert client.get("/writing/tag/x/", headers=HOST).status_code == 500
@@ -529,7 +535,9 @@ def test_redirect_targets_are_matched_decoded_and_sent_verbatim(
     expect: tuple[int, str | None],
 ) -> None:
     for s, t, m in rules:
-        upsert_redirect(db_session, site_id=site.id, source_path=s, target=t, match_type=m)
+        upsert_redirect(
+            db_session, site_id=site.id, source_path=s, target=t, match_type=m, source="manual"
+        )
     db_session.commit()
     r = client.get(path, headers=HOST)
     assert r.status_code == expect[0]

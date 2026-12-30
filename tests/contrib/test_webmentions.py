@@ -949,10 +949,13 @@ def test_webmention_malformed_html_finishes_within_deadline(shape):
     import subprocess
     import sys
 
+    # Processor time from here on: neither the imports nor a busy machine count.
     code = """
-import sys
+import resource, sys, time
 from bragi.contrib.webmentions.parse import extract_links, extract_hcard
 from bragi.contrib.webmentions.receiver import _content_snippet
+limit = int(time.process_time()) + 5
+resource.setrlimit(resource.RLIMIT_CPU, (limit, limit))
 target = '<a href="https://blog.example.com/posts/hello/">link</a>'
 card = '<a class="h-card" href="https://author.example/">Ada</a>'
 shape = sys.argv[1]
@@ -969,7 +972,7 @@ else:
         [sys.executable, "-c", code, shape],
         capture_output=True,
         text=True,
-        timeout=5,
+        timeout=120,
         check=False,
     )
     assert result.returncode == 0, result.stderr

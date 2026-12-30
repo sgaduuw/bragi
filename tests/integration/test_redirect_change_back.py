@@ -6,9 +6,11 @@ both directions. The resolver has to stop at the address that serves content.
 
 from __future__ import annotations
 
+from urllib.parse import unquote
+
 import pytest
 from flask.testing import FlaskClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from bragi.apps.delivery import create_delivery_app
@@ -152,6 +154,48 @@ def test_page_moved_back_after_its_parent_was_renamed(blog: Blog) -> None:
     assert blog.lands_on("/d/about/") == "/about/"
 
 
+def test_pages_below_a_renamed_page_keep_their_old_address(blog: Blog) -> None:
+    blog.slug("about", "new")
+    assert blog.lands_on("/about/") == "/new/"
+    assert blog.lands_on("/about/child/") == "/new/child/"
+    blog.slug("child", "kid")
+    assert blog.lands_on("/about/child/") == "/new/kid/"
+    blog.slug("about", "about")
+    assert blog.lands_on("/new/kid/") == "/about/kid/"
+    assert blog.lands_on("/new/child/") == "/about/kid/"
+
+
+@pytest.mark.parametrize("change", ["rename", "move"])
+def test_a_rule_from_before_the_pages_below_were_covered(
+    blog: Blog, db_session_factory: sessionmaker[Session], change: str
+) -> None:
+    """Renaming used to leave a rule for the page alone, which wins from newer ones."""
+    blog.slug("about", "new")
+    blog.slug("about", "about")
+    with db_session_factory() as db:
+        db.execute(delete(Redirect).where(Redirect.source_path.like("%/child/")))
+        db.commit()
+    if change == "rename":
+        blog.slug("about", "other")
+        now = "/other/"
+    else:
+        blog.move("about", "docs")
+        now = "/docs/about/"
+    assert blog.lands_on("/about/") == now
+    assert blog.lands_on("/new/") == now
+    assert blog.lands_on("/about/child/") == f"{now}child/"
+
+
+@pytest.mark.parametrize("path", ["/about/gone/", "/docs/about/gone/", "/blog/gone/", "/new/gone/"])
+def test_nothing_below_an_address_that_was_changed_back(blog: Blog, path: str) -> None:
+    """The rules lead in a circle there, which is no reason for a 500."""
+    blog.move("about", "docs")
+    blog.move("about", None)
+    blog.slug("blog", "new")
+    blog.slug("blog", "blog")
+    assert blog.delivery.get(path, base_url=HOST).status_code == 404
+
+
 def test_revalidating_a_cached_page_still_finds_the_live_address(blog: Blog) -> None:
     blog.slug("docs", "new")
     blog.slug("docs", "docs")
@@ -256,6 +300,10 @@ def test_former_index_renamed_and_back(blog: Blog) -> None:
     blog.slug("blog", "blog")
     assert blog.lands_on("/old/") == "/blog/"
     assert blog.lands_on("/blog/hello/") == "/docs/hello/"
+    blog.move("child", "blog")
+    blog.slug("blog", "older")
+    assert blog.lands_on("/blog/child/") == "/older/child/"
+    assert blog.lands_on("/blog/hello/") == "/docs/hello/"
 
 
 def test_index_moves_to_an_older_page(blog: Blog) -> None:
@@ -263,3 +311,149 @@ def test_index_moves_to_an_older_page(blog: Blog) -> None:
     assert blog.ids["about"] < blog.ids["blog"]
     blog.make_index("about")
     assert blog.lands_on("/blog/hello/") == "/about/hello/"
+
+
+@pytest.mark.parametrize("slug", ["deep", "caf\u00e9"])
+def test_page_two_levels_below_a_renamed_page(
+    blog: Blog, db_session_factory: sessionmaker[Session], slug: str
+) -> None:
+    with db_session_factory() as db:
+        _page(db, slug, blog.ids["child"])
+        db.commit()
+    blog.slug("about", "new")
+    assert unquote(blog.lands_on(f"/about/child/{slug}/")) == f"/new/child/{slug}/"
+
+
+def test_renamed_and_back_then_moved_keeps_the_pages_below(blog: Blog) -> None:
+    blog.slug("about", "new")
+    blog.slug("about", "about")
+    blog.move("about", "docs")
+    assert blog.lands_on("/about/child/") == "/docs/about/child/"
+
+
+def test_child_that_is_a_former_index_keeps_its_old_posts(blog: Blog) -> None:
+    blog.move("blog", "about")
+    blog.make_index("docs")
+    assert blog.lands_on("/about/blog/hello/") == "/docs/hello/"
+    blog.slug("about", "new")
+    assert blog.lands_on("/about/blog/hello/") == "/docs/hello/"
+
+
+@pytest.mark.parametrize("match_type", ["exact", "prefix"])
+def test_rule_by_hand_for_a_draft_child_survives(
+    blog: Blog, db_session_factory: sessionmaker[Session], match_type: str
+) -> None:
+    blog._save("child", status="draft")
+    _add_rules(db_session_factory, ("/about/child/", "/x/", match_type))
+    assert blog.lands_on("/about/child/") == "/x/"
+    blog.slug("about", "new")
+    with db_session_factory() as db:
+        rule = db.scalars(
+            select(Redirect).where(Redirect.source == "manual", Redirect.target == "/x/")
+        ).one_or_none()
+        assert rule is not None and rule.active
+    assert blog.lands_on("/about/child/") == "/x/"
+
+
+def test_page_that_moved_out_and_a_draft_took_its_place(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    blog.move("child", None)
+    with db_session_factory() as db:
+        old = db.get(Page, blog.ids["child"])
+        assert old is not None
+        db.add(
+            Page(
+                site_id=old.site_id,
+                author_id=old.author_id,
+                slug="child",
+                title="Draft",
+                parent_id=blog.ids["about"],
+                status="draft",
+            )
+        )
+        db.commit()
+    assert blog.lands_on("/about/child/") == "/child/"
+    blog.slug("about", "new")
+    assert blog.lands_on("/about/child/") == "/child/"
+
+
+def test_home_page_below_a_draft_keeps_its_redirect(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _make_home(db_session_factory, blog.ids["child"])
+    blog._save("about", status="draft")
+    assert blog.lands_on("/about/child/") == "/"
+    blog.slug("about", "new")
+    assert blog.lands_on("/about/child/") == "/"
+
+
+def test_missing_page_gets_no_endless_redirects(blog: Blog) -> None:
+    """Page moved below another, which then takes the first one's address."""
+    blog.move("docs", "about")
+    blog.slug("about", "docs")
+    path = "/docs/gone/"
+    for _ in range(8):
+        resp = blog.delivery.get(path, base_url=HOST)
+        if resp.status_code != 301:
+            break
+        path = resp.location.removeprefix(HOST)
+    assert resp.status_code == 404, path
+
+
+def test_rule_by_hand_below_a_draft_further_up_survives(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    """/docs/ is a draft, so visitors never saw the pages below it there."""
+    blog.move("about", "docs")
+    blog._save("docs", status="draft")
+    _add_rules(db_session_factory, ("/docs/about/child/", "/x/", "exact"))
+    blog.slug("about", "new")
+    assert blog.lands_on("/docs/about/child/") == "/x/"
+
+
+def test_blog_index_below_a_renamed_page_keeps_its_posts(blog: Blog) -> None:
+    blog.move("blog", "about")
+    blog.slug("about", "new")
+    assert blog.lands_on("/about/blog/hello/") == "/new/blog/hello/"
+
+
+def test_moving_a_page_leaves_a_rule_by_hand_on(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _add_rules(db_session_factory, ("/about/", "/x/", "exact"))
+    blog.move("about", "docs")
+    assert blog.lands_on("/about/") == "/x/"
+
+
+def test_renaming_a_draft_while_publishing_it_leaves_rules_below_alone(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    blog._save("about", status="draft")
+    _add_rules(db_session_factory, ("/about/child/", "/x/", "exact"))
+    blog._save("about", slug="new", status="published")
+    assert blog.lands_on("/about/child/") == "/x/"
+
+
+def test_moving_a_page_out_of_a_draft_leaves_rules_below_alone(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    blog.move("about", "docs")
+    blog._save("docs", status="draft")
+    _add_rules(db_session_factory, ("/docs/about/child/", "/x/", "exact"))
+    blog.move("about", None)
+    assert blog.lands_on("/docs/about/child/") == "/x/"
+
+
+@pytest.mark.parametrize("offline", ["docs", "child", "about"])
+def test_renamed_and_back_then_moved_while_a_page_is_offline(blog: Blog, offline: str) -> None:
+    """The pages below get no rule then, so the older ones may not be in the way."""
+    blog.slug("about", "new")
+    blog.slug("about", "about")
+    if offline == "about":
+        blog._save("about", parent_id=str(blog.ids["docs"]), status="draft")
+    else:
+        blog._save(offline, status="draft")
+        blog.move("about", "docs")
+    blog._save(offline, status="published")
+    assert blog.lands_on("/about/child/") == "/docs/about/child/"

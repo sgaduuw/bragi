@@ -213,6 +213,21 @@ def test_publishing_and_renaming_the_parent_pings_the_new_addresses(
     }
 
 
+def test_renaming_the_parent_pings_the_new_addresses_below_it(
+    admin: FlaskClient, ids: dict[str, int], file_db_session_factory: sessionmaker[Session]
+) -> None:
+    _update(file_db_session_factory, ids["hidden"], status="published")
+    save_page(admin, ids["hidden"], title="Only the title")
+    assert _pings(file_db_session_factory) == {"/hidden/"}
+    save_page(admin, ids["hidden"], slug="shown")
+    assert _pings(file_db_session_factory) == {
+        "/hidden/",
+        "/shown/",
+        "/shown/child/",
+        "/shown/child/grandchild/",
+    }
+
+
 def test_moving_it_out_pings_for_the_pages_below_it_too(
     admin: FlaskClient, ids: dict[str, int], file_db_session_factory: sessionmaker[Session]
 ) -> None:

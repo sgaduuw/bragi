@@ -161,6 +161,11 @@ def test_preview_url_prefers_delivery_base_then_canonical(
         site.canonical_url = ""
         assert _working_copy_preview_url(wc, site) is None
 
+        # Delivery answers only for active sites.
+        site.canonical_url = "https://blog.example.com"
+        site.active = False
+        assert _working_copy_preview_url(wc, site) is None
+
 
 # ---------------------------------------------------------------------------
 # Stage

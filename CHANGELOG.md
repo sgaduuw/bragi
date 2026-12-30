@@ -6,6 +6,17 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.57.3] - 2026-12-30
+
+### Fixed
+- Renaming a page also redirects the old addresses of the pages below it. They gave a 404. Moving a page does so too when it or a page below it had another address before. For pages renamed earlier, add a redirect by hand if the old addresses still matter.
+- After a page was moved or renamed and then changed back, addresses below it that don't exist gave a 500. They give a 404 again, unless the page went through four or more addresses before it came back. Renaming a page there and back and then moving it gave a 500 at its old address, which now redirects.
+- Renaming a page also tells search engines (IndexNow) about the new addresses of the pages below it.
+- Feature images from a Ghost import get smaller versions for small screens. Images imported earlier keep only their original.
+- Editors no longer see "Preview" for a working copy on an inactive site, where it gave a 404.
+- Built-in themes: a picture next to text in a table no longer shrinks to a few pixels, and readers without JavaScript can reach the link of a YouTube video.
+- `docker/compose.dev.yml` works again. It needs the version to install: `BRAGI_VERSION=1.57.3 docker compose -f docker/compose.dev.yml up --build`.
+
 ## [1.57.2] - 2026-12-30
 
 ### Changed
