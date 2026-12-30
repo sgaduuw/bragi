@@ -6,6 +6,7 @@ both directions. The resolver has to stop at the address that serves content.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from unittest.mock import patch
 from urllib.parse import unquote
 
@@ -17,11 +18,13 @@ from sqlalchemy.orm import Session, sessionmaker
 from bragi.apps.delivery import create_delivery_app
 from bragi.contrib.redirects import plugin as redirects
 from bragi.contrib.sites.admin import _sync_home_page_redirect
-from bragi.core.models.page import Page, PageKind
+from bragi.core.models.page import Page, PageKind, PageStatus
+from bragi.core.models.page_revision import PageRevision
 from bragi.core.models.post import Post
 from bragi.core.models.redirect import Redirect
 from bragi.core.models.site import Site
-from tests.conftest import save_page
+from bragi.core.models.tag import Tag
+from tests.conftest import csrf_token, save_page
 from tests.integration import test_restore_promote_guards as guards
 from tests.integration.test_slug_clashes import _page
 
@@ -730,3 +733,153 @@ def test_plugin_target_without_a_scheme_leaves_the_site(
         db.execute(update(Redirect).where(Redirect.source_path == "/a").values(target=target))
         db.commit()
     assert blog.delivery.get("/a", base_url=HOST).location == target
+
+
+def _tag(blog: Blog, factory: sessionmaker[Session], *slugs: str) -> None:
+    """Add a tag to the post and rename it to each of `slugs`."""
+    with factory() as db:
+        post = db.get(Post, blog.ids["post"])
+        assert post is not None
+        tag = Tag(site_id=post.site_id, slug=slugs[0], label=slugs[0])
+        post.tags.append(tag)
+        db.commit()
+        tag_id = tag.id
+    for slug in slugs[1:]:
+        path = "/admin/sites/blog/tags/"
+        token = csrf_token(blog.client, path=path)
+        resp = blog.client.post(
+            f"{path}{tag_id}/rename", data={"_csrf_token": token, "label": slug, "slug": slug}
+        )
+        assert resp.status_code == 302
+
+
+@pytest.mark.parametrize("change", ["rename", "move", "rename parent", "other index", "home"])
+def test_blog_changes_after_a_post_and_tag_were_renamed_and_back(
+    blog: Blog, db_session_factory: sessionmaker[Session], change: str
+) -> None:
+    old = "/blog/"
+    if change == "rename parent":
+        blog.move("blog", "docs")
+        old = "/docs/blog/"
+    for slug in ("new", "hello"):
+        blog.slug("post", slug)
+    _tag(blog, db_session_factory, "red", "blue", "red")
+    if change == "rename":
+        blog.slug("blog", "journal")
+        new = "/journal/"
+    elif change == "move":
+        blog.move("blog", "docs")
+        new = "/docs/blog/"
+    elif change == "rename parent":
+        blog.slug("docs", "manual")
+        new = "/manual/blog/"
+    elif change == "other index":
+        blog.make_index("x")
+        new = "/x/"
+    else:
+        _make_home(db_session_factory, blog.ids["blog"])
+        new = "/"
+    for path in ("hello/", "new/"):
+        assert blog.lands_on(old + path) == f"{new}hello/"
+    for path in ("tag/red/", "tag/blue/"):
+        assert blog.lands_on(old + path) == f"{new}tag/red/"
+
+
+def test_blog_renamed_keeps_rules_that_still_matter(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    """The post moved on from `hello`, and only a draft has that slug now."""
+    blog.slug("post", "new")
+    with db_session_factory() as db:
+        post = db.get(Post, blog.ids["post"])
+        assert post is not None
+        db.add(Post(site_id=post.site_id, author_id=post.author_id, title="Draft", slug="hello"))
+        db.commit()
+    blog.slug("blog", "journal")
+    assert blog.lands_on("/blog/hello/") == "/journal/new/"
+
+
+def test_blog_renamed_keeps_a_rule_made_by_hand(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _add_rules(db_session_factory, ("/blog/hello/", "/docs/", "exact"))
+    blog.slug("blog", "journal")
+    assert blog.lands_on("/blog/hello/") == "/docs/"
+
+
+@pytest.mark.parametrize("change", [{"slug": "journal"}, {"parent_id": "docs"}])
+def test_page_becomes_the_blog_and_moves_in_one_save(
+    blog: Blog, db_session_factory: sessionmaker[Session], change: dict[str, str]
+) -> None:
+    """A page below it had the slug of a post, which was never there itself."""
+    with db_session_factory() as db:
+        blog.ids["below"] = _page(db, "hello", blog.ids["about"])
+        db.commit()
+    blog.slug("below", "other")
+    if "parent_id" in change:
+        change = {"parent_id": str(blog.ids["docs"])}
+    blog._save("about", kind="post_index", acknowledge_swap="1", **change)
+    new = "/journal/" if "slug" in change else "/docs/about/"
+    first = blog.delivery.get("/about/hello/", base_url=HOST, follow_redirects=True)
+    assert (first.status_code, first.request.path) == (200, f"{new}other/")
+
+
+def test_blog_with_dated_addresses_renamed(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    with db_session_factory() as db:
+        index, post = db.get(Page, blog.ids["blog"]), db.get(Post, blog.ids["post"])
+        assert index is not None and post is not None
+        index.extra_settings = {"permalink_style": "year"}
+        post.published_at = datetime(2020, 1, 2, tzinfo=UTC)
+        db.commit()
+    for slug in ("new", "hello"):
+        blog.slug("post", slug)
+    blog.slug("blog", "journal")
+    assert blog.lands_on("/blog/2020/new/") == "/journal/2020/hello/"
+
+
+@pytest.mark.parametrize("change", ["other index", "rename and back", "rename parent and back"])
+def test_page_below_a_blog_that_is_the_home_page(
+    blog: Blog, db_session_factory: sessionmaker[Session], change: str
+) -> None:
+    """Its posts live at /, so /blog/hello/ was the page, not the post."""
+    base = "/blog/"
+    if change == "rename parent and back":
+        blog.move("blog", "docs")
+        base = "/docs/blog/"
+    _make_home(db_session_factory, blog.ids["blog"])
+    with db_session_factory() as db:
+        blog.ids["below"] = _page(db, "hello", blog.ids["blog"])
+        db.commit()
+    blog.slug("below", "other")
+    if change == "other index":
+        blog.make_index("x")
+    else:
+        name = "blog" if change == "rename and back" else "docs"
+        blog.slug(name, "new")
+        blog.slug(name, name)
+    assert blog.lands_on(f"{base}hello/") == f"{base}other/"
+
+
+def test_restored_draft_blog_takes_posts_along(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    for slug in ("new", "hello"):
+        blog.slug("post", slug)
+    for slug in ("journal", "blog"):
+        blog.slug("blog", slug)
+    with db_session_factory() as db:
+        index = db.get(Page, blog.ids["blog"])
+        assert index is not None
+        index.status = PageStatus.DRAFT
+        query = select(PageRevision.id).where(PageRevision.slug == "journal")
+        revision_id = db.scalars(query).first()
+        # As left before 1.58.0: the blog's own renames turn it off now.
+        db.execute(update(Redirect).values(active=Redirect.source_path == "/blog/hello/"))
+        db.commit()
+    path = f"/admin/sites/blog/pages/{blog.ids['blog']}"
+    token = csrf_token(blog.client, path=f"{path}/edit")
+    resp = blog.client.post(f"{path}/revisions/{revision_id}/restore", data={"_csrf_token": token})
+    assert resp.status_code == 302
+    assert blog.lands_on("/blog/hello/") == "/journal/hello/"

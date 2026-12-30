@@ -506,7 +506,7 @@ main:has(> .editor) { max-width: 1280px; }
 .editor #meta_description { min-height: 0; }
 #metadata-preview h2 { font-size: 1rem; }
 #metadata-preview h3 { font-size: 0.9rem; }
-#metadata-preview p { overflow-wrap: anywhere; }
+#metadata-preview p, .metadata code { overflow-wrap: anywhere; }
 
 @media (max-width: 1024px) {
   .editor-grid { grid-template-columns: minmax(0, 1fr); }

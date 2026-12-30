@@ -344,7 +344,7 @@ the metadata first: location, camera details, XMP, IPTC, comments, and the
 thumbnails and extra pictures that phones add. This also drops the HDR
 layer of some phone photos. The colour profile and the orientation stay.
 The picture itself does not change, except that a TIFF with 16-bit colour
-becomes 8-bit. GIF, BMP and PDF files are stored as they are.
+becomes 8-bit. GIF, BMP, PDF and `.tar.gz` files are stored as they are.
 
 Images stored before version 1.56.1 are cleaned with a command:
 

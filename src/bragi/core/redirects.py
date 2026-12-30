@@ -11,12 +11,16 @@ the contrib boundary (a plugin may import `bragi.core.*` but not a sibling
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import unquote
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select
 
 from bragi.core.models.page import Page, PageKind
+from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
-from bragi.core.url import page_url_for
+from bragi.core.models.site import Site
+from bragi.core.models.tag import Tag
+from bragi.core.url import page_url_for, post_index_url_for, post_url_for, tag_url_for
 
 
 def upsert_redirect(
@@ -27,6 +31,7 @@ def upsert_redirect(
     target: str,
     match_type: str,
     source: str = RedirectSource.SLUG_CHANGE,
+    posts_move: bool = True,
 ) -> None:
     """Insert or update a 301 redirect with the given `source` label.
 
@@ -44,20 +49,12 @@ def upsert_redirect(
     request (the session has autoflush off), so two overlapping upserts
     can't stack a duplicate.
 
-    A PREFIX rule turns off the EXACT rule an earlier edit left for the
-    same address, which would win and lead to where the content was before.
+    A PREFIX rule turns off the EXACT rules earlier edits left for the
+    content that moves along, see `_turn_off_outdated_rules`. Pass
+    `posts_move=False` if the posts were not below `source_path`.
     """
     if match_type == MatchType.PREFIX:
-        session.execute(
-            update(Redirect)
-            .where(
-                Redirect.site_id == site_id,
-                Redirect.source_path == source_path,
-                Redirect.match_type == MatchType.EXACT,
-                Redirect.source.in_(RedirectSource.FROM_EDITS),
-            )
-            .values(active=False)
-        )
+        _turn_off_outdated_rules(session, site_id, source_path, target, posts_move)
     existing = session.execute(
         select(Redirect).where(
             Redirect.site_id == site_id,
@@ -88,7 +85,46 @@ def upsert_redirect(
     session.flush()
 
 
-def redirect_home_page(session: Any, page: Page) -> None:
+def _turn_off_outdated_rules(
+    session: Any, site_id: int, old: str, new: str, posts_move: bool
+) -> None:
+    """Turn off rules left by edits for content that moves from `old` to `new`.
+
+    A post renamed and renamed back has one at its own address. It does
+    nothing while the post answers there, but would win from the PREFIX rule
+    once the blog moves, and lead to where the post was in between. The rule
+    of a post that did move on stays. Pages: `_redirect_pages_below`.
+    """
+    session.flush()  # callers may not have, and this reads the tables
+    rules = session.scalars(
+        select(Redirect).where(
+            Redirect.site_id == site_id,
+            func.substr(Redirect.source_path, 1, len(old)) == old,
+            Redirect.match_type == MatchType.EXACT,
+            Redirect.source.in_(RedirectSource.FROM_EDITS),
+            Redirect.active,
+        )
+    ).all()
+    urls: list[str | None] = [new]
+    site = session.get(Site, site_id)
+    if posts_move and rules and site is not None and post_index_url_for(site, db=session) == new:
+        posts = select(Post.slug, Post.published_at).where(
+            Post.site_id == site_id,
+            Post.status.in_((PostStatus.PUBLISHED, PostStatus.UNLISTED)),
+        )
+        for slug, published_at in session.execute(posts):
+            urls.append(post_url_for(site, slug, published_at=published_at, db=session))
+        for slug in session.scalars(select(Tag.slug).where(Tag.site_id == site_id)):
+            urls.append(tag_url_for(site, slug, db=session))
+    # Rules hold decoded addresses, except for posts imported with an encoded slug.
+    moved = {unquote(url) for url in urls if url}
+    for rule in rules:
+        if unquote(new + rule.source_path[len(old) :]) in moved:
+            rule.active = False
+    session.flush()
+
+
+def redirect_home_page(session: Any, page: Page, *, posts_move: bool = True) -> None:
     """Lead the own address of the home page to `/`, so it has one address.
 
     An index gets a PREFIX rule: its posts and tags move to `/` too.
@@ -100,4 +136,5 @@ def redirect_home_page(session: Any, page: Page) -> None:
         target="/",
         match_type=MatchType.PREFIX if page.kind == PageKind.POST_INDEX else MatchType.EXACT,
         source=RedirectSource.HOME_PAGE_CHANGE,
+        posts_move=posts_move,
     )
