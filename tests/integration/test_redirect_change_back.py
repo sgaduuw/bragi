@@ -6,6 +6,7 @@ both directions. The resolver has to stop at the address that serves content.
 
 from __future__ import annotations
 
+from unittest.mock import patch
 from urllib.parse import unquote
 
 import pytest
@@ -14,6 +15,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from bragi.apps.delivery import create_delivery_app
+from bragi.contrib.redirects import plugin as redirects
 from bragi.contrib.sites.admin import _sync_home_page_redirect
 from bragi.core.models.page import Page, PageKind
 from bragi.core.models.post import Post
@@ -665,11 +667,13 @@ def test_rule_that_doubles_the_address_stays_small(
     blog: Blog, db_session_factory: sessionmaker[Session], caplog: pytest.LogCaptureFixture
 ) -> None:
     _add_rules(db_session_factory, ("/(.*)", r"/\1/\1", "regex"))
-    assert blog.delivery.get("/gone", base_url=HOST).status_code == 500
+    with patch(
+        "bragi.contrib.redirects.plugin._resolve_regex", wraps=redirects._resolve_regex
+    ) as lookups:
+        assert blog.delivery.get("/gone", base_url=HOST).status_code == 500
     (line,) = [r.getMessage() for r in caplog.records if "Redirect loop" in r.getMessage()]
     assert len(line) < 1000
-    with db_session_factory() as db:  # "/gone" passes the limit after nine times
-        assert db.scalars(select(Redirect.hit_count)).one() < 12
+    assert 1 < lookups.call_count < 12  # "/gone" passes the limit after nine times
 
 
 def test_long_address_below_a_moved_page_is_not_a_circle(

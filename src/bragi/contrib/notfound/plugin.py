@@ -57,7 +57,7 @@ def on_app_init(app: Flask, registry: object) -> None:
     (same gate as the analytics pageview emitter). It is a best-effort
     write on the public read path: a DB failure logs and the 404 is
     served regardless, matching the redirect hit-bump precedent
-    (`bragi.contrib.redirects.plugin._bump_hit`).
+    (`bragi.contrib.redirects.plugin._count_hits`).
     """
     del registry
     if app.name != "bragi-delivery":
