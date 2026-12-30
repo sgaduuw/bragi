@@ -10,7 +10,7 @@ from urllib.parse import unquote
 
 import pytest
 from flask.testing import FlaskClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from bragi.apps.delivery import create_delivery_app
@@ -520,3 +520,67 @@ def test_posts_of_a_blog_that_is_the_home_page_and_moves_below_a_draft(
     blog._save("about", status="draft")
     blog.move("blog", "about")
     assert blog.lands_on("/blog/hello/") == "/hello/"
+
+
+@pytest.mark.parametrize("changed", [{"active": False}, {"target": "/docs/"}])
+def test_renaming_another_page_leaves_a_changed_home_page_rule_alone(
+    blog: Blog, db_session_factory: sessionmaker[Session], changed: dict[str, object]
+) -> None:
+    _make_home(db_session_factory, blog.ids["blog"])
+    with db_session_factory() as db:
+        db.execute(update(Redirect).values(**changed))
+        db.commit()
+    blog.slug("x", "y")
+    with db_session_factory() as db:
+        rule = db.scalars(select(Redirect).where(Redirect.source_path == "/blog/")).one()
+        assert {name: getattr(rule, name) for name in changed} == changed
+
+
+def test_former_home_page_that_moved_with_its_parent(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    blog.move("about", "x")
+    _make_home(db_session_factory, blog.ids["docs"])
+    blog.move("docs", "about")
+    blog._save("x", status="draft")
+    blog.move("about", None)
+    assert blog.lands_on("/x/about/docs/") == "/"
+    _make_home(db_session_factory, blog.ids["blog"])
+    assert blog.lands_on("/x/about/docs/") == "/about/docs/"
+
+
+def test_former_home_page_that_moved_with_its_parent_as_a_draft(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _make_home(db_session_factory, blog.ids["docs"])
+    blog.move("docs", "about")
+    blog._save("docs", status="draft")
+    blog.move("about", "x")
+    blog._save("docs", status="published")
+    _make_home(db_session_factory, blog.ids["blog"])
+    assert blog.lands_on("/about/docs/") == "/x/about/docs/"
+
+
+def test_moving_a_page_from_below_a_hidden_page_with_the_same_slug(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    """The older page has the address, so nobody saw what is below this one."""
+    with db_session_factory() as db:
+        blog.ids["deep"] = _page(db, "deep", _page(db, "docs"))
+        _page(db, "leaf", blog.ids["deep"])
+        db.commit()
+    _add_rules(db_session_factory, ("/docs/deep/leaf/", "/x/", "exact"))
+    blog.move("deep", None)
+    assert blog.lands_on("/docs/deep/leaf/") == "/x/"
+
+
+@pytest.mark.parametrize("path", ["/blog/hello/", "/about/blog/hello/", "/about/new/hello/"])
+def test_posts_of_a_home_page_blog_that_moved_and_came_back(
+    blog: Blog, db_session_factory: sessionmaker[Session], path: str
+) -> None:
+    _make_home(db_session_factory, blog.ids["blog"])
+    blog.move("blog", "about")
+    blog.slug("blog", "new")
+    blog.slug("blog", "blog")
+    blog.move("blog", None)
+    assert blog.lands_on(path) == "/hello/"

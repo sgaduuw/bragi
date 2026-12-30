@@ -22,7 +22,7 @@ from flask import Blueprint, abort, current_app, flash, redirect, render_templat
 from flask.typing import ResponseReturnValue
 from pydantic import TypeAdapter, ValidationError
 from pydantic.fields import FieldInfo
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from bragi.api import Crumb, SiteSetting, invalidate_admin_notices, set_breadcrumbs
@@ -33,7 +33,7 @@ from bragi.core.editor_state import lock_editor_write
 from bragi.core.models.attachment import Attachment
 from bragi.core.models.attachment_rendition import AttachmentRendition
 from bragi.core.models.page import Page, PageKind, PageStatus
-from bragi.core.models.redirect import MatchType, Redirect
+from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.models.site import Site
 from bragi.core.models.site_alias import SiteAlias
 from bragi.core.permissions import accessible_sites_for, require_role, resolve_site_or_abort
@@ -254,6 +254,18 @@ def _sync_home_page_redirect(
                 ).scalar_one_or_none()
                 if row is not None:
                     row.active = False
+            # Rules from its earlier addresses follow the page, not `/`.
+            db.execute(
+                update(Redirect)
+                .where(
+                    Redirect.site_id == site_id,
+                    Redirect.source == RedirectSource.HOME_PAGE_CHANGE,
+                    Redirect.target == "/",
+                    Redirect.active,
+                    Redirect.source_path != old_url,
+                )
+                .values(target=old_url)
+            )
     if new_home_page_id is not None:
         new_page = db.get(Page, new_home_page_id)
         if new_page is not None:

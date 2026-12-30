@@ -305,7 +305,9 @@ def _page_url_with_substituted_parent(session: Any, parent_id: int | None, leaf_
     return "/" + "/".join(parent_segments + [leaf_slug]) + "/"
 
 
-def _redirect_pages_below(session: Any, site: Site, item: Page, old_path: str) -> None:
+def _redirect_pages_below(
+    session: Any, site: Site, item: Page, old_path: str, old_parent_id: int | None
+) -> None:
     """A rule for every page below `item`, which visitors opened at `old_path`.
 
     Pages they can't open now get none, nor does anything that was below a
@@ -319,8 +321,10 @@ def _redirect_pages_below(session: Any, site: Site, item: Page, old_path: str) -
     served = served_page_ids(session, site)
     # Not `served`: that has a home page below a draft, whose children are offline.
     parents = old_path.strip("/").split("/")[:-1]
-    if parents and published_page_at(session, site.id, parents) is None:
-        return
+    if parents:
+        parent = published_page_at(session, site.id, parents)
+        if parent is None or parent.id != old_parent_id:
+            return
     below = [(item, old_path)]
     for page, path in below:
         if page.id not in served:
@@ -353,13 +357,16 @@ def _redirect_pages_below(session: Any, site: Site, item: Page, old_path: str) -
         below += [(child, f"{path}{child.slug}/") for child in children]
 
 
-def _redirect_home_page(session: Any, site: Site) -> None:
-    """Keep the home page's own address leading to `/`, also below a draft.
+def _redirect_home_page(session: Any, site: Site, item: Page) -> None:
+    """Lead the home page's address to `/` if it changed along with `item`.
 
-    Rules from its earlier addresses lead there.
+    Rules from its earlier addresses may lead there, and below a draft
+    nothing else answers.
     """
     home = session.get(Page, site.home_page_id) if site.home_page_id else None
-    if home is not None:
+    if home is not None and page_url_for(home, db=session).startswith(
+        page_url_for(item, db=session)
+    ):
         redirect_home_page(session, home)
 
 
@@ -373,9 +380,11 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
     * Slug change. For posts, the new URL derives from the active
       site's POST_INDEX page via `post_url_for`. For pages, the
       URL is the slug-derived chain; a STATIC page gets an EXACT
-      301 from old chain → new, while a POST_INDEX page gets a PREFIX 301 so its post subtree
-      (`<old>/<post-slug>/`, `<old>/tag/<tag-slug>/`) follows in
-      one rule. Pages below it that visitors could open get a 301 each.
+      301 from old chain → new, while a POST_INDEX page gets a
+      PREFIX 301 so its post subtree (`<old>/<post-slug>/`,
+      `<old>/tag/<tag-slug>/`) follows in one rule. Pages below it
+      that visitors could open get a 301 each. When the home page's
+      address changes this way, the new one gets a 301 to `/`.
 
     * Kind change. When a Page is demoted from POST_INDEX to STATIC
       (typically because another page was promoted in the same
@@ -479,8 +488,8 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
                         match_type=MatchType.PREFIX,
                         source=RedirectSource.PARENT_MOVE,
                     )
-                    _redirect_pages_below(session, site, item, old_path)
-            _redirect_home_page(session, site)
+                    _redirect_pages_below(session, site, item, old_path, old_parent_id)
+            _redirect_home_page(session, site, item)
             return
         if slug_changed:
             old_path = _page_url_with_substituted_slug(session, item, str(old_slug))
@@ -500,8 +509,8 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
                     match_type=match_type,
                 )
                 if (before or {}).get("status") == PageStatus.PUBLISHED:
-                    _redirect_pages_below(session, site, item, old_path)
-                _redirect_home_page(session, site)
+                    _redirect_pages_below(session, site, item, old_path, item.parent_id)
+                _redirect_home_page(session, site, item)
         if kind_changed and old_kind == PageKind.POST_INDEX and new_kind != PageKind.POST_INDEX:
             # Demotion: the page's subtree no longer hosts
             # posts/tags. Insert a PREFIX redirect to the

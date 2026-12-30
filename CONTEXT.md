@@ -657,6 +657,8 @@ Sources of redirect rows:
 - Slug changes on existing Post / Page: an auto-301 from the old
   slug to the new is inserted automatically. Opt-out flag for the
   "fixing a typo in a draft" case.
+- The home page: its own address leads to `/`. The rule is written when
+  a page becomes the home page and when its address changes after that.
 - Manual admin entries; bulk CSV import / export.
 - Plugins via `resolve_redirect` for dynamic computed redirects
   (legacy URL patterns too numerous to enumerate as rows).
