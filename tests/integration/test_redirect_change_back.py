@@ -433,3 +433,27 @@ def test_renaming_a_draft_while_publishing_it_leaves_rules_below_alone(
     _add_rules(db_session_factory, ("/about/child/", "/x/", "exact"))
     blog._save("about", slug="new", status="published")
     assert blog.lands_on("/about/child/") == "/x/"
+
+
+def test_moving_a_page_out_of_a_draft_leaves_rules_below_alone(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    blog.move("about", "docs")
+    blog._save("docs", status="draft")
+    _add_rules(db_session_factory, ("/docs/about/child/", "/x/", "exact"))
+    blog.move("about", None)
+    assert blog.lands_on("/docs/about/child/") == "/x/"
+
+
+@pytest.mark.parametrize("offline", ["docs", "child", "about"])
+def test_renamed_and_back_then_moved_while_a_page_is_offline(blog: Blog, offline: str) -> None:
+    """The pages below get no rule then, so the older ones may not be in the way."""
+    blog.slug("about", "new")
+    blog.slug("about", "about")
+    if offline == "about":
+        blog._save("about", parent_id=str(blog.ids["docs"]), status="draft")
+    else:
+        blog._save(offline, status="draft")
+        blog.move("about", "docs")
+    blog._save(offline, status="published")
+    assert blog.lands_on("/about/child/") == "/docs/about/child/"

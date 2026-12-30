@@ -29,7 +29,7 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 from flask import Blueprint
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from bragi.api import NavItem, RedirectTarget, hookimpl
 from bragi.contrib.redirects.admin import bp as redirect_admin_bp
@@ -304,8 +304,13 @@ def _page_url_with_substituted_parent(session: Any, parent_id: int | None, leaf_
     return "/" + "/".join(parent_segments + [leaf_slug]) + "/"
 
 
-def _redirect_pages_below(session: Any, site: Site, item: Page, old_path: str) -> None:
-    """A rule for every page visitors could open below `old_path`.
+def _redirect_pages_below(
+    session: Any, site: Site, item: Page, old_path: str, old_parent_id: int | None
+) -> None:
+    """A rule for every page below `item`, which visitors opened at `old_path`.
+
+    Pages they can't open now get none, nor does anything that was below a
+    draft: rules for such addresses are not ours to replace.
 
     One PREFIX rule at `old_path` is not enough. Rules that earlier edits
     left further down are longer and win from it, and a former index has a
@@ -313,17 +318,32 @@ def _redirect_pages_below(session: Any, site: Site, item: Page, old_path: str) -
     """
     session.flush()  # callers may not have, and this reads the table
     served = served_page_ids(session, site)
+    if old_parent_id is not None and old_parent_id not in served:
+        return
     below = [(item, old_path)]
     for page, path in below:
         if page.id not in served:
             continue
         served.remove(page.id)  # once each, also if the parents form a loop
         if page is not item:
+            new_path = page_url_for(page, db=session)
+            # Edits may have left a rule that leads away from here. It would
+            # win again when the page moves on without a rule of its own.
+            session.execute(
+                update(Redirect)
+                .where(
+                    Redirect.site_id == site.id,
+                    Redirect.source_path == new_path,
+                    Redirect.match_type == MatchType.EXACT,
+                    Redirect.source.in_(RedirectSource.FROM_EDITS),
+                )
+                .values(active=False)
+            )
             _upsert_redirect(
                 session,
                 site_id=site.id,
                 source_path=path,
-                target=page_url_for(page, db=session),
+                target=new_path,
                 match_type=(
                     MatchType.PREFIX if page.kind == PageKind.POST_INDEX else MatchType.EXACT
                 ),
@@ -448,7 +468,7 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
                         match_type=MatchType.PREFIX,
                         source=RedirectSource.PARENT_MOVE,
                     )
-                    _redirect_pages_below(session, site, item, old_path)
+                    _redirect_pages_below(session, site, item, old_path, old_parent_id)
             return
         if slug_changed:
             old_path = _page_url_with_substituted_slug(session, item, str(old_slug))
@@ -468,7 +488,7 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
                     match_type=match_type,
                 )
                 if (before or {}).get("status") == PageStatus.PUBLISHED:
-                    _redirect_pages_below(session, site, item, old_path)
+                    _redirect_pages_below(session, site, item, old_path, item.parent_id)
         if kind_changed and old_kind == PageKind.POST_INDEX and new_kind != PageKind.POST_INDEX:
             # Demotion: the page's subtree no longer hosts
             # posts/tags. Insert a PREFIX redirect to the
