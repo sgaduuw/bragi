@@ -1061,6 +1061,7 @@ The classes of contention, worst first:
 - **Multi-worker overlap**: two requests writing at once. Mitigated,
   not eliminated, by a generous `busy_timeout` (wait, don't error).
   No retries on top: a few waits exceed gunicorn's 30 s timeout.
+  Redirect hits and 404 records wait 50 ms (`write_without_waiting`).
 - **Long-held write transactions**: holding a write open across slow
   work (rendering, federation HTTP, image processing) widens the
   contention window. Keep writes short; do slow work first, then
@@ -1077,7 +1078,7 @@ The tiered response (the standing plan, least to most invasive):
 2. **Offload write-heavy work to the `bragi-tasks` worker (the real
    SQLite-preserving lever).** Route non-critical, write-heavy hooks
    (FTS reindex, AP outbox fanout, webmention sends, analytics, and
-   the redirect hit counts, written once per redirected request, a
+   the redirect hit counts, written once per request that used one, a
    read path) off the request and onto the single background worker.
    Concurrent writers then collapse to "small request-path content
    writes + one serialized background writer."

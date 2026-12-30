@@ -32,7 +32,7 @@ from sqlalchemy import func, select, update
 
 from bragi.api import NavItem, RedirectTarget, hookimpl
 from bragi.contrib.redirects.admin import bp as redirect_admin_bp
-from bragi.core.db import SessionLocal
+from bragi.core.db import SessionLocal, write_without_waiting
 from bragi.core.models.page import Page, PageKind, PageStatus
 from bragi.core.models.post import Post
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
@@ -59,22 +59,15 @@ def on_app_init(app: Flask, registry: object) -> None:
 
 
 def _count_hits(response: Response) -> Response:
-    """Count each rule this request used, once.
-
-    One write per request, without retries: waiting for a locked database
-    takes up to `sqlite_busy_timeout_ms`, the page view or the 404 record
-    may wait as long again, and gunicorn stops a request after 30 seconds.
-    """
+    """Count each rule this request used, once."""
     ids = g.pop("redirects_used", None)
     if ids:
         try:
-            with SessionLocal() as session:
-                session.execute(
-                    update(Redirect)
-                    .where(Redirect.id.in_(ids))
-                    .values(hit_count=Redirect.hit_count + 1, last_hit_at=naive_utcnow())
-                )
-                session.commit()
+            write_without_waiting(
+                update(Redirect)
+                .where(Redirect.id.in_(ids))
+                .values(hit_count=Redirect.hit_count + 1, last_hit_at=naive_utcnow())
+            )
         except Exception:
             LOG.exception("Failed to count hits for redirects %s", sorted(ids))
     return response

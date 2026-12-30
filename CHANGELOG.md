@@ -15,7 +15,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An old address of a page that was renamed more than three times leads to the page in one step.
 - A redirect to an address with `?…` or `#…` keeps that part when the page it leads to was renamed later.
 - Redirects keep working while the database is locked. They gave a 500 when the visit could not be counted, and now only a line in the log.
-- A redirect counts at most one hit per visit. One that applied again to its own result counted up to 20.
+- A redirect counts at most one hit per visit. One that applied again to its own result counted up to 20. Simultaneous visits no longer overwrite each other's count.
 
 ## [1.57.3] - 2026-12-30
 

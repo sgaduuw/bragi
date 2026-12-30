@@ -6,6 +6,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
+from time import monotonic
 
 import pytest
 from flask.testing import FlaskClient
@@ -30,7 +31,7 @@ def db_file(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def factory(db_file: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[sessionmaker[Session]]:
-    monkeypatch.setattr(settings, "sqlite_busy_timeout_ms", 20)
+    monkeypatch.setattr(settings, "sqlite_busy_timeout_ms", 3000)
     engine = create_engine(f"sqlite:///{db_file}")
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, autoflush=False)
@@ -84,13 +85,14 @@ def test_redirects_while_the_database_is_locked(
     _add_rules(factory, ("/a", "/b"), ("/b", "/c"), ("/c", "/d"))
     with closing(sqlite3.connect(db_file, isolation_level=None)) as other:
         other.execute("BEGIN IMMEDIATE")
-        resp = client.get("/a", base_url=HOST)
+        start = monotonic()
+        # The page view, which a bot doesn't get, waits by itself.
+        resp = client.get("/a", base_url=HOST, headers={"User-Agent": "Googlebot/2.1"})
+        waited = monotonic() - start
         other.execute("ROLLBACK")
     assert (resp.status_code, resp.location) == (301, "/d")
-    # Each wait for the lock takes up to 10 seconds, and gunicorn stops a
-    # request after 30. The page view is the other one.
-    waits = [r.name for r in caplog.records if r.exc_info and "locked" in str(r.exc_info[1])]
-    assert sorted(waits) == ["bragi.contrib.analytics.plugin", "bragi.contrib.redirects.plugin"]
+    assert waited < 2
+    assert [r.name for r in caplog.records if r.exc_info] == ["bragi.contrib.redirects.plugin"]
     assert _hits(factory) == {"/a": 0, "/b": 0, "/c": 0}
 
     assert client.get("/a", base_url=HOST).status_code == 301
@@ -115,3 +117,13 @@ def test_gone_rule_counts(client: FlaskClient, factory: sessionmaker[Session]) -
         db.commit()
     assert client.get("/a", base_url=HOST).status_code == 410
     assert _hits(factory) == {"/a": 1}
+
+
+def test_circle_left_by_edits_counts(client: FlaskClient, factory: sessionmaker[Session]) -> None:
+    _add_rules(factory, ("/a", "/b"), ("/b", "/a"))
+    with factory() as db:
+        for row in db.scalars(select(Redirect)):
+            row.source = RedirectSource.SLUG_CHANGE
+        db.commit()
+    assert client.get("/a", base_url=HOST).status_code == 404
+    assert _hits(factory) == {"/a": 1, "/b": 1}

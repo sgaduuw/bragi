@@ -20,9 +20,9 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any
+from typing import Any, cast
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import Executable, create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -129,3 +129,26 @@ class _SessionFactoryProxy:
 engine = create_engine(settings.database_url, future=True)
 SessionLocal = _SessionFactoryProxy()
 SessionLocal._factory = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
+
+
+def write_without_waiting(stmt: Executable) -> None:
+    """Run and commit one statement, for counters on the public site.
+
+    A visitor shouldn't wait the full `busy_timeout` for a count, so a
+    database that stays locked raises after 50 ms.
+    """
+    # Use the configured session bind but own the Core connection until
+    # timeout restoration. Session.commit() could return it to the pool early.
+    with SessionLocal() as db, cast(Engine, db.get_bind()).connect() as conn:
+        previous_timeout: int = conn.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
+        try:
+            conn.exec_driver_sql("PRAGMA busy_timeout=50")
+            conn.execute(stmt)
+            conn.commit()
+        finally:
+            try:
+                conn.rollback()
+                conn.exec_driver_sql(f"PRAGMA busy_timeout={int(previous_timeout)}")
+            except Exception:
+                conn.invalidate()
+                raise
