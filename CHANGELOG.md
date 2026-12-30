@@ -6,8 +6,10 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.57.4] - 2026-12-30
+
 ### Fixed
-- A home page that is moved or renamed below a draft keeps its earlier addresses. They gave a 404 instead of leading to the home page.
+- A home page that is moved or renamed below a draft keeps its earlier addresses. They gave a 404 instead of leading to the home page. If you changed yours before this version, choose no home page in the site settings, save, and choose it again.
 - Moving a page out from under a home page that is itself below a draft no longer replaces redirects made by hand for the pages below it.
 - Old addresses of posts keep working when a blog that is the home page is moved or renamed. They gave a 404, or redirected without end after a change back.
 - After another page becomes the home page, earlier addresses of the former one lead to that page. Some kept leading to `/`.
@@ -16,7 +18,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A redirect to an address with `?…` or `#…` keeps that part when the page it leads to was renamed later.
 - Redirects keep working while the database is locked. They gave a 500 when the visit could not be counted, and now only a line in the log.
 - Visitors no longer wait up to 10 seconds for a page while the database is locked. A page view that can't be recorded within 50 ms is lost, with a line in the log.
-- A redirect counts at most one hit per visit. One that applied again to its own result counted up to 20. Simultaneous visits no longer overwrite each other's count.
+- A redirect counts at most one hit per visit. One that applied again to its own result counted up to 3 times. Simultaneous visits no longer overwrite each other's count.
 
 ## [1.57.3] - 2026-12-30
 
