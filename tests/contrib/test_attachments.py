@@ -12,6 +12,7 @@ Covers:
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 from collections.abc import Iterator
@@ -749,6 +750,67 @@ def test_upload_rejects_svg_and_html_content_types(
     with db_session_factory() as db:
         rows = db.execute(select(Attachment)).scalars().all()
     assert rows == []
+
+
+@pytest.mark.parametrize("claimed", ["application/gzip", "application/x-gzip", "text/html", ""])
+@pytest.mark.parametrize("name", ["fortunes-0.3.tar.gz", "Fortunes.TGZ"])
+def test_archive_is_uploaded_and_downloaded(
+    admin_app: Flask,
+    delivery_app: Flask,
+    db_session_factory: sessionmaker[Session],
+    name: str,
+    claimed: str,
+) -> None:
+    """Browsers name the type differently, so the content decides."""
+    data = gzip.compress(b"<script>1</script>")
+    client = admin_app.test_client()
+    _login(client)
+    resp = client.post(
+        "/admin/sites/blog/attachments/new",
+        data={
+            "file": (io.BytesIO(data), name, claimed),
+            "_csrf_token": csrf_token(client, path="/admin/sites/blog/attachments/new"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert resp.status_code == 302
+    with db_session_factory() as db:
+        row = db.execute(select(Attachment)).scalar_one()
+    assert row.content_type == "application/gzip"
+
+    address = f"/attachments/{row.storage_key}"
+    assert address in client.get(f"/admin/sites/blog/attachments/{row.id}/edit").text
+    resp = delivery_app.test_client().get(address, headers={"Host": "blog.example.com"})
+    assert resp.data == data
+    assert resp.headers["Content-Type"] == "application/gzip"
+    assert "Content-Encoding" not in resp.headers
+    assert resp.headers["Content-Disposition"] == f'attachment; filename="{name}"'
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        ("page.tar.gz", b"<script>1</script>"),
+        ("picture.svgz", gzip.compress(b"<svg/>")),
+    ],
+)
+def test_other_files_are_no_archive(
+    admin_app: Flask, db_session_factory: sessionmaker[Session], name: str, data: bytes
+) -> None:
+    client = admin_app.test_client()
+    _login(client)
+    resp = client.post(
+        "/admin/sites/blog/attachments/new",
+        data={
+            "file": (io.BytesIO(data), name, "application/gzip"),
+            "_csrf_token": csrf_token(client, path="/admin/sites/blog/attachments/new"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert resp.status_code == 200
+    assert "not accepted" in resp.text
+    with db_session_factory() as db:
+        assert db.execute(select(Attachment)).first() is None
 
 
 # --------------------------- edit metadata ---------------------------

@@ -8,15 +8,15 @@ change for a given key.
 **XSS posture** (#H2 / audit pass 4): the upload path's
 content-type allowlist (`_ATTACHMENT_ALLOWED_CONTENT_TYPES` in
 `attachments/admin.py`) is the primary defence; only image
-types, PDF, and plaintext can land. This module adds two
+types, PDF, plaintext and `.tar.gz` can land. This module adds two
 defence-in-depth headers on every response:
 
 - `X-Content-Type-Options: nosniff` so a browser cannot decide
   to render bytes as a different (more dangerous) type than the
   declared one.
 - `Content-Disposition: inline` only for image / PDF / text;
-  everything else (which would only land via a future allowlist
-  expansion or a DB-row injected through bypass) is served as
+  everything else (a `.tar.gz`, or a DB-row injected through
+  bypass) is served as
   `attachment` so the browser downloads rather than renders.
 """
 

@@ -89,7 +89,9 @@ from bragi.settings import settings
 # We accept the Pillow-handled image types (probed for magic
 # bytes downstream), `application/pdf` (browsers render PDFs
 # safely without script execution), and `text/plain` (cannot
-# execute). Notably absent: `image/svg+xml` (script-bearing
+# execute). A `.tar.gz` is recognised by its bytes instead, see
+# `upload_attachment`; delivery serves it as a download only.
+# Notably absent: `image/svg+xml` (script-bearing
 # until a sanitiser ships), `text/html`, `application/xhtml+xml`,
 # anything `application/javascript`-ish. Operators who need a
 # wider set add to this constant explicitly so the security
@@ -438,10 +440,15 @@ def upload_attachment(site_slug: str) -> ResponseReturnValue:
         upload.mimetype or mimetypes.guess_type(filename)[0] or "application/octet-stream"
     ).lower()
 
-    if content_type not in _ATTACHMENT_ALLOWED_CONTENT_TYPES:
+    # Browsers don't agree on what they call one, so go by the content.
+    is_archive = filename.lower().endswith((".tar.gz", ".tgz")) and data.startswith(b"\x1f\x8b")
+    if is_archive:
+        content_type = "application/gzip"
+    elif content_type not in _ATTACHMENT_ALLOWED_CONTENT_TYPES:
         flash(
             f"Content type {content_type!r} is not accepted. Allowed: "
-            + ", ".join(sorted(_ATTACHMENT_ALLOWED_CONTENT_TYPES)),
+            + ", ".join(sorted(_ATTACHMENT_ALLOWED_CONTENT_TYPES))
+            + " and .tar.gz files.",
             "error",
         )
         return render_template("admin/attachments_new.html")
