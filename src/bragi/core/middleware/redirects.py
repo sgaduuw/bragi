@@ -8,15 +8,18 @@ On miss: passes through to a real 404 response.
 Admin URLs are statically defined so admin does not install this
 handler; only delivery does.
 
-Chain resolution follows up to `MAX_REDIRECT_HOPS` hops: if
-`/a → /b → /c → /d`, the user gets one redirect from `/a` to `/d`
-instead of two browser-visible round-trips. Following stops at the
+Chain resolution follows a chain to its end: if `/a → /b → /c → /d`,
+the user gets one redirect from `/a` to `/d` instead of three
+browser-visible round-trips. Following stops at the
 first target that serves content: rules left by earlier edits may lead
 on from an address that is live again. A direct or indirect
 loop (`/a → /b → /a`) is detected via the `seen` set and served
 as 500 with a log line so the operator notices. A loop of rules that
 edits left behind is no mistake (a page was moved and moved back) and
-means that nothing is there: a plain 404.
+means that nothing is there: a plain 404. A chain that goes on for
+`MAX_REDIRECT_HOPS` hops counts as a loop too: a rule such as
+`/blog/ → /blog/blog/` applies to its own result, so no address ever
+comes back. Sending the browser on from there would never end.
 
 The first hop's status code propagates to the user-visible
 response: a 301 chain stays 301 regardless of any intermediate
@@ -45,10 +48,8 @@ from werkzeug.wrappers import Response
 from bragi.core.errors import render_error
 from bragi.core.models.redirect import RedirectSource
 
-# CONTEXT.md "Redirects as a first-class subsystem": chain follow
-# up to 3 hops, loop detected = 500 (404 for rules from edits). The cap balances cleanup of
-# multi-rename chains against the risk of pathological cycles.
-MAX_REDIRECT_HOPS = 3
+# More than a page is ever renamed; only a chain without an end gets here.
+MAX_REDIRECT_HOPS = 20
 
 
 def _live_address(target: str) -> str | None:
@@ -74,6 +75,14 @@ def _live_address(target: str) -> str | None:
     return (response.location or target) if response.status_code < 400 else None
 
 
+def _no_end(path: str, chain: list[str], sources: set[str]) -> Response:
+    """The answer for a chain of rules that leads nowhere."""
+    if sources <= RedirectSource.FROM_EDITS:
+        return render_error(404)
+    current_app.logger.warning("Redirect loop detected on %r (chain: %s)", path, chain)
+    return render_error(500)
+
+
 def register_redirect_handler(app: Flask) -> None:
     """Install the 404-fallback redirect handler on `app`."""
 
@@ -86,7 +95,7 @@ def register_redirect_handler(app: Flask) -> None:
         pm = current_app.extensions["plugin_manager"]
         initial_path = request.path
         current_path = initial_path
-        seen: set[str] = {initial_path}
+        seen = [initial_path]
         sources: set[str] = set()
         first_status: int | None = None
         final_target: str | None = None
@@ -113,23 +122,17 @@ def register_redirect_handler(app: Flask) -> None:
             # Targets are URLs; the next lookup needs a path, as in a request.
             current_path = unquote(final_target)
             # Direct or indirect loop: a target already in the chain
-            # means another step would revisit it. Serve 500 with a
-            # log line so the operator can fix the data.
+            # means another step would revisit it.
             if current_path in seen:
-                if sources <= RedirectSource.FROM_EDITS:
-                    return render_error(404)
-                current_app.logger.warning(
-                    "Redirect loop detected on %r (chain: %s)",
-                    initial_path,
-                    list(seen) + [final_target],
-                )
-                return render_error(500)
-            seen.add(current_path)
+                return _no_end(initial_path, [*seen, final_target], sources)
+            seen.append(current_path)
             # External absolute URLs end the chain: we can't (and
             # shouldn't try to) resolve them through our own
             # redirect table.
             if not final_target.startswith("/"):
                 break
+        else:
+            return _no_end(initial_path, seen, sources)
 
         if final_target is None:
             return render_error(404)

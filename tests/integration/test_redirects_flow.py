@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import pytest
 from flask import Flask
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from bragi.apps.delivery import create_delivery_app
@@ -160,32 +160,26 @@ def test_chain_two_hops_collapses_to_one_redirect(chain_app: Flask, db_session: 
     assert resp.headers["Location"].endswith("/c")
 
 
-def test_chain_three_hops_collapses_to_one_redirect(chain_app: Flask, db_session: Session) -> None:
-    """A 3-hop chain follows fully (the documented cap is 3)."""
+def test_long_chain_collapses_to_one_redirect(chain_app: Flask, db_session: Session) -> None:
     site_id = db_session.execute(select(Site.id)).scalar_one()
-    _seed_chain(db_session, site_id, [("/a", "/b"), ("/b", "/c"), ("/c", "/d")])
+    _seed_chain(db_session, site_id, [(f"/{n}", f"/{n + 1}") for n in range(19)])
 
     client = chain_app.test_client()
-    resp = client.get("/a", headers={"Host": KNOWN_HOST}, follow_redirects=False)
+    resp = client.get("/0", headers={"Host": KNOWN_HOST}, follow_redirects=False)
     assert resp.status_code == 301
-    assert resp.headers["Location"].endswith("/d")
+    assert resp.headers["Location"].endswith("/19")
 
 
-def test_chain_stops_at_max_hops(chain_app: Flask, db_session: Session) -> None:
-    """A 4-hop chain stops at the 3-hop boundary; the user gets a
-    redirect to the intermediate target rather than the final one."""
+def test_chain_without_an_end_returns_500(chain_app: Flask, db_session: Session) -> None:
+    """The rule applies to its own result, so no address comes back."""
     site_id = db_session.execute(select(Site.id)).scalar_one()
-    _seed_chain(
-        db_session,
-        site_id,
-        [("/a", "/b"), ("/b", "/c"), ("/c", "/d"), ("/d", "/e")],
-    )
+    _seed_chain(db_session, site_id, [("/a/", "/a/a/")])
+    db_session.execute(update(Redirect).values(match_type="prefix"))
+    db_session.commit()
 
     client = chain_app.test_client()
-    resp = client.get("/a", headers={"Host": KNOWN_HOST}, follow_redirects=False)
-    assert resp.status_code == 301
-    # After 3 hops we land on /d, not /e.
-    assert resp.headers["Location"].endswith("/d")
+    resp = client.get("/a/x", headers={"Host": KNOWN_HOST}, follow_redirects=False)
+    assert resp.status_code == 500
 
 
 def test_chain_direct_loop_returns_500(chain_app: Flask, db_session: Session) -> None:

@@ -601,3 +601,34 @@ def test_changing_the_home_page_leaves_other_rules_alone(
     assert blog.lands_on("/start/") == "/"
     assert blog.lands_on("/old/") == "/x/"
     assert blog.lands_on("/about/child/") == "/about/new/"
+
+
+def test_blog_renamed_three_times_and_back(blog: Blog) -> None:
+    for slug in ("b", "c", "d", "e", "blog"):
+        blog.slug("blog", slug)
+    assert [blog.lands_on(f"/{slug}/hello/") for slug in "bcde"] == ["/blog/hello/"] * 4
+    assert blog.delivery.get("/blog/gone/", base_url=HOST).status_code == 404
+
+
+def test_page_renamed_many_times_takes_one_redirect(blog: Blog) -> None:
+    for slug in ("b", "c", "d", "e", "f"):
+        blog.slug("docs", slug)
+    assert blog.lands_on("/docs/") == "/f/"
+
+
+def test_blog_below_a_page_with_its_old_slug(blog: Blog) -> None:
+    """Its rule leads from /blog/ to /blog/blog/, so it applies again and again."""
+    blog.move("blog", "about")
+    blog.slug("about", "blog")
+    assert blog.lands_on("/blog/hello/") == "/blog/blog/hello/"
+    assert blog.delivery.get("/blog/gone/", base_url=HOST).status_code == 404
+
+
+def test_long_circle_made_by_hand_is_reported(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _add_rules(
+        db_session_factory,
+        *((f"/{a}/", f"/{b}/", "exact") for a, b in zip("12345", "23451", strict=True)),
+    )
+    assert blog.delivery.get("/1/", base_url=HOST).status_code == 500
