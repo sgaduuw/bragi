@@ -10,6 +10,7 @@
   {% if row.width and row.height %}
   <tr><th>Dimensions</th><td>{{ row.width }} &times; {{ row.height }}</td></tr>
   {% endif %}
+  <tr><th>Address for links</th><td><code>/attachments/{{ row.storage_key }}</code></td></tr>
   <tr><th>SHA-256</th><td><code>{{ row.storage_key }}</code></td></tr>
 </table>
 

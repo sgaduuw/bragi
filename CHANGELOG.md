@@ -6,7 +6,12 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- `.tar.gz` files can be uploaded under Media. Visitors always get them as a download.
+- The edit page of a file under Media shows the address to use in a link. The image picker only offers images, so for other files you had to put it together yourself.
+
 ### Fixed
+- The edit page of a file under Media no longer scrolls sideways on a phone.
 - Old addresses of a published post or a tag that was renamed and renamed back keep working when its blog is moved or renamed, when another page becomes the blog, or when the blog becomes the home page. They gave a 404.
 
 ## [1.57.4] - 2026-12-30
