@@ -42,8 +42,8 @@ def upsert_redirect(
     request (the session has autoflush off), so two overlapping upserts
     can't stack a duplicate.
 
-    A PREFIX rule turns off an EXACT rule for the same address, which
-    would win from it and lead to where the content was before.
+    A PREFIX rule turns off the EXACT rule an earlier edit left for the
+    same address, which would win and lead to where the content was before.
     """
     if match_type == MatchType.PREFIX:
         session.execute(
@@ -52,6 +52,7 @@ def upsert_redirect(
                 Redirect.site_id == site_id,
                 Redirect.source_path == source_path,
                 Redirect.match_type == MatchType.EXACT,
+                Redirect.source.in_(RedirectSource.FROM_EDITS),
             )
             .values(active=False)
         )
