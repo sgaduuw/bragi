@@ -6,14 +6,16 @@ both directions. The resolver has to stop at the address that serves content.
 
 from __future__ import annotations
 
+from unittest.mock import patch
 from urllib.parse import unquote
 
 import pytest
 from flask.testing import FlaskClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from bragi.apps.delivery import create_delivery_app
+from bragi.contrib.redirects import plugin as redirects
 from bragi.contrib.sites.admin import _sync_home_page_redirect
 from bragi.core.models.page import Page, PageKind
 from bragi.core.models.post import Post
@@ -211,8 +213,8 @@ def test_revalidating_a_cached_page_still_finds_the_live_address(blog: Blog) -> 
 def _make_home(factory: sessionmaker[Session], page_id: int) -> None:
     with factory() as db:
         site = db.scalars(select(Site)).one()
-        site.home_page_id = page_id
-        _sync_home_page_redirect(db, site.id, None, page_id)
+        before, site.home_page_id = site.home_page_id, page_id
+        _sync_home_page_redirect(db, site.id, before, page_id)
         db.commit()
 
 
@@ -457,3 +459,274 @@ def test_renamed_and_back_then_moved_while_a_page_is_offline(blog: Blog, offline
         blog.move("about", "docs")
     blog._save(offline, status="published")
     assert blog.lands_on("/about/child/") == "/docs/about/child/"
+
+
+@pytest.mark.parametrize("name", ["docs", "blog"])
+def test_home_page_moved_below_a_draft_keeps_its_old_address(
+    blog: Blog, db_session_factory: sessionmaker[Session], name: str
+) -> None:
+    _make_home(db_session_factory, blog.ids[name])
+    blog._save("about", status="draft")
+    blog.move(name, "about")
+    assert blog.lands_on(f"/{name}/") == "/"
+
+
+def test_home_page_below_a_draft_renamed(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _make_home(db_session_factory, blog.ids["child"])
+    blog._save("about", status="draft")
+    blog.slug("child", "new")
+    assert blog.lands_on("/about/child/") == "/"
+
+
+def test_home_page_whose_parent_moved_and_became_a_draft(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _make_home(db_session_factory, blog.ids["child"])
+    blog.move("about", "docs")
+    blog._save("docs", status="draft")
+    assert blog.lands_on("/about/child/") == "/"
+
+
+def test_former_home_page_is_found_at_its_old_address(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _make_home(db_session_factory, blog.ids["docs"])
+    blog._save("about", status="draft")
+    blog.move("docs", "about")
+    _make_home(db_session_factory, blog.ids["blog"])
+    blog._save("about", status="published")
+    assert blog.lands_on("/docs/") == "/about/docs/"
+
+
+def test_moving_a_page_from_below_a_home_page_that_is_below_a_draft(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    """The home page is online there, but nothing below it."""
+    with db_session_factory() as db:
+        blog.ids["deep"] = _page(db, "deep", blog.ids["child"])
+        _page(db, "leaf", blog.ids["deep"])
+        db.commit()
+    _make_home(db_session_factory, blog.ids["child"])
+    blog._save("about", status="draft")
+    _add_rules(db_session_factory, ("/about/child/deep/leaf/", "/x/", "exact"))
+    blog.move("deep", None)
+    assert blog.lands_on("/about/child/deep/leaf/") == "/x/"
+
+
+def test_posts_of_a_blog_that_is_the_home_page_and_moves_below_a_draft(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _make_home(db_session_factory, blog.ids["blog"])
+    blog._save("about", status="draft")
+    blog.move("blog", "about")
+    assert blog.lands_on("/blog/hello/") == "/hello/"
+
+
+@pytest.mark.parametrize("changed", [{"active": False}, {"target": "/docs/"}])
+def test_renaming_another_page_leaves_a_changed_home_page_rule_alone(
+    blog: Blog, db_session_factory: sessionmaker[Session], changed: dict[str, object]
+) -> None:
+    _make_home(db_session_factory, blog.ids["blog"])
+    with db_session_factory() as db:
+        db.execute(update(Redirect).values(**changed))
+        db.commit()
+    blog.slug("x", "y")
+    with db_session_factory() as db:
+        rule = db.scalars(select(Redirect).where(Redirect.source_path == "/blog/")).one()
+        assert {name: getattr(rule, name) for name in changed} == changed
+
+
+def test_former_home_page_that_moved_with_its_parent(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    blog.move("about", "x")
+    _make_home(db_session_factory, blog.ids["docs"])
+    blog.move("docs", "about")
+    blog._save("x", status="draft")
+    blog.move("about", None)
+    assert blog.lands_on("/x/about/docs/") == "/"
+    _make_home(db_session_factory, blog.ids["blog"])
+    assert blog.lands_on("/x/about/docs/") == "/about/docs/"
+
+
+def test_former_home_page_that_moved_with_its_parent_as_a_draft(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _make_home(db_session_factory, blog.ids["docs"])
+    blog.move("docs", "about")
+    blog._save("docs", status="draft")
+    blog.move("about", "x")
+    blog._save("docs", status="published")
+    _make_home(db_session_factory, blog.ids["blog"])
+    assert blog.lands_on("/about/docs/") == "/x/about/docs/"
+
+
+def test_moving_a_page_from_below_a_hidden_page_with_the_same_slug(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    """The older page has the address, so nobody saw what is below this one."""
+    with db_session_factory() as db:
+        blog.ids["deep"] = _page(db, "deep", _page(db, "docs"))
+        _page(db, "leaf", blog.ids["deep"])
+        db.commit()
+    _add_rules(db_session_factory, ("/docs/deep/leaf/", "/x/", "exact"))
+    blog.move("deep", None)
+    assert blog.lands_on("/docs/deep/leaf/") == "/x/"
+
+
+@pytest.mark.parametrize("path", ["/blog/hello/", "/about/blog/hello/", "/about/new/hello/"])
+def test_posts_of_a_home_page_blog_that_moved_and_came_back(
+    blog: Blog, db_session_factory: sessionmaker[Session], path: str
+) -> None:
+    _make_home(db_session_factory, blog.ids["blog"])
+    blog.move("blog", "about")
+    blog.slug("blog", "new")
+    blog.slug("blog", "blog")
+    blog.move("blog", None)
+    assert blog.lands_on(path) == "/hello/"
+
+
+def test_changing_the_home_page_leaves_other_rules_alone(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _make_home(db_session_factory, blog.ids["docs"])
+    blog.slug("child", "new")
+    _add_rules(db_session_factory, ("/start/", "/", "exact"), ("/old/", "/x/", "exact"))
+    with db_session_factory() as db:  # made by the app, then changed by hand
+        db.execute(
+            update(Redirect).where(Redirect.source_path == "/old/").values(source="home-change")
+        )
+        db.commit()
+    _make_home(db_session_factory, blog.ids["blog"])
+    assert blog.lands_on("/start/") == "/"
+    assert blog.lands_on("/old/") == "/x/"
+    assert blog.lands_on("/about/child/") == "/about/new/"
+
+
+def test_blog_renamed_three_times_and_back(blog: Blog) -> None:
+    for slug in ("b", "c", "d", "e", "blog"):
+        blog.slug("blog", slug)
+    assert [blog.lands_on(f"/{slug}/hello/") for slug in "bcde"] == ["/blog/hello/"] * 4
+    assert blog.delivery.get("/blog/gone/", base_url=HOST).status_code == 404
+
+
+def test_page_renamed_many_times_takes_one_redirect(blog: Blog) -> None:
+    for slug in ("b", "c", "d", "e", "f"):
+        blog.slug("docs", slug)
+    assert blog.lands_on("/docs/") == "/f/"
+
+
+def test_blog_below_a_page_with_its_old_slug(blog: Blog) -> None:
+    """Its rule leads from /blog/ to /blog/blog/, so it applies again and again."""
+    blog.move("blog", "about")
+    blog.slug("about", "blog")
+    assert blog.lands_on("/blog/hello/") == "/blog/blog/hello/"
+    assert blog.delivery.get("/blog/gone/", base_url=HOST).status_code == 404
+
+
+def test_long_circle_made_by_hand_is_reported(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _add_rules(
+        db_session_factory,
+        *((f"/{a}/", f"/{b}/", "exact") for a, b in zip("12345", "23451", strict=True)),
+    )
+    assert blog.delivery.get("/1/", base_url=HOST).status_code == 500
+
+
+def test_imported_rule_into_a_circle_left_by_edits(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Nothing to repair: the import is right, and the post is gone."""
+    blog.move("blog", "about")
+    blog.slug("about", "blog")
+    _add_rules(db_session_factory, ("/2019/gone.html", "/blog/gone/", "exact"))
+    assert blog.delivery.get("/2019/gone.html", base_url=HOST).status_code == 404
+
+
+def test_imported_rule_into_a_short_circle_left_by_edits(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    blog.slug("blog", "new")
+    blog.slug("blog", "blog")
+    _add_rules(db_session_factory, ("/2019/gone.html", "/blog/gone/", "exact"))
+    assert blog.delivery.get("/2019/gone.html", base_url=HOST).status_code == 404
+
+
+@pytest.mark.parametrize("target", ["/b?x=1", "/b#part"])
+def test_circle_through_a_query_or_fragment(
+    blog: Blog, db_session_factory: sessionmaker[Session], target: str
+) -> None:
+    _add_rules(db_session_factory, ("/a", target, "exact"), ("/b", "/a", "exact"))
+    assert blog.delivery.get("/a", base_url=HOST).status_code == 500
+
+
+def test_rule_that_doubles_the_address_stays_small(
+    blog: Blog, db_session_factory: sessionmaker[Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    _add_rules(db_session_factory, ("/(.*)", r"/\1/\1", "regex"))
+    with patch(
+        "bragi.contrib.redirects.plugin._resolve_regex", wraps=redirects._resolve_regex
+    ) as lookups:
+        assert blog.delivery.get("/gone", base_url=HOST).status_code == 500
+    (line,) = [r.getMessage() for r in caplog.records if "Redirect loop" in r.getMessage()]
+    assert len(line) < 1000
+    assert 1 < lookups.call_count < 12  # "/gone" passes the limit after nine times
+
+
+def test_long_address_below_a_moved_page_is_not_a_circle(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _add_rules(db_session_factory, ("/old/", "/docs/", "prefix"))
+    path = "x" * 4000
+    resp = blog.delivery.get(f"/old/{path}", base_url=HOST)
+    assert (resp.status_code, resp.location) == (301, f"/docs/{path}")
+
+
+def test_same_path_on_another_host_is_not_a_circle(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _add_rules(db_session_factory, ("/a", "https://other.example/a", "exact"))
+    assert blog.delivery.get("/a", base_url=HOST).location == "https://other.example/a"
+
+
+@pytest.mark.parametrize(
+    ("target", "match_type", "end"),
+    [
+        ("/faq/#x", "exact", "/docs/#x"),
+        ("/faq/#x", "prefix", "/docs/#x"),
+        ("/faq/?x=1#y", "prefix", "/docs/?x=1#y"),
+        ("/faq/?q=/a", "exact", "/docs/?q=/a"),
+    ],
+)
+def test_query_and_fragment_survive_a_later_rename(
+    blog: Blog, db_session_factory: sessionmaker[Session], target: str, match_type: str, end: str
+) -> None:
+    _add_rules(db_session_factory, ("/faq-x/", target, "exact"), ("/faq/", "/new/", match_type))
+    assert blog.delivery.get("/faq-x/", base_url=HOST).location == end.replace("docs", "new")
+    _add_rules(db_session_factory, ("/new/", "/docs/", "exact"), ("/docs/", "/x/", "exact"))
+    assert blog.lands_on("/faq-x/") == end
+
+
+def test_later_target_with_its_own_query_wins(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _add_rules(db_session_factory, ("/a", "/b?x=1", "exact"), ("/b", "/docs/?y=2", "exact"))
+    assert blog.lands_on("/a") == "/docs/?y=2"
+
+
+@pytest.mark.parametrize("target", ["//other.example/a", "//other.example/b"])
+def test_plugin_target_without_a_scheme_leaves_the_site(
+    blog: Blog,
+    db_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    target: str,
+) -> None:
+    _add_rules(db_session_factory, ("/a", "/x1", "exact"), ("/b", "/docs/", "exact"))
+    monkeypatch.setattr("bragi.contrib.redirects.plugin._keeps_host", lambda *_: True)
+    with db_session_factory() as db:
+        db.execute(update(Redirect).where(Redirect.source_path == "/a").values(target=target))
+        db.commit()
+    assert blog.delivery.get("/a", base_url=HOST).location == target

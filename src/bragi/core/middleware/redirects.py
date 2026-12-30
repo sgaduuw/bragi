@@ -8,15 +8,18 @@ On miss: passes through to a real 404 response.
 Admin URLs are statically defined so admin does not install this
 handler; only delivery does.
 
-Chain resolution follows up to `MAX_REDIRECT_HOPS` hops: if
-`/a → /b → /c → /d`, the user gets one redirect from `/a` to `/d`
-instead of two browser-visible round-trips. Following stops at the
+Chain resolution follows a chain to its end: if `/a → /b → /c → /d`,
+the user gets one redirect from `/a` to `/d` instead of three
+browser-visible round-trips. Following stops at the
 first target that serves content: rules left by earlier edits may lead
 on from an address that is live again. A direct or indirect
 loop (`/a → /b → /a`) is detected via the `seen` set and served
 as 500 with a log line so the operator notices. A loop of rules that
 edits left behind is no mistake (a page was moved and moved back) and
-means that nothing is there: a plain 404.
+means that nothing is there: a plain 404. A chain that goes on for
+`MAX_REDIRECT_HOPS` hops counts as a loop too: a rule such as
+`/blog/ → /blog/blog/` applies to its own result, so no address ever
+comes back. Sending the browser on from there would never end.
 
 The first hop's status code propagates to the user-visible
 response: a 301 chain stays 301 regardless of any intermediate
@@ -36,6 +39,7 @@ calling the hook (there's nothing to look up against).
 
 from __future__ import annotations
 
+import re
 from urllib.parse import unquote, urlsplit
 
 from flask import Flask, current_app, g, redirect, request
@@ -45,10 +49,11 @@ from werkzeug.wrappers import Response
 from bragi.core.errors import render_error
 from bragi.core.models.redirect import RedirectSource
 
-# CONTEXT.md "Redirects as a first-class subsystem": chain follow
-# up to 3 hops, loop detected = 500 (404 for rules from edits). The cap balances cleanup of
-# multi-rename chains against the risk of pathological cycles.
-MAX_REDIRECT_HOPS = 3
+# Far more than a page is renamed in practice, so a chain that gets here
+# has no end.
+MAX_REDIRECT_HOPS = 20
+# A regex rule can double the address with every hop.
+MAX_ADDED_LENGTH = 2048
 
 
 def _live_address(target: str) -> str | None:
@@ -74,6 +79,14 @@ def _live_address(target: str) -> str | None:
     return (response.location or target) if response.status_code < 400 else None
 
 
+def _no_end(chain: list[str], circle: list[str]) -> Response:
+    """The answer for a chain that leads nowhere; `circle` are its rules' sources."""
+    if RedirectSource.FROM_EDITS.issuperset(circle):
+        return render_error(404)
+    current_app.logger.warning("Redirect loop detected on %.200r (chain: %.500s)", chain[0], chain)
+    return render_error(500)
+
+
 def register_redirect_handler(app: Flask) -> None:
     """Install the 404-fallback redirect handler on `app`."""
 
@@ -86,10 +99,11 @@ def register_redirect_handler(app: Flask) -> None:
         pm = current_app.extensions["plugin_manager"]
         initial_path = request.path
         current_path = initial_path
-        seen: set[str] = {initial_path}
-        sources: set[str] = set()
+        seen = [initial_path]
+        sources: list[str] = []
         first_status: int | None = None
         final_target: str | None = None
+        tail = ""  # the last `?query#fragment` of a target; rules match paths
 
         for _ in range(MAX_REDIRECT_HOPS):
             result = pm.hook.resolve_redirect(site=site, path=current_path)
@@ -109,31 +123,33 @@ def register_redirect_handler(app: Flask) -> None:
             if result.status_code == 410:
                 return render_error(410)
             final_target = result.target
-            sources.add(result.source)
-            # Targets are URLs; the next lookup needs a path, as in a request.
-            current_path = unquote(final_target)
-            # Direct or indirect loop: a target already in the chain
-            # means another step would revisit it. Serve 500 with a
-            # log line so the operator can fix the data.
-            if current_path in seen:
-                if sources <= RedirectSource.FROM_EDITS:
-                    return render_error(404)
-                current_app.logger.warning(
-                    "Redirect loop detected on %r (chain: %s)",
-                    initial_path,
-                    list(seen) + [final_target],
-                )
-                return render_error(500)
-            seen.add(current_path)
+            sources.append(result.source)
             # External absolute URLs end the chain: we can't (and
             # shouldn't try to) resolve them through our own
             # redirect table.
             if not final_target.startswith("/"):
+                tail = ""
                 break
+            target = final_target
+            final_target = re.split("[?#]", target, maxsplit=1)[0]
+            tail = target[len(final_target) :] or tail
+            # Targets are URLs; the next lookup needs a path, as in a request.
+            current_path = unquote(final_target)
+            # Direct or indirect loop: a target already in the chain
+            # means another step would revisit it. The rules before it only
+            # lead in and may be fine.
+            if current_path in seen:
+                return _no_end([*seen, final_target], sources[seen.index(current_path) :])
+            seen.append(current_path)
+            if len(current_path) > len(initial_path) + MAX_ADDED_LENGTH:
+                return _no_end(seen, sources[-1:])
+        else:
+            # Where the circle starts is unknown, but by now it is in it.
+            return _no_end(seen, sources[MAX_REDIRECT_HOPS // 2 :])
 
         if final_target is None:
             return render_error(404)
         # `first_status` is set whenever `final_target` is, by the
         # loop body's "first non-None hop" path.
         assert first_status is not None
-        return redirect(final_target, code=first_status)
+        return redirect(final_target + tail, code=first_status)

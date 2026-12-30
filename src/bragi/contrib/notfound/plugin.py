@@ -15,21 +15,19 @@ import logging
 from dataclasses import dataclass, field
 from threading import Lock
 from time import monotonic
-from typing import cast
 
 import click
 from flask import Blueprint, Flask, g, request
 from flask.wrappers import Response
 from sqlalchemy import func, literal, or_, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from bragi.api import AdminNotice, AdminTask, NavItem, hookimpl
 from bragi.contrib.notfound.admin import bp as notfound_admin_bp
 from bragi.contrib.notfound.blocklist import is_blocklisted
 from bragi.contrib.notfound.queries import needs_triage
-from bragi.core.db import SessionLocal
+from bragi.core.db import SessionLocal, write_without_waiting
 from bragi.core.models.not_found import NotFound, NotFoundStatus
 from bragi.core.models.site import Site
 from bragi.core.time import naive_utcnow
@@ -57,7 +55,7 @@ def on_app_init(app: Flask, registry: object) -> None:
     (same gate as the analytics pageview emitter). It is a best-effort
     write on the public read path: a DB failure logs and the 404 is
     served regardless, matching the redirect hit-bump precedent
-    (`bragi.contrib.redirects.plugin._bump_hit`).
+    (`bragi.contrib.redirects.plugin._count_hits`).
     """
     del registry
     if app.name != "bragi-delivery":
@@ -154,21 +152,7 @@ def _record(site_id: int, path: str, referrer: str | None) -> None:
             where=NotFound.status != NotFoundStatus.IGNORED,
         )
     )
-    # Use the configured session bind but own the Core connection until
-    # timeout restoration. Session.commit() could return it to the pool early.
-    with SessionLocal() as db, cast(Engine, db.get_bind()).connect() as conn:
-        previous_timeout: int = conn.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
-        try:
-            conn.exec_driver_sql("PRAGMA busy_timeout=50")
-            conn.execute(stmt)
-            conn.commit()
-        finally:
-            try:
-                conn.rollback()
-                conn.exec_driver_sql(f"PRAGMA busy_timeout={int(previous_timeout)}")
-            except Exception:
-                conn.invalidate()
-                raise
+    write_without_waiting(stmt)
 
 
 @hookimpl

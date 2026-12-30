@@ -170,8 +170,7 @@ def test_rename_chain_produces_separate_hops(
 ) -> None:
     """`original -> bar -> baz` yields two separate redirect rows.
 
-    The resolver follows the chain at request time (CONTEXT.md: up
-    to three hops). The hookimpl doesn't rewrite historical rows
+    The resolver follows the chain at request time. The hookimpl doesn't rewrite historical rows
     forward, so `/posts/original/` still points at `/posts/bar/`,
     which in turn 301s to `/posts/baz/`.
     """

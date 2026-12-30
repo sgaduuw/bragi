@@ -657,6 +657,8 @@ Sources of redirect rows:
 - Slug changes on existing Post / Page: an auto-301 from the old
   slug to the new is inserted automatically. Opt-out flag for the
   "fixing a typo in a draft" case.
+- The home page: its own address leads to `/`. The rule is written when
+  a page becomes the home page and when its address changes after that.
 - Manual admin entries; bulk CSV import / export.
 - Plugins via `resolve_redirect` for dynamic computed redirects
   (legacy URL patterns too numerous to enumerate as rows).
@@ -669,10 +671,12 @@ Resolution order in the request pipeline:
 2. Plugin `resolve_redirect()` hook; first non-None wins.
 3. Redirects table: exact, then prefix (longest-first), then regex
    as last resort.
-4. Follow chain up to 3 hops, stopping at the first target that serves
+4. Follow the chain to its end, stopping at the first target that serves
    content (rules from earlier edits may lead on from an address that
    is live again); loop detected gets logged and served as 500, or as a
    plain 404 when all its rules come from edits (moved and moved back).
+   After 20 hops it counts as a loop: a rule can apply to its own result
+   (`/blog/` to `/blog/blog/`), which never comes back to an address.
 5. Still nothing: real 404. `status_code=410` short-circuits as
    "Gone".
 
@@ -1055,8 +1059,10 @@ The classes of contention, worst first:
   fresh `SessionLocal()`. This is now enforced (CLAUDE.md rule + a
   spy guard test); the redirects subscriber was the last violator.
 - **Multi-worker overlap**: two requests writing at once. Mitigated,
-  not eliminated, by a generous `busy_timeout` (wait, don't error)
-  and a retry-on-`SQLITE_BUSY` wrapper.
+  not eliminated, by a generous `busy_timeout` (wait, don't error).
+  No retries on top: a few waits exceed gunicorn's 30 s timeout.
+  Page views, redirect hits and 404 records wait 50 ms at most
+  (`write_without_waiting`): losing one beats keeping a visitor waiting.
 - **Long-held write transactions**: holding a write open across slow
   work (rendering, federation HTTP, image processing) widens the
   contention window. Keep writes short; do slow work first, then
@@ -1069,12 +1075,11 @@ The tiered response (the standing plan, least to most invasive):
    the end, making content+index+redirect+edges one atomic
    transaction; this shipped in 1.36.2 as the fix for the dropped-write
    bug, issue #430, and is now a CLAUDE.md rule); WAL + busy_timeout +
-   `synchronous=NORMAL` on every connect;
-   a busy-retry wrapper.
+   `synchronous=NORMAL` on every connect.
 2. **Offload write-heavy work to the `bragi-tasks` worker (the real
    SQLite-preserving lever).** Route non-critical, write-heavy hooks
    (FTS reindex, AP outbox fanout, webmention sends, analytics, and
-   the redirect hit-count bump which writes on every *resolution*, a
+   the redirect hit counts, written once per request that used one, a
    read path) off the request and onto the single background worker.
    Concurrent writers then collapse to "small request-path content
    writes + one serialized background writer."

@@ -121,13 +121,13 @@ def test_rate_gate_skips_recorder_and_recovers_next_window(
             == 404
         )
     calls = []
-    original = plugin.SessionLocal
+    original = plugin.write_without_waiting
 
-    def session_spy():
+    def write_spy(stmt):
         calls.append(1)
-        return original()
+        original(stmt)
 
-    monkeypatch.setattr(plugin, "SessionLocal", session_spy)
+    monkeypatch.setattr(plugin, "write_without_waiting", write_spy)
     with caplog.at_level(logging.WARNING, logger=plugin.__name__):
         for i in range(20):
             assert (
@@ -136,7 +136,7 @@ def test_rate_gate_skips_recorder_and_recovers_next_window(
                 ).status_code
                 == 404
             )
-    assert calls == []  # The gate must run before even opening a recorder session.
+    assert calls == []  # The gate must run before even opening a database session.
     warnings = [r for r in caplog.records if r.name == plugin.__name__]
     assert len(warnings) == 1
     assert sum(r.count for r in _rows(file_db_session_factory)) == 2
