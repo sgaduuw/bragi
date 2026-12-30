@@ -6,6 +6,7 @@ both directions. The resolver has to stop at the address that serves content.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from unittest.mock import patch
 from urllib.parse import unquote
 
@@ -803,3 +804,35 @@ def test_blog_renamed_keeps_a_rule_made_by_hand(
     _add_rules(db_session_factory, ("/blog/hello/", "/docs/", "exact"))
     blog.slug("blog", "journal")
     assert blog.lands_on("/blog/hello/") == "/docs/"
+
+
+@pytest.mark.parametrize("change", [{"slug": "journal"}, {"parent_id": "docs"}])
+def test_page_becomes_the_blog_and_moves_in_one_save(
+    blog: Blog, db_session_factory: sessionmaker[Session], change: dict[str, str]
+) -> None:
+    """A page below it had the slug of a post, which was never there itself."""
+    with db_session_factory() as db:
+        blog.ids["below"] = _page(db, "hello", blog.ids["about"])
+        db.commit()
+    blog.slug("below", "other")
+    if "parent_id" in change:
+        change = {"parent_id": str(blog.ids["docs"])}
+    blog._save("about", kind="post_index", acknowledge_swap="1", **change)
+    new = "/journal/" if "slug" in change else "/docs/about/"
+    first = blog.delivery.get("/about/hello/", base_url=HOST, follow_redirects=True)
+    assert (first.status_code, first.request.path) == (200, f"{new}other/")
+
+
+def test_blog_with_dated_addresses_renamed(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    with db_session_factory() as db:
+        index, post = db.get(Page, blog.ids["blog"]), db.get(Post, blog.ids["post"])
+        assert index is not None and post is not None
+        index.extra_settings = {"permalink_style": "year"}
+        post.published_at = datetime(2020, 1, 2, tzinfo=UTC)
+        db.commit()
+    for slug in ("new", "hello"):
+        blog.slug("post", slug)
+    blog.slug("blog", "journal")
+    assert blog.lands_on("/blog/2020/new/") == "/journal/2020/hello/"

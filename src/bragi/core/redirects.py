@@ -31,6 +31,7 @@ def upsert_redirect(
     target: str,
     match_type: str,
     source: str = RedirectSource.SLUG_CHANGE,
+    posts_move: bool = True,
 ) -> None:
     """Insert or update a 301 redirect with the given `source` label.
 
@@ -49,10 +50,11 @@ def upsert_redirect(
     can't stack a duplicate.
 
     A PREFIX rule turns off the EXACT rules earlier edits left for the
-    content that moves along, see `_turn_off_outdated_rules`.
+    content that moves along, see `_turn_off_outdated_rules`. Pass
+    `posts_move=False` if the posts were not below `source_path` until now.
     """
     if match_type == MatchType.PREFIX:
-        _turn_off_outdated_rules(session, site_id, source_path, target)
+        _turn_off_outdated_rules(session, site_id, source_path, target, posts_move)
     existing = session.execute(
         select(Redirect).where(
             Redirect.site_id == site_id,
@@ -83,7 +85,9 @@ def upsert_redirect(
     session.flush()
 
 
-def _turn_off_outdated_rules(session: Any, site_id: int, old: str, new: str) -> None:
+def _turn_off_outdated_rules(
+    session: Any, site_id: int, old: str, new: str, posts_move: bool
+) -> None:
     """Turn off rules left by edits for content that moves from `old` to `new`.
 
     A post renamed and renamed back has one at its own address. It does
@@ -102,7 +106,7 @@ def _turn_off_outdated_rules(session: Any, site_id: int, old: str, new: str) -> 
     ).all()
     urls: list[str | None] = [new]
     site = session.get(Site, site_id)
-    if rules and site is not None and post_index_url_for(site, db=session) == new:
+    if posts_move and rules and site is not None and post_index_url_for(site, db=session) == new:
         posts = select(Post.slug, Post.published_at).where(
             Post.site_id == site_id,
             Post.status.in_((PostStatus.PUBLISHED, PostStatus.UNLISTED)),
@@ -111,7 +115,7 @@ def _turn_off_outdated_rules(session: Any, site_id: int, old: str, new: str) -> 
             urls.append(post_url_for(site, slug, published_at=published_at, db=session))
         for slug in session.scalars(select(Tag.slug).where(Tag.site_id == site_id)):
             urls.append(tag_url_for(site, slug, db=session))
-    # Rules hold decoded addresses, or encoded ones after an import.
+    # Rules hold decoded addresses, except for posts imported with an encoded slug.
     moved = {unquote(url) for url in urls if url}
     for rule in rules:
         if unquote(new + rule.source_path[len(old) :]) in moved:
