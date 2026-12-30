@@ -511,3 +511,12 @@ def test_moving_a_page_from_below_a_home_page_that_is_below_a_draft(
     _add_rules(db_session_factory, ("/about/child/deep/leaf/", "/x/", "exact"))
     blog.move("deep", None)
     assert blog.lands_on("/about/child/deep/leaf/") == "/x/"
+
+
+def test_posts_of_a_blog_that_is_the_home_page_and_moves_below_a_draft(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _make_home(db_session_factory, blog.ids["blog"])
+    blog._save("about", status="draft")
+    blog.move("blog", "about")
+    assert blog.lands_on("/blog/hello/") == "/hello/"
