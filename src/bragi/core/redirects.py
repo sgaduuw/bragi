@@ -51,7 +51,7 @@ def upsert_redirect(
 
     A PREFIX rule turns off the EXACT rules earlier edits left for the
     content that moves along, see `_turn_off_outdated_rules`. Pass
-    `posts_move=False` if the posts were not below `source_path` until now.
+    `posts_move=False` if the posts were not below `source_path`.
     """
     if match_type == MatchType.PREFIX:
         _turn_off_outdated_rules(session, site_id, source_path, target, posts_move)
@@ -95,6 +95,7 @@ def _turn_off_outdated_rules(
     once the blog moves, and lead to where the post was in between. The rule
     of a post that did move on stays. Pages: `_redirect_pages_below`.
     """
+    session.flush()  # callers may not have, and this reads the tables
     rules = session.scalars(
         select(Redirect).where(
             Redirect.site_id == site_id,
@@ -123,7 +124,7 @@ def _turn_off_outdated_rules(
     session.flush()
 
 
-def redirect_home_page(session: Any, page: Page) -> None:
+def redirect_home_page(session: Any, page: Page, *, posts_move: bool = True) -> None:
     """Lead the own address of the home page to `/`, so it has one address.
 
     An index gets a PREFIX rule: its posts and tags move to `/` too.
@@ -135,4 +136,5 @@ def redirect_home_page(session: Any, page: Page) -> None:
         target="/",
         match_type=MatchType.PREFIX if page.kind == PageKind.POST_INDEX else MatchType.EXACT,
         source=RedirectSource.HOME_PAGE_CHANGE,
+        posts_move=posts_move,
     )

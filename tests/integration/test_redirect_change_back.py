@@ -18,7 +18,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from bragi.apps.delivery import create_delivery_app
 from bragi.contrib.redirects import plugin as redirects
 from bragi.contrib.sites.admin import _sync_home_page_redirect
-from bragi.core.models.page import Page, PageKind
+from bragi.core.models.page import Page, PageKind, PageStatus
+from bragi.core.models.page_revision import PageRevision
 from bragi.core.models.post import Post
 from bragi.core.models.redirect import Redirect
 from bragi.core.models.site import Site
@@ -836,3 +837,49 @@ def test_blog_with_dated_addresses_renamed(
         blog.slug("post", slug)
     blog.slug("blog", "journal")
     assert blog.lands_on("/blog/2020/new/") == "/journal/2020/hello/"
+
+
+@pytest.mark.parametrize("change", ["other index", "rename and back", "rename parent and back"])
+def test_page_below_a_blog_that_is_the_home_page(
+    blog: Blog, db_session_factory: sessionmaker[Session], change: str
+) -> None:
+    """Its posts live at /, so /blog/hello/ was the page, not the post."""
+    base = "/blog/"
+    if change == "rename parent and back":
+        blog.move("blog", "docs")
+        base = "/docs/blog/"
+    _make_home(db_session_factory, blog.ids["blog"])
+    with db_session_factory() as db:
+        blog.ids["below"] = _page(db, "hello", blog.ids["blog"])
+        db.commit()
+    blog.slug("below", "other")
+    if change == "other index":
+        blog.make_index("x")
+    else:
+        name = "blog" if change == "rename and back" else "docs"
+        blog.slug(name, "new")
+        blog.slug(name, name)
+    assert blog.lands_on(f"{base}hello/") == f"{base}other/"
+
+
+def test_restored_draft_blog_takes_posts_along(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    for slug in ("new", "hello"):
+        blog.slug("post", slug)
+    for slug in ("journal", "blog"):
+        blog.slug("blog", slug)
+    with db_session_factory() as db:
+        index = db.get(Page, blog.ids["blog"])
+        assert index is not None
+        index.status = PageStatus.DRAFT
+        query = select(PageRevision.id).where(PageRevision.slug == "journal")
+        revision_id = db.scalars(query).first()
+        # As left before 1.57.5: the blog's own renames turn it off now.
+        db.execute(update(Redirect).values(active=Redirect.source_path == "/blog/hello/"))
+        db.commit()
+    path = f"/admin/sites/blog/pages/{blog.ids['blog']}"
+    token = csrf_token(blog.client, path=f"{path}/edit")
+    resp = blog.client.post(f"{path}/revisions/{revision_id}/restore", data={"_csrf_token": token})
+    assert resp.status_code == 302
+    assert blog.lands_on("/blog/hello/") == "/journal/hello/"

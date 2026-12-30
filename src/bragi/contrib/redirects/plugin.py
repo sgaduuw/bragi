@@ -360,7 +360,8 @@ def _redirect_home_page(session: Any, site: Site, item: Page) -> None:
     if home is not None and page_url_for(home, db=session).startswith(
         page_url_for(item, db=session)
     ):
-        redirect_home_page(session, home)
+        # As the home page, a blog has its posts at `/` already.
+        redirect_home_page(session, home, posts_move=False)
 
 
 @hookimpl
@@ -531,4 +532,5 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
                         target=new_index_path,
                         match_type=MatchType.PREFIX,
                         source=RedirectSource.KIND_CHANGE,
+                        posts_move=site.home_page_id != item.id,
                     )
