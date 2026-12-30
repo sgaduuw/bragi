@@ -14,7 +14,9 @@ from typing import Any
 
 from sqlalchemy import select, update
 
+from bragi.core.models.page import Page, PageKind
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
+from bragi.core.url import page_url_for
 
 
 def upsert_redirect(
@@ -84,3 +86,18 @@ def upsert_redirect(
         )
     )
     session.flush()
+
+
+def redirect_home_page(session: Any, page: Page) -> None:
+    """Lead the own address of the home page to `/`, so it has one address.
+
+    An index gets a PREFIX rule: its posts and tags move to `/` too.
+    """
+    upsert_redirect(
+        session,
+        site_id=page.site_id,
+        source_path=page_url_for(page, db=session),
+        target="/",
+        match_type=MatchType.PREFIX if page.kind == PageKind.POST_INDEX else MatchType.EXACT,
+        source=RedirectSource.HOME_PAGE_CHANGE,
+    )

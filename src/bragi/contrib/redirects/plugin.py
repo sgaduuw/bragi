@@ -38,7 +38,7 @@ from bragi.core.models.page import Page, PageKind, PageStatus
 from bragi.core.models.post import Post
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.models.site import Site
-from bragi.core.redirects import upsert_redirect
+from bragi.core.redirects import redirect_home_page, upsert_redirect
 from bragi.core.safe_urls import safe_external_url, safe_relative_path
 from bragi.core.time import naive_utcnow
 from bragi.core.url import (
@@ -46,6 +46,7 @@ from bragi.core.url import (
     page_url_for,
     post_index_page_for,
     post_url_for,
+    published_page_at,
     served_page_ids,
 )
 
@@ -318,8 +319,12 @@ def _redirect_pages_below(
     """
     session.flush()  # callers may not have, and this reads the table
     served = served_page_ids(session, site)
-    if old_parent_id is not None and old_parent_id not in served:
-        return
+    # Not `served`: that has a home page below a draft, whose children are offline.
+    parents = old_path.strip("/").split("/")[:-1]
+    if parents:
+        parent = published_page_at(session, site.id, parents)
+        if parent is None or parent.id != old_parent_id:
+            return
     below = [(item, old_path)]
     for page, path in below:
         if page.id not in served:
@@ -352,6 +357,19 @@ def _redirect_pages_below(
         below += [(child, f"{path}{child.slug}/") for child in children]
 
 
+def _redirect_home_page(session: Any, site: Site, item: Page) -> None:
+    """Lead the home page's address to `/` if it changed along with `item`.
+
+    Rules from its earlier addresses may lead there, and below a draft
+    nothing else answers.
+    """
+    home = session.get(Page, site.home_page_id) if site.home_page_id else None
+    if home is not None and page_url_for(home, db=session).startswith(
+        page_url_for(item, db=session)
+    ):
+        redirect_home_page(session, home)
+
+
 @hookimpl
 def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], session: Any) -> None:
     """Insert 301s when content slugs or page kinds change.
@@ -362,9 +380,11 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
     * Slug change. For posts, the new URL derives from the active
       site's POST_INDEX page via `post_url_for`. For pages, the
       URL is the slug-derived chain; a STATIC page gets an EXACT
-      301 from old chain → new, while a POST_INDEX page gets a PREFIX 301 so its post subtree
-      (`<old>/<post-slug>/`, `<old>/tag/<tag-slug>/`) follows in
-      one rule. Pages below it that visitors could open get a 301 each.
+      301 from old chain → new, while a POST_INDEX page gets a
+      PREFIX 301 so its post subtree (`<old>/<post-slug>/`,
+      `<old>/tag/<tag-slug>/`) follows in one rule. Pages below it
+      that visitors could open get a 301 each. When the home page's
+      address changes this way, the new one gets a 301 to `/`.
 
     * Kind change. When a Page is demoted from POST_INDEX to STATIC
       (typically because another page was promoted in the same
@@ -469,6 +489,7 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
                         source=RedirectSource.PARENT_MOVE,
                     )
                     _redirect_pages_below(session, site, item, old_path, old_parent_id)
+            _redirect_home_page(session, site, item)
             return
         if slug_changed:
             old_path = _page_url_with_substituted_slug(session, item, str(old_slug))
@@ -489,6 +510,7 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
                 )
                 if (before or {}).get("status") == PageStatus.PUBLISHED:
                     _redirect_pages_below(session, site, item, old_path, item.parent_id)
+                _redirect_home_page(session, site, item)
         if kind_changed and old_kind == PageKind.POST_INDEX and new_kind != PageKind.POST_INDEX:
             # Demotion: the page's subtree no longer hosts
             # posts/tags. Insert a PREFIX redirect to the
