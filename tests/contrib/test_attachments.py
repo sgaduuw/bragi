@@ -753,15 +753,23 @@ def test_upload_rejects_svg_and_html_content_types(
 
 
 @pytest.mark.parametrize("claimed", ["application/gzip", "application/x-gzip", "text/html", ""])
-@pytest.mark.parametrize("name", ["fortunes-0.3.tar.gz", "Fortunes.TGZ"])
+@pytest.mark.parametrize(
+    ("name", "stored"),
+    [
+        ("fortunes-0.3.tar.gz", "fortunes-0.3.tar.gz"),
+        ("Fortunes.TGZ", "Fortunes.TGZ"),
+        ("релиз.tar.gz", "tar.gz"),
+    ],
+)
 def test_archive_is_uploaded_and_downloaded(
     admin_app: Flask,
     delivery_app: Flask,
     db_session_factory: sessionmaker[Session],
     name: str,
+    stored: str,
     claimed: str,
 ) -> None:
-    """Browsers name the type differently, so the content decides."""
+    """Browsers name the type differently, so name and content decide."""
     data = gzip.compress(b"<script>1</script>")
     client = admin_app.test_client()
     _login(client)
@@ -784,7 +792,7 @@ def test_archive_is_uploaded_and_downloaded(
     assert resp.data == data
     assert resp.headers["Content-Type"] == "application/gzip"
     assert "Content-Encoding" not in resp.headers
-    assert resp.headers["Content-Disposition"] == f'attachment; filename="{name}"'
+    assert resp.headers["Content-Disposition"] == f'attachment; filename="{stored}"'
 
 
 @pytest.mark.parametrize(

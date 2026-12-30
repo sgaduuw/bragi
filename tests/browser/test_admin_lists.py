@@ -137,6 +137,13 @@ def test_a_long_word_in_a_mention_does_not_widen_the_page(client, media) -> None
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
+def test_a_file_address_does_not_widen_the_page_on_a_phone(client, media) -> None:
+    file_id = media("attachments", "a.tar.gz", content_type="application/gzip")
+    with browser.open_page(client, f"{lists.ROOT}/attachments/{file_id}/edit") as page:
+        page.set_viewport_size({"width": 375, "height": 800})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
 @pytest.mark.parametrize("kind", ["attachments", "webmentions"])
 def test_selecting_rows_works_the_same_in_the_other_lists(client, media, kind) -> None:
     media(kind, "a")

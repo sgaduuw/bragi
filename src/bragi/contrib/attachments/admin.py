@@ -89,7 +89,7 @@ from bragi.settings import settings
 # We accept the Pillow-handled image types (probed for magic
 # bytes downstream), `application/pdf` (browsers render PDFs
 # safely without script execution), and `text/plain` (cannot
-# execute). A `.tar.gz` is recognised by its bytes instead, see
+# execute). A `.tar.gz` is recognised by name and bytes instead, see
 # `upload_attachment`; delivery serves it as a download only.
 # Notably absent: `image/svg+xml` (script-bearing
 # until a sanitiser ships), `text/html`, `application/xhtml+xml`,
@@ -440,9 +440,9 @@ def upload_attachment(site_slug: str) -> ResponseReturnValue:
         upload.mimetype or mimetypes.guess_type(filename)[0] or "application/octet-stream"
     ).lower()
 
-    # Browsers don't agree on what they call one, so go by the content.
-    is_archive = filename.lower().endswith((".tar.gz", ".tgz")) and data.startswith(b"\x1f\x8b")
-    if is_archive:
+    # Browsers don't agree on what they call one, so go by the name and the
+    # content. The name as sent: `secure_filename` leaves "tar.gz" of a Cyrillic one.
+    if upload.filename.lower().endswith((".tar.gz", ".tgz")) and data.startswith(b"\x1f\x8b"):
         content_type = "application/gzip"
     elif content_type not in _ATTACHMENT_ALLOWED_CONTENT_TYPES:
         flash(
