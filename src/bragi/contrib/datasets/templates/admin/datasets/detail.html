@@ -54,7 +54,7 @@
 {% if is_editor %}
 <h2>Danger zone</h2>
 <form method="post" action="{{ url_for('dataset_admin.delete', dataset_slug=row.slug) }}"
-      onsubmit="return confirm('Delete dataset {{ row.slug }}? Posts embedding it will show an error card.');">
+      onsubmit='return confirm({{ ("Delete dataset " ~ row.slug ~ "? Posts and pages that embed it will show an error card.") | tojson }});'>
   <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
   <button type="submit" class="danger">Delete dataset</button>
 </form>

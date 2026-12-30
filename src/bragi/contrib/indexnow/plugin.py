@@ -217,7 +217,7 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
             if moved and _is_published(before) and opened_before:
                 _push_url_for_item(item, session, recrawl=True, before=before)
             return
-        if moved:
+        if moved or before.get("slug") != after.get("slug"):
             _push_with_pages_below(item, session, served)
     recrawl = _is_published(before) and (
         _declared(before) != _declared(after) or not _is_published(after)

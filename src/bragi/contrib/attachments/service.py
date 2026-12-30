@@ -89,6 +89,14 @@ def create_attachment_from_bytes(
     """
     # The original is public, so its metadata must never reach storage.
     data = strip_metadata(data)
+    registry = current_app.extensions.get("registry")
+    if width is None and registry is not None:
+        # Before the lock, as this decodes the image. Without a size there
+        # are no smaller versions.
+        processor = registry.image_processor_for(content_type)
+        meta = processor.probe(data) if processor is not None else None
+        if meta is not None:
+            width, height = meta.width, meta.height
     folder = db.get_one(Site, site_id).upload_folder
     lock_site_files(db, site_id)
     storage_key, size = store_original(folder, content_type=content_type, data=data)
@@ -129,7 +137,6 @@ def create_attachment_from_bytes(
     # (no width) to avoid phantom rendition ladders on PDFs/text.
     rendition_count = 0
     if width is not None and height is not None:
-        registry = current_app.extensions.get("registry")
         active_theme = (
             registry.theme(site_theme_slug) if registry is not None and site_theme_slug else None
         )

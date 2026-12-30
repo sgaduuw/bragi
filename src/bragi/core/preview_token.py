@@ -128,7 +128,8 @@ def working_copy_preview_url(*, kind: str, wc_id: int, site_id: int, site: Any) 
     set (dev, where one delivery process serves every site on a local port
     the per-site `canonical_url` can't express), else the site's public
     `canonical_url` (multisite prod, each site its own origin). Returns
-    None when no origin is configured so the admin can suppress the link.
+    None when no origin is configured, or when the site is inactive and
+    delivery doesn't answer for it, so the admin can suppress the link.
 
     Shared by the page and post WC banners; each passes its own `kind`
     and the working copy's `wc_id` / `site_id`.
@@ -136,7 +137,7 @@ def working_copy_preview_url(*, kind: str, wc_id: int, site_id: int, site: Any) 
     from bragi.settings import settings
 
     base = (settings.delivery_base_url or getattr(site, "canonical_url", "") or "").rstrip("/")
-    if not base:
+    if not base or not site.active:
         return None
     token = mint_preview_token(kind=kind, wc_id=wc_id, site_id=site_id)
     return f"{base}/_preview/{token}"

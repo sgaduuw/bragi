@@ -92,7 +92,7 @@
            inert one. #}
         {% if is_edit and not is_wc %}
         <label class="check"><input type="checkbox" name="skip_redirect" id="skip_redirect" value="1">
-          Don't redirect the old address if the slug changes</label>
+          Don't redirect old addresses if the slug or parent changes</label>
         {% elif is_wc %}
         <input type="hidden" id="skip_redirect">
         {% endif %}
