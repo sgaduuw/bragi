@@ -21,7 +21,8 @@ from bragi.core.models.page import Page, PageKind
 from bragi.core.models.post import Post
 from bragi.core.models.redirect import Redirect
 from bragi.core.models.site import Site
-from tests.conftest import save_page
+from bragi.core.models.tag import Tag
+from tests.conftest import csrf_token, save_page
 from tests.integration import test_restore_promote_guards as guards
 from tests.integration.test_slug_clashes import _page
 
@@ -730,3 +731,75 @@ def test_plugin_target_without_a_scheme_leaves_the_site(
         db.execute(update(Redirect).where(Redirect.source_path == "/a").values(target=target))
         db.commit()
     assert blog.delivery.get("/a", base_url=HOST).location == target
+
+
+def _tag(blog: Blog, factory: sessionmaker[Session], *slugs: str) -> None:
+    """Add a tag to the post and rename it to each of `slugs`."""
+    with factory() as db:
+        post = db.get(Post, blog.ids["post"])
+        assert post is not None
+        tag = Tag(site_id=post.site_id, slug=slugs[0], label=slugs[0])
+        post.tags.append(tag)
+        db.commit()
+        tag_id = tag.id
+    for slug in slugs[1:]:
+        path = "/admin/sites/blog/tags/"
+        token = csrf_token(blog.client, path=path)
+        resp = blog.client.post(
+            f"{path}{tag_id}/rename", data={"_csrf_token": token, "label": slug, "slug": slug}
+        )
+        assert resp.status_code == 302
+
+
+@pytest.mark.parametrize("change", ["rename", "move", "rename parent", "other index", "home"])
+def test_blog_changes_after_a_post_and_tag_were_renamed_and_back(
+    blog: Blog, db_session_factory: sessionmaker[Session], change: str
+) -> None:
+    old = "/blog/"
+    if change == "rename parent":
+        blog.move("blog", "docs")
+        old = "/docs/blog/"
+    for slug in ("new", "hello"):
+        blog.slug("post", slug)
+    _tag(blog, db_session_factory, "red", "blue", "red")
+    if change == "rename":
+        blog.slug("blog", "journal")
+        new = "/journal/"
+    elif change == "move":
+        blog.move("blog", "docs")
+        new = "/docs/blog/"
+    elif change == "rename parent":
+        blog.slug("docs", "manual")
+        new = "/manual/blog/"
+    elif change == "other index":
+        blog.make_index("x")
+        new = "/x/"
+    else:
+        _make_home(db_session_factory, blog.ids["blog"])
+        new = "/"
+    for path in ("hello/", "new/"):
+        assert blog.lands_on(old + path) == f"{new}hello/"
+    for path in ("tag/red/", "tag/blue/"):
+        assert blog.lands_on(old + path) == f"{new}tag/red/"
+
+
+def test_blog_renamed_keeps_rules_that_still_matter(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    """The post moved on from `hello`, and only a draft has that slug now."""
+    blog.slug("post", "new")
+    with db_session_factory() as db:
+        post = db.get(Post, blog.ids["post"])
+        assert post is not None
+        db.add(Post(site_id=post.site_id, author_id=post.author_id, title="Draft", slug="hello"))
+        db.commit()
+    blog.slug("blog", "journal")
+    assert blog.lands_on("/blog/hello/") == "/journal/new/"
+
+
+def test_blog_renamed_keeps_a_rule_made_by_hand(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _add_rules(db_session_factory, ("/blog/hello/", "/docs/", "exact"))
+    blog.slug("blog", "journal")
+    assert blog.lands_on("/blog/hello/") == "/docs/"

@@ -6,6 +6,9 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- Old addresses of a post or tag that was renamed and renamed back keep working when its blog is moved or renamed, when another page becomes the blog, or when the blog becomes the home page. They gave a 404.
+
 ## [1.57.4] - 2026-12-30
 
 ### Fixed
