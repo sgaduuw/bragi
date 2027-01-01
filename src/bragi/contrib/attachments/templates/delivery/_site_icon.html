@@ -1,0 +1,5 @@
+{# The id makes browsers fetch another choice at once; they keep icons for long. #}
+{% if site and site.icon_image_id -%}
+<link rel="icon" href="/favicon.ico?v={{ site.icon_image_id }}">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v={{ site.icon_image_id }}">
+{%- endif %}

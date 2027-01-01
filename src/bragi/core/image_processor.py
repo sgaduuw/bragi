@@ -117,6 +117,30 @@ def _resize(data: bytes, target_width: int) -> bytes | None:
         return None
 
 
+def square_png(data: bytes, size: int) -> bytes | None:
+    """`data` as a square PNG of at most `size` pixels, or None if it is no image.
+
+    A wide or tall image gets transparent edges. A smaller one keeps its
+    size, so pixel art stays sharp.
+    """
+    try:
+        with Image.open(io.BytesIO(data), formats=_PILLOW_FORMATS) as img:
+            img.thumbnail((size, size))
+            oriented = ImageOps.exif_transpose(img) or img
+            if not oriented.has_transparency_data:
+                oriented = oriented.convert("RGB")  # CMYK has no direct way to RGBA.
+            oriented = oriented.convert("RGBA")
+            side = max(oriented.size)
+            square = Image.new("RGBA", (side, side))
+            square.paste(oriented, ((side - oriented.width) // 2, (side - oriented.height) // 2))
+            out = io.BytesIO()
+            square.save(out, format="PNG", optimize=True)
+            return out.getvalue()
+    except Exception as exc:  # noqa: BLE001 -- Pillow raises many kinds for broken files
+        LOG.info("Pillow could not make an icon: %s", exc)
+        return None
+
+
 PillowImageProcessor = ImageProcessorSpec(
     name="pillow",
     can_process=_can_process,

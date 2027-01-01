@@ -173,6 +173,10 @@ posts without a time need a time entered, or cancellation to Draft.
   `<post_index>/<tag_segment>/<slug>/feed.xml` (per tag).
   Server-side Pygments highlighting for code blocks (Ansible /
   Python / Terraform lexers in core).
+- **Site icon.** Pick an uploaded image under Site settings. It is
+  served as a square PNG of at most 180 pixels at `/favicon.ico` and
+  `/apple-touch-icon.png`, in every theme. Without one, those
+  addresses give a 404 or follow a redirect of yours.
 - **Redirects as a core subsystem.** Slug renames auto-301, for a
   page also the pages below it; moving a published page to a new parent inserts a 301 covering
   the page and its whole subtree; importers preserve source URLs

@@ -868,6 +868,12 @@ A few choices worth recording the reasoning on:
   is locked until someone opens it. Locked fields are skipped, not
   re-saved: an absent checkbox reads as "off", and an empty canonical
   URL would be filled in.
+- **The site icon is served at the addresses browsers ask for**
+  (`/favicon.ico`, `/apple-touch-icon*.png`), made from the chosen
+  image on the first request and kept in memory. So it needs no
+  rendition job and works in themes that don't know about it. The
+  `<link>` tags in `delivery/_site_icon.html` only add the image's id,
+  because browsers and proxies keep an old icon for long.
 - **AuditLog target is polymorphic** via `(target_type, target_id)`,
   weakly referenced. SQL FK can't enforce across tables;
   trade-off acceptable for audit data and lets every plugin emit

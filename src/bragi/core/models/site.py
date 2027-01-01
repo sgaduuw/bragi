@@ -88,6 +88,12 @@ class Site(IdMixin, TimestampsMixin, Base):
         nullable=True,
         default=None,
     )
+    # Served as /favicon.ico and /apple-touch-icon.png.
+    icon_image_id: Mapped[int | None] = mapped_column(
+        ForeignKey("attachments.id", ondelete="SET NULL"),
+        nullable=True,
+        default=None,
+    )
 
     @property
     def base_url(self) -> str:

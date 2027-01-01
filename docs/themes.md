@@ -83,7 +83,10 @@ template extends:
 Plus the Jinja globals plugins register: `pygments_css_url`,
 `webmention_endpoint_url`, etc. Write stored dates in machine-readable
 places as `{{ post.published_at | utc_iso }}`; calling `.isoformat()`
-leaves out the timezone. Easiest path: copy
+leaves out the timezone. The site icon works without your help; add
+`{% include "delivery/_site_icon.html" ignore missing %}` to the
+`<head>` so that visitors see another choice right away (older bragi
+versions don't have the file). Easiest path: copy
 `bragi.contrib.theme_default`'s `delivery/base.html` as your
 starting scaffold and restyle from there.
 

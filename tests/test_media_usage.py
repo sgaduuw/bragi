@@ -66,6 +66,7 @@ def test_usage_includes_snapshots_defaults_and_legacy_renditions(db_session):
     db_session.add(attachment)
     db_session.flush()
     site.default_featured_image_id = attachment.id
+    site.icon_image_id = attachment.id
     post = Post(site_id=site.id, author_id=site.owner_user_id, slug="p", title="P")
     page = Page(site_id=site.id, author_id=site.owner_user_id, slug="p", title="P")
     db_session.add_all([post, page])
@@ -95,7 +96,7 @@ def test_usage_includes_snapshots_defaults_and_legacy_renditions(db_session):
     )
     db_session.flush()
     refs = media_usage(db_session, site)
-    assert len(refs) == 7
+    assert len(refs) == 8
     assert {r.source_type for r in refs} == {
         "site",
         "post_working_copy",
@@ -103,7 +104,7 @@ def test_usage_includes_snapshots_defaults_and_legacy_renditions(db_session):
         "page_revision",
     }
     assert {r.storage_key for r in refs} == {key, key + "/1/png"}
-    assert len(attachment_usage(db_session, site, [attachment])[attachment.id]) == 7
+    assert len(attachment_usage(db_session, site, [attachment])[attachment.id]) == 8
 
 
 def test_usage_recognizes_only_this_sites_aliases(db_session):
