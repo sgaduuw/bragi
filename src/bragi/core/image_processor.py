@@ -125,14 +125,12 @@ def square_png(data: bytes, size: int) -> bytes | None:
     """
     try:
         with Image.open(io.BytesIO(data), formats=_PILLOW_FORMATS) as img:
-            img.thumbnail((size, size))
-            oriented = ImageOps.exif_transpose(img) or img
-            if not oriented.has_transparency_data:
-                oriented = oriented.convert("RGB")  # CMYK has no direct way to RGBA.
-            oriented = oriented.convert("RGBA")
-            side = max(oriented.size)
-            square = Image.new("RGBA", (side, side))
-            square.paste(oriented, ((side - oriented.width) // 2, (side - oriented.height) // 2))
+            # Pillow doesn't smooth these modes when it scales.
+            small = img.convert("RGBA") if img.mode in {"P", "1"} else img
+            small.thumbnail((size, size))
+            upright = (ImageOps.exif_transpose(small) or small).convert("RGBA")
+            side = max(upright.size)
+            square = ImageOps.pad(upright, (side, side), color=(0, 0, 0, 0))
             out = io.BytesIO()
             square.save(out, format="PNG", optimize=True)
             return out.getvalue()

@@ -872,7 +872,7 @@ A few choices worth recording the reasoning on:
   (`/favicon.ico`, `/apple-touch-icon*.png`), made from the chosen
   image on the first request and kept in memory. So it needs no
   rendition job and works in themes that don't know about it. The
-  `<link>` tags in `delivery/_site_icon.html` only add the image's id,
+  `<link>` tags in `delivery/_site_icon.html` only add a version,
   because browsers and proxies keep an old icon for long.
 - **AuditLog target is polymorphic** via `(target_type, target_id)`,
   weakly referenced. SQL FK can't enforce across tables;

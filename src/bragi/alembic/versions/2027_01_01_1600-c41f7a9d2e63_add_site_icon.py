@@ -12,6 +12,8 @@ depends_on = None
 def upgrade() -> None:
     # Plain SQL: Alembic would rebuild the table for the foreign key, and
     # dropping the old `sites` deletes everything that refers to it.
+    # SQLAlchemy doesn't read ON DELETE back from a column added this way: a
+    # later batch rebuild of `sites` must name this foreign key itself.
     if "icon_image_id" not in {c["name"] for c in sa.inspect(op.get_bind()).get_columns("sites")}:
         op.execute(
             "ALTER TABLE sites ADD COLUMN icon_image_id INTEGER "

@@ -23,9 +23,15 @@ bp = Blueprint("site_icon", __name__, template_folder="templates")
 
 
 @lru_cache(maxsize=32)
-def _icon(folder: str, storage_key: str) -> bytes | None:
-    """The icon's bytes, kept because a storage key's content never changes."""
-    return square_png(resolve_storage(current_app).read(folder, storage_key), ICON_SIZE)
+def _icon(folder: str, storage_key: str) -> bytes:
+    """The icon's bytes, kept because a storage key's content never changes.
+
+    Failures raise, so they are not kept: some pass.
+    """
+    icon = square_png(resolve_storage(current_app).read(folder, storage_key), ICON_SIZE)
+    if icon is None:
+        raise FileNotFoundError(storage_key)
+    return icon
 
 
 @bp.route("/favicon.ico", methods=["GET"])
@@ -42,7 +48,5 @@ def site_icon() -> ResponseReturnValue:
     try:
         data = _icon(site.upload_folder, image.storage_key)
     except FileNotFoundError:
-        abort(404)
-    if data is None:
         abort(404)
     return apply_cache_policy(Response(data, mimetype="image/png"), "site-icon")

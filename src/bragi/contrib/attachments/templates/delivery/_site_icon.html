@@ -1,5 +1,7 @@
-{# The id makes browsers fetch another choice at once; they keep icons for long. #}
+{# The time of the last save makes browsers fetch another choice at once. Not
+   the image's id: SQLite can give that to another image after a deletion. #}
 {% if site and site.icon_image_id -%}
-<link rel="icon" href="/favicon.ico?v={{ site.icon_image_id }}">
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v={{ site.icon_image_id }}">
+{% set version = site.updated_at.timestamp() | int -%}
+<link rel="icon" href="/favicon.ico?v={{ version }}">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v={{ version }}">
 {%- endif %}
