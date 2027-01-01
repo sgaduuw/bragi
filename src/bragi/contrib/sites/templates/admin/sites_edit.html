@@ -107,6 +107,17 @@
        helper="Optional. Fallback used wherever a post or page reads featured_image: og:image / twitter:image, landing-page cards, post-detail hero."
      ) }}
 
+  {{ image_picker_field(
+       name="icon_image_id",
+       value=form.get("icon_image_id"),
+       attachment=icon_image,
+       thumb_storage_key=icon_image_thumb_key,
+       label="Site icon",
+       picker_url=url_for("attachment_admin.picker", site_slug=site.slug),
+       site_slug=site.slug,
+       helper="Optional. Shown in browser tabs, bookmarks and on phone home screens. A square image works best."
+     ) }}
+
   <fieldset>
     <label for="home_page_id">Home page</label>
     <select name="home_page_id" id="home_page_id">

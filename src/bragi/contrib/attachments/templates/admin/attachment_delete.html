@@ -5,8 +5,8 @@
 {% if changed %}<p role="alert">The confirmation expired, the selection or usage changed, or acknowledgement is missing. Review the current details below. Nothing was deleted.</p>{% endif %}
 <p>Deleting media can break images and links, and clears featured image selections. Recovery requires the original files or a backup.</p>
 <p>Known usage covers stored content and revisions. External sites, custom plugins and other untracked references may still use these files. No known usage does not guarantee deletion is safe.</p>
-{% set field_labels = {'body_markdown': 'Body image or link', 'featured_image_id': 'Featured image / social card', 'default_featured_image_id': 'Default featured image / social card'} %}
-{% set status_labels = {'working_copy': 'Working copy', 'revision': 'Saved revision', 'site_default': 'Site default'} %}
+{% set field_labels = {'body_markdown': 'Body image or link', 'featured_image_id': 'Featured image / social card', 'default_featured_image_id': 'Default featured image / social card', 'icon_image_id': 'Site icon'} %}
+{% set status_labels = {'working_copy': 'Working copy', 'revision': 'Saved revision', 'site_default': 'Site default', 'site_setting': 'Site settings'} %}
 {% for row in rows %}
 <h2>{{ row.filename }}</h2>
 <ul>

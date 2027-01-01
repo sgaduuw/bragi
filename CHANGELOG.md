@@ -6,6 +6,9 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Site settings has a **Site icon**: pick an uploaded image and it appears in browser tabs, bookmarks and on phone home screens. bragi makes a small square version and serves it at `/favicon.ico` and `/apple-touch-icon.png`, in every theme. A redirect you made for one of those addresses stops working once the site has an icon. Includes a migration.
+
 ## [1.59.0] - 2027-01-01
 
 ### Changed

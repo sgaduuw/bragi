@@ -38,6 +38,7 @@ CACHE_POLICIES: dict[str, str] = {
     "sitemap": "public, max-age=600, s-maxage=600",
     "robots": "public, max-age=86400",
     "security": "public, max-age=86400",
+    "site-icon": "public, max-age=86400",
     "admin": "private, no-store",
     # `attachments` predates this module; the static immutable
     # policy lives in that route already. Keeping the name here

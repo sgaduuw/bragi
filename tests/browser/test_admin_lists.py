@@ -9,6 +9,7 @@ from tests.integration.conftest import file_db_engine, migrated_db_url  # noqa: 
 
 from bragi.core.models.attachment import Attachment
 from bragi.core.models.not_found import NotFound
+from bragi.core.models.site import Site
 
 admin_app = lists.admin_app
 db_engine = browser.db_engine
@@ -170,3 +171,24 @@ def test_the_site_menu_appears_when_sites_leads_into_the_only_site(client) -> No
             page.locator(".rail-foot").get_by_role("link", name="Sites", exact=True).click()
         page.get_by_role("heading", name="Continue writing").wait_for()
         assert page.locator(".rail-body").get_by_role("link", name="Pages").is_visible()
+
+
+def test_the_two_images_of_site_settings_are_chosen_apart(
+    admin_app, ids, media, db_session_factory
+) -> None:
+    for name in ("cover.png", "icon.png"):
+        media("attachments", name, content_type="image/png", width=8, height=8)
+    client = lists._as(admin_app, ids["owner"])
+    client.get(lists.ROOT + "/tags/")
+    with browser.open_page(client, lists.ROOT + "/current/edit") as page:
+        icon = page.locator("#image-picker-field--icon_image_id")
+        icon.locator(".image-picker-pick").click()
+        page.locator("dialog[open] .picker-card", has_text="icon.png").click()
+        assert icon.locator(".image-picker-filename").text_content() == "icon.png"
+        assert page.locator("#default_featured_image_id").input_value() == ""
+        icon.locator("xpath=ancestor::form").evaluate("form => form.requestSubmit()")
+        page.wait_for_load_state("networkidle")
+    with db_session_factory() as db:
+        site = db.scalars(select(Site).where(Site.slug == "blog")).one()
+        assert db.get(Attachment, site.icon_image_id).filename == "icon.png"
+        assert site.default_featured_image_id is None

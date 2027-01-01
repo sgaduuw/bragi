@@ -41,6 +41,7 @@ SITE_ADMIN_FIELDS = {
     "theme",
     "home_page_id",
     "default_featured_image_id",
+    "icon_image_id",
     "setting_feed_entry_limit",
     "setting_pinned_autoadvance_seconds",
     "setting_posts_per_page",
@@ -180,6 +181,7 @@ def _valid(ids: dict[str, int]) -> dict[str, str]:
         "theme": "serif",
         "home_page_id": str(ids["blog-page"]),
         "default_featured_image_id": str(ids["blog-image"]),
+        "icon_image_id": str(ids["blog-image"]),
         "setting_feed_entry_limit": "11",
         "setting_pinned_autoadvance_seconds": "12",
         "setting_posts_per_page": "13",
@@ -271,6 +273,7 @@ def test_a_crafted_request_cannot_change_a_locked_field(
         "theme": "serif",
         "home_page_id": ids["blog-page"],
         "default_featured_image_id": ids["blog-image"],
+        "icon_image_id": ids["blog-image"],
         "extra_settings": STORED_SETTINGS
         | {
             "show_author_bio": False,
@@ -298,7 +301,7 @@ def test_invalid_locked_values_do_not_block_a_site_admin(
 
 
 @pytest.mark.parametrize("value", ["foreign", "999999", "9" * 30, "x"])
-@pytest.mark.parametrize("field", ["home_page_id", "default_featured_image_id"])
+@pytest.mark.parametrize("field", ["home_page_id", "default_featured_image_id", "icon_image_id"])
 def test_an_id_from_another_site_looks_like_one_that_does_not_exist(
     admin_app: Flask,
     db_session_factory: sessionmaker[Session],
@@ -312,7 +315,11 @@ def test_an_id_from_another_site_looks_like_one_that_does_not_exist(
         value = str(ids["other-page" if home else "other-image"])
     resp = _client(admin_app, ids, "admin").post(URL, data=_valid(ids) | {field: value})
     assert resp.status_code == 200
-    message = "Home page not found." if home else "Default featured image not found."
+    message = {
+        "home_page_id": "Home page not found.",
+        "default_featured_image_id": "Default featured image not found.",
+        "icon_image_id": "Site icon not found.",
+    }[field]
     assert message in resp.text
     assert _row(db_session_factory) == before
 

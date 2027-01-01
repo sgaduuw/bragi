@@ -9,9 +9,8 @@
    Use via {% from "admin/_image_picker_field.html" import image_picker_field %}
    then `{{ image_picker_field(name=..., value=..., attachment=...,
    label=..., picker_url=..., site_slug=..., helper=...,
-   thumb_storage_key=...) }}`. One form-field per page expected; the
-   dialog id is derived from `name` so multiple fields could coexist
-   in principle.
+   thumb_storage_key=...) }}`. The ids are derived from `name`, so a page
+   can have several.
 
    `picker_url` is the fully-built attachments-picker URL (site_slug
    already substituted by the caller). The macro can't build it
