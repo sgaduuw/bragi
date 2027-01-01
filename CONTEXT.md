@@ -659,6 +659,12 @@ Sources of redirect rows:
   "fixing a typo in a draft" case.
 - The home page: its own address leads to `/`. The rule is written when
   a page becomes the home page and when its address changes after that.
+  A blog that stops being the home page leaves one rule per post and tag:
+  their old addresses were directly below `/`, and a prefix rule for `/`
+  would catch the whole site.
+- Pages that are offline while their address changes, if a revision says
+  they were public before. Rules made by hand, and ones that lead to other
+  content, are left alone: nobody could open the page there at that moment.
 - Manual admin entries; bulk CSV import / export.
 - Plugins via `resolve_redirect` for dynamic computed redirects
   (legacy URL patterns too numerous to enumerate as rows).
@@ -738,13 +744,15 @@ that hides a dead link to `/files/.vimrc` too, but stops most of the probes.
 
 **Why "handled" is computed, not a stored status.** Open rows can be
 soft-dismissed (a later recorded hit reopens them) or permanently ignored.
-The admin list also hides open rows covered by active exact redirects,
-using a correlated `NOT EXISTS` to preserve pagination. Prefix/regex
-redirects are not consulted. All retained statuses count toward capacity,
+The admin list also hides open rows covered by active redirects,
+using a correlated `NOT EXISTS` to preserve pagination. A prefix redirect
+only counts if it was made after the record's last visit: the ones that
+renames leave behind also match addresses that never existed, and would hide
+every new dead link below the blog. Regex redirects are not consulted. All retained statuses count toward capacity,
 and the admin shows a count and a cached capacity warning.
 
 `bragi notfound prune --site <slug>` explicitly deletes dismissed records
-or records currently covered by active exact redirects. `--dry-run` counts
+or records currently covered by active redirects. `--dry-run` counts
 candidates. The delete rechecks those predicates itself, preserving a
 concurrent Ignore during ordinary cleanup and never touching another site.
 Ignored records are retained by default. `--include-ignored --dry-run` previews

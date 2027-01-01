@@ -34,10 +34,17 @@ from bragi.api import NavItem, RedirectTarget, hookimpl
 from bragi.contrib.redirects.admin import bp as redirect_admin_bp
 from bragi.core.db import SessionLocal, write_without_waiting
 from bragi.core.models.page import Page, PageKind, PageStatus
+from bragi.core.models.page_revision import PageRevision
 from bragi.core.models.post import Post
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.models.site import Site
-from bragi.core.redirects import redirect_home_page, upsert_redirect
+from bragi.core.redirects import (
+    edit_rules_lead_to,
+    has_rule,
+    redirect_home_page,
+    redirect_posts_from_root,
+    upsert_redirect,
+)
 from bragi.core.safe_urls import safe_external_url, safe_relative_path
 from bragi.core.time import naive_utcnow
 from bragi.core.url import (
@@ -299,12 +306,18 @@ def _page_url_with_substituted_parent(session: Any, parent_id: int | None, leaf_
 
 
 def _redirect_pages_below(
-    session: Any, site: Site, item: Page, old_path: str, old_parent_id: int | None
+    session: Any,
+    site: Site,
+    item: Page,
+    old_path: str,
+    old_parent_id: int | None,
+    *,
+    online: bool,
 ) -> None:
     """A rule for every page below `item`, which visitors opened at `old_path`.
 
-    Pages they can't open now get none, nor does anything that was below a
-    draft: rules for such addresses are not ours to replace.
+    `online` is whether they could open `item` itself there. A page they
+    can't open now, or couldn't there, only gets one from `_keep_address`.
 
     One PREFIX rule at `old_path` is not enough. Rules that earlier edits
     left further down are longer and win from it, and a former index has a
@@ -313,17 +326,23 @@ def _redirect_pages_below(
     session.flush()  # callers may not have, and this reads the table
     served = served_page_ids(session, site)
     # Not `served`: that has a home page below a draft, whose children are offline.
-    parents = old_path.strip("/").split("/")[:-1]
+    *parents, leaf = old_path.strip("/").split("/")
     if parents:
         parent = published_page_at(session, site.id, parents)
-        if parent is None or parent.id != old_parent_id:
-            return
-    below = [(item, old_path)]
-    for page, path in below:
-        if page.id not in served:
+        online = online and parent is not None and parent.id == old_parent_id
+    # Of two pages with one address, the other one may have answered.
+    online = online and published_page_at(session, site.id, [*parents, leaf]) is None
+    below = [(item, old_path, online)]
+    offline: list[tuple[Page, str]] = []
+    done: set[int] = set()
+    for page, path, online in below:
+        if page.id in done:  # the parents form a loop
             continue
-        served.remove(page.id)  # once each, also if the parents form a loop
-        if page is not item:
+        done.add(page.id)
+        online = online and page.id in served
+        if not online:
+            offline.append((page, path))
+        elif page is not item:
             new_path = page_url_for(page, db=session)
             # Edits may have left a rule that leads away from here. It would
             # win again when the page moves on without a rule of its own.
@@ -347,7 +366,42 @@ def _redirect_pages_below(
                 ),
             )
         children = session.scalars(select(Page).where(Page.parent_id == page.id))
-        below += [(child, f"{path}{child.slug}/") for child in children]
+        below += [(child, f"{path}{child.slug}/", online) for child in children]
+    if offline:
+        # After the others, whose rules tell where an old address leads now.
+        pages = session.scalars(select(Page).where(Page.site_id == site.id)).all()
+        addresses = {page.id: page_url_for(page, db=session) for page in pages}
+        for page, path in offline:
+            _keep_address(session, site, page, path, addresses)
+
+
+def _keep_address(
+    session: Any, site: Site, page: Page, old_path: str, addresses: dict[int, str]
+) -> None:
+    """A rule from `old_path` for a page visitors can't open now, but could before.
+
+    Without one the address is lost once the page is online again. It doesn't
+    replace a rule made by hand, or one that leads to other content.
+    """
+    new_path = addresses[page.id]
+    if old_path == new_path or has_rule(session, site.id, old_path, by_hand=True):
+        return
+    others = {url for page_id, url in addresses.items() if page_id != page.id} | {"/"}
+    if edit_rules_lead_to(session, site.id, old_path) & (others | {new_path}):
+        return
+    was_public = page.status == PageStatus.PUBLISHED or session.scalar(
+        select(PageRevision.id)
+        .where(PageRevision.page_id == page.id, PageRevision.status == PageStatus.PUBLISHED)
+        .limit(1)
+    )
+    if was_public:
+        _upsert_redirect(
+            session,
+            site_id=site.id,
+            source_path=old_path,
+            target=new_path,
+            match_type=MatchType.PREFIX if page.kind == PageKind.POST_INDEX else MatchType.EXACT,
+        )
 
 
 def _redirect_home_page(session: Any, site: Site, item: Page) -> None:
@@ -453,12 +507,13 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
         return
 
     if isinstance(item, Page):
+        was_published = (before or {}).get("status") == PageStatus.PUBLISHED
         if parent_changed:
             # A move changes the page's URL and every descendant's
             # URL. One PREFIX rule from the old subtree path to the
             # new one carries them all (same shape as the
             # POST_INDEX demotion case below). Only published pages
-            # had a live URL worth preserving; drafts get nothing.
+            # had a live URL; for others, see `_keep_address`.
             # The move is the authoritative redirect for this edit,
             # so we never also run the slug-only branch (its
             # old-path math walks the CURRENT, already-moved parent
@@ -469,11 +524,11 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
             # move PREFIX already carries this page's own subtree to
             # its new location, and that double-action in one save is
             # rare; the move redirect takes precedence here.
-            if (before or {}).get("status") == PageStatus.PUBLISHED:
-                old_leaf = str((before or {}).get("slug") or item.slug)
-                old_path = _page_url_with_substituted_parent(session, old_parent_id, old_leaf)
-                new_path = page_url_for(item, db=session)
-                if old_path != new_path:
+            old_leaf = str((before or {}).get("slug") or item.slug)
+            old_path = _page_url_with_substituted_parent(session, old_parent_id, old_leaf)
+            new_path = page_url_for(item, db=session)
+            if old_path != new_path:
+                if was_published:
                     _upsert_redirect(
                         session,
                         site_id=site_id,
@@ -483,7 +538,9 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
                         source=RedirectSource.PARENT_MOVE,
                         posts_move=old_kind == PageKind.POST_INDEX,
                     )
-                    _redirect_pages_below(session, site, item, old_path, old_parent_id)
+                _redirect_pages_below(
+                    session, site, item, old_path, old_parent_id, online=was_published
+                )
             _redirect_home_page(session, site, item)
             return
         if slug_changed:
@@ -504,9 +561,13 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
                     match_type=match_type,
                     posts_move=old_kind == PageKind.POST_INDEX,
                 )
-                if (before or {}).get("status") == PageStatus.PUBLISHED:
-                    _redirect_pages_below(session, site, item, old_path, item.parent_id)
+                _redirect_pages_below(
+                    session, site, item, old_path, item.parent_id, online=was_published
+                )
                 _redirect_home_page(session, site, item)
+        if kind_changed and new_kind == PageKind.POST_INDEX and site.home_page_id == item.id:
+            # The former blog leads here, and its posts are at `/` now.
+            redirect_home_page(session, item, posts_move=False)
         if kind_changed and old_kind == PageKind.POST_INDEX and new_kind != PageKind.POST_INDEX:
             # Demotion: the page's subtree no longer hosts
             # posts/tags. Insert a PREFIX redirect to the
@@ -534,3 +595,5 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
                         source=RedirectSource.KIND_CHANGE,
                         posts_move=site.home_page_id != item.id,
                     )
+                if site.home_page_id == item.id:
+                    redirect_posts_from_root(session, site)

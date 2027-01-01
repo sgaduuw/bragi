@@ -213,7 +213,7 @@ def test_revalidating_a_cached_page_still_finds_the_live_address(blog: Blog) -> 
     assert (resp.status_code, resp.location) == (301, "/docs/")
 
 
-def _make_home(factory: sessionmaker[Session], page_id: int) -> None:
+def _make_home(factory: sessionmaker[Session], page_id: int | None) -> None:
     with factory() as db:
         site = db.scalars(select(Site)).one()
         before, site.home_page_id = site.home_page_id, page_id
@@ -883,3 +883,153 @@ def test_restored_draft_blog_takes_posts_along(
     resp = blog.client.post(f"{path}/revisions/{revision_id}/restore", data={"_csrf_token": token})
     assert resp.status_code == 302
     assert blog.lands_on("/blog/hello/") == "/journal/hello/"
+
+
+def _set_post(factory: sessionmaker[Session], post_id: int, **values: object) -> None:
+    with factory() as db:
+        db.execute(update(Post).where(Post.id == post_id).values(**values))
+        db.commit()
+
+
+@pytest.mark.parametrize("status", ["draft", "scheduled"])
+def test_blog_renamed_while_a_post_is_offline(
+    blog: Blog, db_session_factory: sessionmaker[Session], status: str
+) -> None:
+    for slug in ("new", "hello"):
+        blog.slug("post", slug)
+    _set_post(db_session_factory, blog.ids["post"], status=status)
+    blog.slug("blog", "journal")
+    _set_post(db_session_factory, blog.ids["post"], status="published")
+    for path in ("/blog/hello/", "/blog/new/"):
+        assert blog.lands_on(path) == "/journal/hello/"
+
+
+@pytest.mark.parametrize("change", ["rename", "move", "rename parent", "move parent"])
+@pytest.mark.parametrize("same_save", [False, True])
+def test_page_that_is_offline_while_its_address_changes(
+    blog: Blog, change: str, same_save: bool
+) -> None:
+    name = "about" if "parent" in change else "child"
+    edit = {"slug": "new"} if "rename" in change else {"parent_id": str(blog.ids["docs"])}
+    if same_save:
+        blog._save(name, status="draft", **edit)
+        offline = name
+    else:
+        blog._save("child", status="draft")
+        blog._save(name, **edit)
+        offline = "child"
+    blog._save(offline, status="published")
+    new = {
+        "rename": "/about/new/",
+        "move": "/docs/child/",
+        "rename parent": "/new/child/",
+        "move parent": "/docs/about/child/",
+    }[change]
+    assert blog.lands_on("/about/child/") == new
+
+
+@pytest.mark.parametrize("edit", [{"slug": "new"}, {"parent_id": "docs"}])
+def test_pages_below_a_draft_whose_address_changes(blog: Blog, edit: dict[str, str]) -> None:
+    blog._save("about", status="draft")
+    if "parent_id" in edit:
+        blog.move("about", "docs")
+    else:
+        blog.slug("about", "new")
+    blog._save("about", status="published")
+    new = "/new/" if "slug" in edit else "/docs/about/"
+    assert blog.lands_on("/about/") == new
+    assert blog.lands_on("/about/child/") == f"{new}child/"
+
+
+def test_page_renamed_and_back_then_moved_along_as_a_draft(blog: Blog) -> None:
+    for slug in ("new", "about"):
+        blog.slug("about", slug)
+    blog._save("child", status="draft")
+    blog.slug("about", "last")
+    blog._save("child", status="published")
+    for path in ("/about/child/", "/new/child/"):
+        assert blog.lands_on(path) == "/last/child/"
+
+
+def test_page_that_was_never_public_gets_no_rule_when_it_moves_along(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    with db_session_factory() as db:
+        about = db.get(Page, blog.ids["about"])
+        assert about is not None
+        db.add(
+            Page(
+                site_id=about.site_id,
+                author_id=about.author_id,
+                slug="secret",
+                title="Draft",
+                parent_id=about.id,
+                status="draft",
+            )
+        )
+        db.commit()
+    blog.slug("about", "new")
+    assert blog.delivery.get("/about/secret/", base_url=HOST).status_code == 404
+
+
+@pytest.mark.parametrize("match_type", ["exact", "prefix"])
+def test_renaming_a_page_hidden_by_another_leaves_rules_by_hand_alone(
+    blog: Blog, db_session_factory: sessionmaker[Session], match_type: str
+) -> None:
+    with db_session_factory() as db:
+        blog.ids["hidden"] = _page(db, "docs")
+        blog.ids["below"] = _page(db, "below", blog.ids["hidden"])
+        db.commit()
+    _add_rules(db_session_factory, ("/docs/below/", "/x/", match_type))
+    assert blog.lands_on("/docs/below/") == "/x/"
+    blog.slug("hidden", "new")
+    assert blog.lands_on("/docs/below/") == "/x/"
+
+
+@pytest.mark.parametrize("change", ["other home page", "no home page", "other index"])
+def test_posts_of_a_blog_that_stops_being_the_home_page(
+    blog: Blog, db_session_factory: sessionmaker[Session], change: str
+) -> None:
+    _make_home(db_session_factory, blog.ids["blog"])
+    for slug in ("new", "hello"):
+        blog.slug("post", slug)
+    _tag(blog, db_session_factory, "red", "blue", "red")
+    _add_rules(db_session_factory, ("/mine/", "/x/", "exact"))
+    new = "/blog/"
+    if change == "other index":
+        blog.make_index("x")
+        new = "/x/"
+    else:
+        _make_home(db_session_factory, blog.ids["docs"] if change == "other home page" else None)
+    for path in ("/hello/", "/new/"):
+        assert blog.lands_on(path) == f"{new}hello/"
+    for path in ("/tag/red/", "/tag/blue/"):
+        assert blog.lands_on(path) == f"{new}tag/red/"
+    assert blog.lands_on("/tag/red/feed.xml") == f"{new}tag/red/feed.xml"
+    assert blog.lands_on("/mine/") == "/x/"
+    assert blog.delivery.get("/nothing/", base_url=HOST).status_code == 404
+
+
+def test_blog_that_is_the_home_page_again(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    for name in ("blog", "docs", "blog"):
+        _make_home(db_session_factory, blog.ids[name])
+    assert blog.delivery.get("/hello/", base_url=HOST).status_code == 200
+    assert blog.lands_on("/blog/hello/") == "/hello/"
+
+
+def test_rule_by_hand_at_the_address_of_a_post_of_the_home_page(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _make_home(db_session_factory, blog.ids["blog"])
+    _add_rules(db_session_factory, ("/hello/", "/x/", "exact"))
+    _make_home(db_session_factory, blog.ids["docs"])
+    assert blog.lands_on("/hello/") == "/x/"
+
+
+def test_home_page_becomes_the_blog(blog: Blog, db_session_factory: sessionmaker[Session]) -> None:
+    _make_home(db_session_factory, blog.ids["docs"])
+    blog.make_index("docs")
+    for path in ("/blog/hello/", "/docs/hello/"):
+        assert blog.lands_on(path) == "/hello/"

@@ -8,7 +8,7 @@ import click
 from flask.cli import with_appcontext
 from sqlalchemy import and_, delete, func, or_, select
 
-from bragi.contrib.notfound.queries import covered_by_exact_redirect
+from bragi.contrib.notfound.queries import covered_by_redirect
 from bragi.core.db import SessionLocal
 from bragi.core.models.not_found import NotFound, NotFoundStatus
 from bragi.core.models.site import Site
@@ -33,7 +33,7 @@ def notfound_group() -> None:
 )
 @with_appcontext
 def prune(site_slug: str, dry_run: bool, include_ignored: bool, yes: bool) -> None:
-    """Remove dismissed or active exact-redirect-covered records.
+    """Remove dismissed records and those an active redirect covers.
 
     Ignored records are kept unless explicitly included and confirmed.
     Unresolved open records are kept. `prune-old` does the same for all sites
@@ -57,7 +57,7 @@ def prune(site_slug: str, dry_run: bool, include_ignored: bool, yes: bool) -> No
                 NotFound.status.in_(statuses),
                 and_(
                     NotFound.status != NotFoundStatus.IGNORED,
-                    covered_by_exact_redirect(),
+                    covered_by_redirect(),
                 ),
             ),
         )
@@ -77,7 +77,7 @@ def prune(site_slug: str, dry_run: bool, include_ignored: bool, yes: bool) -> No
 def prune_old() -> None:
     """Remove handled records of all sites that were last seen 30 days ago.
 
-    Handled is dismissed, or covered by an active exact redirect. They count
+    Handled is dismissed, or covered by an active redirect. They count
     toward the capacity, and a full site records no new paths. Open and
     ignored records are kept.
     """
@@ -89,7 +89,7 @@ def prune_old() -> None:
                     NotFound.last_seen < naive_utcnow() - timedelta(days=30),
                     or_(
                         NotFound.status == NotFoundStatus.DISMISSED,
-                        and_(NotFound.status == NotFoundStatus.OPEN, covered_by_exact_redirect()),
+                        and_(NotFound.status == NotFoundStatus.OPEN, covered_by_redirect()),
                     ),
                 )
             )
