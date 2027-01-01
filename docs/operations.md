@@ -23,7 +23,8 @@ A `bragi-tasks` sidecar owns `bragi db upgrade` on start
 enters a sleeper loop that dispatches periodic CMS commands:
 `scheduled-publish` (publishes due scheduled posts), `embeds rerender-pending`,
 `webmentions send-pending`,
-`activitypub send-pending`, `db analyze` (daily), and `db vacuum`
+`activitypub send-pending`, `indexnow send-pending`, `media process-renditions`,
+`notfound prune-old` (at the start and daily), `db analyze` (daily), and `db vacuum`
 (weekly). The admin and delivery services gate their start on
 the sidecar's healthcheck, which checks for `/data/.migrated`.
 That marker persists across deployments, so it does not prove that an
@@ -177,8 +178,10 @@ per window, at most two warnings for these reasons. Recorded hit counts and
 timestamps are therefore incomplete. The capacity probe walks the site index up
 to the configured row cap, so measure its cost before substantially raising the cap.
 
-To reclaim capacity, dismiss unwanted records or create redirects, then
-preview and run explicit cleanup:
+The task runner deletes handled records when it starts and once a day after that: those dismissed or covered
+by an active exact redirect, including Gone (410), and last seen more than
+30 days ago. Open and ignored records stay. To reclaim capacity sooner, dismiss
+unwanted records or create redirects, then preview and run the cleanup of a site:
 
 ```sh
 bragi notfound prune --site blog --dry-run
@@ -188,7 +191,7 @@ bragi notfound prune --site blog
 For Compose, prefix the commands with `docker compose exec admin`.
 Cleanup removes dismissed records and records covered by active exact
 redirects, including Gone (410). It preserves ignored records and unresolved
-open records. It never runs automatically. Pruning loses the removed records'
+open records, and doesn't wait 30 days. Pruning loses the removed records'
 hit history; a later eligible 404 can create a new record.
 
 If ignored records fill the store, explicitly include them in cleanup:
@@ -205,7 +208,8 @@ ignored records and does not require `--yes`. No existing ignored status is chan
 automatically during an upgrade.
 
 The scanner blocklist remains configurable through `BRAGI_NOTFOUND_BLOCKLIST`
-(JSON globs). `.well-known/*` is allowed by default, but an operator can add it
+(JSON globs). Your list replaces the default one, see
+[the settings](../src/bragi/settings.py). `.well-known/*` is allowed by default, but an operator can add it
 to the blocklist. Referrers and path shapes do not bypass the recording limits.
 
 ## Container runtime
@@ -328,8 +332,8 @@ visitor doesn't wait.
 Task-runner cadences (all in seconds, set on the `bragi-tasks`
 service) default to `SCHEDULED_PUBLISH_EVERY=60`,
 `EMBEDS_RERENDER_EVERY=600`, `WEBMENTIONS_SEND_EVERY=300`,
-`ACTIVITYPUB_SEND_EVERY=60`, `ANALYZE_EVERY=86400`,
-`VACUUM_EVERY=604800`. Override in `compose.yml` if a different
+`ACTIVITYPUB_SEND_EVERY=60`, `NOTFOUND_PRUNE_EVERY=86400`,
+`ANALYZE_EVERY=86400`, `VACUUM_EVERY=604800`. Override in `compose.yml` if a different
 rhythm suits your workload. The webmentions / ActivityPub
 cadences only do work when there are queued rows; a site that
 hasn't enabled either plugin pays nothing per tick.

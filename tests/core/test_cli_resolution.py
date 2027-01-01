@@ -28,11 +28,16 @@ and invokable as `flask --app bragi.apps.admin:create_admin_app
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 from flask.cli import ScriptInfo
 from sqlalchemy.orm import Session, sessionmaker
+
+from bragi.cli import bragi
 
 
 @pytest.fixture(autouse=True)
@@ -62,6 +67,16 @@ def test_explicit_factory_form_resolves_and_exposes_plugin_commands() -> None:
         "The `scheduled-publish` command must be reachable from the "
         "admin Flask CLI; the scheduler depends on it for every tick."
     )
+
+
+def test_every_scheduler_command_exists() -> None:
+    """A typo or a renamed command would fail on every tick, in a log nobody reads."""
+    script = Path(__file__).parents[2] / "docker" / "scheduler.sh"
+    calls = re.findall(r'^ +run "[\w-]+" +bragi (.+)$', script.read_text(), re.MULTILINE)
+    assert "notfound prune-old" in calls
+    for call in calls:
+        result = CliRunner().invoke(bragi, [*call.split(), "--help"])
+        assert result.exit_code == 0, (call, result.output)
 
 
 def test_bare_module_form_fails_loudly() -> None:

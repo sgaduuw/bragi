@@ -7,11 +7,11 @@ from bragi.core.models.not_found import NotFound, NotFoundStatus
 from bragi.core.models.redirect import MatchType, Redirect
 
 
-def covered_by_exact_redirect(site_id: int) -> Exists:
+def covered_by_exact_redirect() -> Exists:
     return (
         select(Redirect.id)
         .where(
-            Redirect.site_id == site_id,
+            Redirect.site_id == NotFound.site_id,
             Redirect.source_path == NotFound.path,
             Redirect.match_type == MatchType.EXACT,
             Redirect.active.is_(True),
@@ -30,5 +30,5 @@ def needs_triage(site_id: int) -> ColumnElement[bool]:
     return and_(
         NotFound.site_id == site_id,
         NotFound.status == NotFoundStatus.OPEN,
-        ~covered_by_exact_redirect(site_id),
+        ~covered_by_exact_redirect(),
     )

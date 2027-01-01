@@ -710,7 +710,7 @@ upsert. New paths are admitted only below `notfound_max_rows` (default
 cross-worker admission races. The indexed capacity probe stops at the
 configured limit, even when pre-existing data exceeds it. Its indexed OFFSET
 walk is linear in the configured cap; measure before large increases. Existing
-paths can update at capacity; no data is evicted automatically.
+paths can update at capacity; no open record is evicted automatically.
 
 A thread-safe in-memory budget admits at most
 `notfound_records_per_minute` attempts (default 60) per site per delivery
@@ -731,7 +731,10 @@ timestamps represent recorded hits, not a complete access log.
 environment override) suppresses known scanner noise. It is not an
 availability boundary: novel paths are subject to the same row and rate
 limits. `.well-known/*` is absent from the default list so security.txt
-and webfinger misses remain visible, but operators can block it.
+and webfinger misses remain visible, but operators can block it. A glob that
+could match a slug or a former download (`*.sql`, `*.json`, `/info`) hides a
+real dead link, so such files are listed by name. The exception is hidden files (`*/.[!w]*`):
+that hides a dead link to `/files/.vimrc` too, but stops most of the probes.
 
 **Why "handled" is computed, not a stored status.** Open rows can be
 soft-dismissed (a later recorded hit reopens them) or permanently ignored.
@@ -747,7 +750,14 @@ concurrent Ignore during ordinary cleanup and never touching another site.
 Ignored records are retained by default. `--include-ignored --dry-run` previews
 optional removal, and `--include-ignored --yes` confirms losing their suppression
 and history so the store can recover from capacity occupied by ignores. Those
-paths can be recorded again. There is no automatic retention or eviction policy.
+paths can be recorded again.
+
+The task runner calls `bragi notfound prune-old` at its start and daily: the ordinary cleanup for
+all sites, for records last seen more than 30 days ago. Up to 1.58.0 nothing ran
+by itself, and two production sites sat at 2.5 times the cap with mostly dismissed
+records, so new dead links went unnoticed for months. Age is `last_seen`, not
+the moment of dismissal, which isn't stored. Open and ignored records are never
+deleted automatically: they hold work or a decision.
 See [operations](docs/operations.md#404-recording-limits-and-cleanup).
 
 **Why suggestions are leaf-slug matches only.** Per detected 404,

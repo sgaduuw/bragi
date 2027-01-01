@@ -412,6 +412,58 @@ def test_prune_only_dismissed_or_exact_redirect_covered_and_preserves_ignored(
         assert {(r.site_id, r.path) for r in _rows(patched_file_session_locals)} == expected
 
 
+def test_prune_old_removes_handled_records_of_all_sites_after_30_days(
+    patched_file_session_locals: sessionmaker[Session],
+) -> None:
+    from datetime import timedelta
+
+    from click.testing import CliRunner
+
+    from bragi.cli import bragi
+    from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
+    from bragi.core.time import naive_utcnow
+
+    _seed(patched_file_session_locals)
+    with patched_file_session_locals() as db:
+        a = db.scalar(select(Site.id).where(Site.hostname == HOST_A))
+        b = db.scalar(select(Site.id).where(Site.hostname == HOST_B))
+        for site_id, path, status, days in (
+            (a, "/dismissed/", "dismissed", 31),
+            (b, "/dismissed/", "dismissed", 31),
+            (a, "/covered/", "open", 31),
+            (b, "/covered/", "open", 31),  # the redirect is on the other site
+            (a, "/dismissed-lately/", "dismissed", 29),
+            (a, "/covered-lately/", "open", 29),
+            (a, "/open/", "open", 400),
+            (a, "/ignored/", "ignored", 400),
+            (a, "/covered-ignored/", "ignored", 400),
+        ):
+            seen = naive_utcnow() - timedelta(days=days)
+            db.add(
+                NotFound(site_id=site_id, path=path, status=status, first_seen=seen, last_seen=seen)
+            )
+        for path in ("/covered/", "/covered-lately/", "/covered-ignored/"):
+            db.add(
+                Redirect(
+                    site_id=a,
+                    source_path=path,
+                    target="/new/",
+                    match_type=MatchType.EXACT,
+                    source=RedirectSource.MANUAL,
+                )
+            )
+        db.commit()
+    before = {(r.site_id, r.path) for r in _rows(patched_file_session_locals)}
+    result = CliRunner().invoke(bragi, ["notfound", "prune-old"])
+    assert result.exit_code == 0, result.output
+    assert "Pruned 3 records." in result.output.splitlines()
+    assert {(r.site_id, r.path) for r in _rows(patched_file_session_locals)} == before - {
+        (a, "/dismissed/"),
+        (b, "/dismissed/"),
+        (a, "/covered/"),
+    }
+
+
 def test_threads_share_one_recording_budget(
     delivery_app_file_db: Flask,
     file_db_session_factory: sessionmaker[Session],
