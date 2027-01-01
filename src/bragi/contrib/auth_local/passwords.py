@@ -50,9 +50,3 @@ def verify_password(stored_hash: str, plain: str) -> bool:
         return _hasher.verify(stored_hash, plain)
     except VerifyMismatchError:
         return False
-
-
-def needs_rehash(stored_hash: str) -> bool:
-    """True if the stored hash uses outdated parameters and
-    should be re-hashed at the next successful verify."""
-    return _hasher.check_needs_rehash(stored_hash)

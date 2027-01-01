@@ -27,12 +27,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from bragi.apps.delivery import create_delivery_app
 from bragi.contrib.webmentions.parse import (
-    classify_mention,
-    extract_hcard,
     extract_links,
     find_endpoint,
     is_external,
-    source_links_to_target,
+    parse_html,
 )
 from bragi.contrib.webmentions.plugin import _queue_outbox_for_post
 from bragi.contrib.webmentions.sender import send_pending
@@ -128,17 +126,16 @@ def test_discovery_link_falls_back_to_request_origin_without_site() -> None:
 
 def test_source_links_to_target_matches_after_redirect() -> None:
     html = '<a href="https://blog.example/post/x/">link</a>'
-    assert source_links_to_target(html, "https://other.example/", "https://blog.example/post/x/")
-    assert not source_links_to_target(
-        html, "https://other.example/", "https://blog.example/post/y/"
-    )
+    parsed = parse_html(html, "https://other.example/")
+    assert parsed.links_to_target("https://blog.example/post/x/")
+    assert not parsed.links_to_target("https://blog.example/post/y/")
 
 
 def test_extract_hcard_picks_name_url_photo() -> None:
     html = (
         '<a class="h-card" href="https://author.example">Ada</a><img class="u-photo" src="/me.jpg">'
     )
-    name, url, photo = extract_hcard(html, "https://author.example/")
+    name, url, photo = parse_html(html, "https://author.example/").hcard
     assert name == "Ada"
     assert url == "https://author.example"
     assert photo == "https://author.example/me.jpg"
@@ -155,7 +152,7 @@ def test_extract_hcard_drops_javascript_url() -> None:
         '<a class="h-card" href="javascript:alert(1)">Friendly</a>'
         '<img class="u-photo" src="javascript:void(0)">'
     )
-    name, url, photo = extract_hcard(html, "https://victim.example/")
+    name, url, photo = parse_html(html, "https://victim.example/").hcard
     assert name == "Friendly"
     assert url is None
     assert photo is None
@@ -164,14 +161,14 @@ def test_extract_hcard_drops_javascript_url() -> None:
 def test_extract_hcard_drops_data_url() -> None:
     """Same gate covers `data:`, `file:`, `gopher:`, etc."""
     html = '<a class="h-card" href="data:text/html,xyz">x</a>'
-    _name, url, _photo = extract_hcard(html, "https://victim.example/")
+    _name, url, _photo = parse_html(html, "https://victim.example/").hcard
     assert url is None
 
 
 def test_classify_mention_picks_specific_class() -> None:
-    assert classify_mention('<a class="u-in-reply-to" href="x">') == "in-reply-to"
-    assert classify_mention('<a class="u-like-of" href="x">') == "like-of"
-    assert classify_mention('<a class="random" href="x">') == "mention"
+    assert parse_html('<a class="u-in-reply-to" href="x">').mention_type == "in-reply-to"
+    assert parse_html('<a class="u-like-of" href="x">').mention_type == "like-of"
+    assert parse_html('<a class="random" href="x">').mention_type == "mention"
 
 
 # --------------------------- outbox queueing ---------------------------
@@ -952,7 +949,7 @@ def test_webmention_malformed_html_finishes_within_deadline(shape):
     # Processor time from here on: neither the imports nor a busy machine count.
     code = """
 import resource, sys, time
-from bragi.contrib.webmentions.parse import extract_links, extract_hcard
+from bragi.contrib.webmentions.parse import extract_links, parse_html
 from bragi.contrib.webmentions.receiver import _content_snippet
 limit = int(time.process_time()) + 5
 resource.setrlimit(resource.RLIMIT_CPU, (limit, limit))
@@ -962,9 +959,9 @@ shape = sys.argv[1]
 if shape == "links":
     assert extract_links(target + "<a " * 80000, "https://source.example/")[0] == "https://blog.example.com/posts/hello/"
 elif shape == "hcard":
-    extract_hcard(target + '<a ' + 'class="h-card" ' * 30000, "https://source.example/")
+    parse_html(target + '<a ' + 'class="h-card" ' * 30000, "https://source.example/").hcard
 elif shape == "photo":
-    assert extract_hcard(target + card + "<img " * 40000, "https://source.example/")[0] == "Ada"
+    assert parse_html(target + card + "<img " * 40000, "https://source.example/").hcard[0] == "Ada"
 else:
     assert _content_snippet(target + "<" * 250000)
 """
@@ -985,7 +982,7 @@ def test_link_verification_ignores_comments_and_raw_text():
         f"<script>const fake = '<a href=\"{target}\">script</a>';</script>"
         f'<style>/* <a href="{target}">style</a> */</style>'
     )
-    assert not source_links_to_target(html, "https://source.example/", target)
+    assert not parse_html(html, "https://source.example/").links_to_target(target)
 
 
 def test_parser_accepts_attribute_order_entities_and_unquoted_urls():
@@ -994,7 +991,7 @@ def test_parser_accepts_attribute_order_entities_and_unquoted_urls():
         "<img src=/photo.png class=u-photo>"
         '<link href=/wm rel="alternate webmention">'
     )
-    assert extract_hcard(html, "https://source.example/") == (
+    assert parse_html(html, "https://source.example/").hcard == (
         "Ada & Eve",
         "https://source.example/ada",
         "https://source.example/photo.png",

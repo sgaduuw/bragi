@@ -9,6 +9,9 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 - Site settings has a **Site icon**: pick an uploaded image and it appears in browser tabs, bookmarks and on phone home screens. bragi makes a small square version and serves it at `/favicon.ico` and `/apple-touch-icon.png`, in every theme. A redirect you made for one of those addresses stops working once the site has an icon. Includes a migration.
 
+### Fixed
+- The first request for a site's ActivityPub profile (`/actor`) no longer waits 10 seconds and ends in a 500 while the database is locked. It gets a 503 at once, and the next one works. Two first requests at the same moment no longer give one of them a 500.
+
 ## [1.59.0] - 2027-01-01
 
 ### Changed

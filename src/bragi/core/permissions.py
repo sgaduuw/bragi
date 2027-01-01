@@ -12,10 +12,6 @@ explicit role grant."
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from functools import wraps
-from typing import Any, ParamSpec, TypeVar
-
 from flask import abort
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -33,10 +29,6 @@ ROLE_RANKS: dict[str, int] = {
     "editor": 2,
     "admin": 3,
 }
-
-
-P = ParamSpec("P")
-R = TypeVar("R")
 
 
 def _user_rank_for_site(user_id: int, site_id: int) -> int:
@@ -203,26 +195,3 @@ def require_role(min_role: str, site_id: int) -> None:
     """
     if not has_role(min_role, site_id):
         abort(403)
-
-
-def role_required(
-    min_role: str, *, site_id_arg: str = "site_id"
-) -> Callable[[Callable[P, R]], Callable[P, R]]:
-    """Decorator form: enforce `min_role` against a view kwarg.
-
-    The site_id is read from the decorated function's kwargs by
-    `site_id_arg` name (Flask binds URL converters as kwargs).
-    """
-
-    def decorator(view: Callable[P, R]) -> Callable[P, R]:
-        @wraps(view)
-        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-            site_id_val: Any = kwargs.get(site_id_arg)
-            if not isinstance(site_id_val, int):
-                abort(400)
-            require_role(min_role, site_id_val)
-            return view(*args, **kwargs)
-
-        return wrapper
-
-    return decorator

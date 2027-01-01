@@ -16,13 +16,14 @@ import time
 from flask import Blueprint, abort, g, jsonify, request
 from flask.typing import ResponseReturnValue
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
 from bragi.contrib.activitypub.activities import (
     actor_document,
     actor_url,
     webfinger_document,
 )
-from bragi.contrib.activitypub.keys import get_or_create_keypair
+from bragi.contrib.activitypub.keys import ensure_keypair
 from bragi.contrib.activitypub.signature import _ReplayCache, verify_post
 from bragi.core.db import SessionLocal
 from bragi.core.http import SafeHTTPError, is_public_url, safe_get
@@ -102,12 +103,17 @@ def actor() -> ResponseReturnValue:
     """Return the site's actor JSON-LD document.
 
     Generates the keypair on first hit so a fresh install starts
-    federating without an operator running keygen manually.
+    federating without an operator running keygen manually. While the
+    database is locked that can't be stored, so the caller gets a 503.
     """
     site = _site_or_404()
+    try:
+        ensure_keypair(site)
+    except OperationalError:
+        LOG.exception("Failed to store the ActivityPub key of site %s", site.slug)
+        abort(503)
     with SessionLocal() as db:
-        keypair = get_or_create_keypair(db, site)
-        db.commit()
+        keypair = db.get_one(SiteKeypair, site.id)
         public_pem = keypair.public_key_pem
         key_id = keypair.key_id
         # Feed the actor's summary + icon from the site owner's account
