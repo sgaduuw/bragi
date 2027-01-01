@@ -92,6 +92,11 @@ class _MentionHTML(HTMLParser):
 
     @property
     def hcard(self) -> tuple[str | None, str | None, str | None]:
+        """The first anchor h-card's name, safe author URL and safe photo.
+
+        Both addresses passed the HTTP(S) scheme and control-character checks,
+        because template escaping alone cannot make a javascript URL safe.
+        """
         if self._card is None:
             return None, None, None
         return self._card[0], self._card[1], self._photo
@@ -185,25 +190,5 @@ def find_endpoint(
     return parse_html(html, base_url).endpoint
 
 
-def source_links_to_target(html: str, source_url: str, target_url: str) -> bool:
-    """Verify an anchor links to the target, ignoring URL fragments."""
-    return parse_html(html, source_url).links_to_target(target_url)
-
-
 def _strip_fragment(url: str) -> str:
     return url.split("#", 1)[0]
-
-
-def extract_hcard(html: str, base_url: str) -> tuple[str | None, str | None, str | None]:
-    """Return the first anchor h-card's name, safe author URL and safe photo.
-
-    Author URLs and photos still pass the HTTP(S) scheme and control-character
-    checks before storage, because template escaping alone cannot make a
-    javascript URL safe.
-    """
-    return parse_html(html, base_url).hcard
-
-
-def classify_mention(html: str) -> str:
-    """Pick the first recognized mention class, or the generic mention type."""
-    return parse_html(html).mention_type

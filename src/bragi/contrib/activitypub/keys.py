@@ -7,16 +7,19 @@ through every module.
 - `generate_keypair()`: a fresh 2048-bit RSA pair.
 - `get_or_create_keypair(db, site)`: idempotent fetch /
   generate for one site.
+- `ensure_keypair(site)`: the same for a visit to the public site.
 """
 
 from __future__ import annotations
 
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from bragi.core.db import SessionLocal, write_without_waiting
 from bragi.core.models.activitypub import SiteKeypair
 from bragi.core.models.site import Site
 
@@ -63,17 +66,34 @@ def get_or_create_keypair(db: Session, site: Site) -> SiteKeypair:
     existing = db.get(SiteKeypair, site.id)
     if existing is not None:
         return existing
-    pair = generate_keypair()
-    actor_url = _actor_url_for(site)
-    row = SiteKeypair(
-        site_id=site.id,
-        private_key_pem=pair.private_pem,
-        public_key_pem=pair.public_pem,
-        key_id=f"{actor_url}#main-key",
-    )
+    row = SiteKeypair(**_new_row(site))
     db.add(row)
     db.flush()
     return row
+
+
+def ensure_keypair(site: Site) -> None:
+    """Generate `site`'s keypair if missing, without making a visitor wait.
+
+    Raises after 50 ms when the database is locked. Of two first visits at
+    once, the first one's key stays.
+    """
+    with SessionLocal() as db:
+        if db.get(SiteKeypair, site.id) is not None:
+            return
+    write_without_waiting(
+        sqlite_insert(SiteKeypair).values(**_new_row(site)).on_conflict_do_nothing()
+    )
+
+
+def _new_row(site: Site) -> dict[str, Any]:
+    pair = generate_keypair()
+    return {
+        "site_id": site.id,
+        "private_key_pem": pair.private_pem,
+        "public_key_pem": pair.public_pem,
+        "key_id": f"{_actor_url_for(site)}#main-key",
+    }
 
 
 def _actor_url_for(site: Site) -> str:
