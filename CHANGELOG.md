@@ -11,6 +11,11 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - The first request for a site's ActivityPub profile (`/actor`) no longer waits 10 seconds and ends in a 500 while the database is locked. It gets a 503 at once, and the next one works. Two first requests at the same moment no longer give one of them a 500.
+- Posts and tags keep their old addresses when the blog stops being the home page. `/hello/` gave a 404 instead of leading to `/blog/hello/`. Each post and tag gets its own redirect. If you changed this before this version, choose the blog as home page again, save, and change it back.
+- Old posts are found after the home page becomes the blog.
+- Pages and posts that are offline while their address changes keep the old one, also when it changes because a page above them or the blog is renamed or moved. They gave a 404 once they were online again. Drafts that were never public get no redirect this way.
+- Renaming one of two pages with the same address no longer replaces redirects made by hand for the pages below it.
+- A prefix redirect you make takes the 404s below it off the 404 list, and the cleanup deletes them. Ones visited again after you made it stay. Only redirects for the exact address counted.
 
 ## [1.59.0] - 2027-01-01
 

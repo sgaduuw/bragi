@@ -179,7 +179,7 @@ timestamps are therefore incomplete. The capacity probe walks the site index up
 to the configured row cap, so measure its cost before substantially raising the cap.
 
 The task runner deletes handled records when it starts and once a day after that: those dismissed or covered
-by an active exact redirect, including Gone (410), and last seen more than
+by an active redirect, including Gone (410), and last seen more than
 30 days ago. Open and ignored records stay. To reclaim capacity sooner, dismiss
 unwanted records or create redirects, then preview and run the cleanup of a site:
 
@@ -189,8 +189,10 @@ bragi notfound prune --site blog
 ```
 
 For Compose, prefix the commands with `docker compose exec admin`.
-Cleanup removes dismissed records and records covered by active exact
-redirects, including Gone (410). It preserves ignored records and unresolved
+Cleanup removes dismissed records and records covered by active
+redirects, including Gone (410). A prefix redirect covers the records last
+seen before you made it; the ones bragi makes after a rename don't count, and
+neither do regex redirects. It preserves ignored records and unresolved
 open records, and doesn't wait 30 days. Pruning loses the removed records'
 hit history; a later eligible 404 can create a new record.
 

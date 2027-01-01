@@ -10,17 +10,30 @@ the contrib boundary (a plugin may import `bragi.core.*` but not a sibling
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
+from contextlib import suppress
 from typing import Any
 from urllib.parse import unquote
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 
 from bragi.core.models.page import Page, PageKind
 from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag
-from bragi.core.url import page_url_for, post_index_url_for, post_url_for, tag_url_for
+from bragi.core.url import (
+    _permalink_date_segments,
+    page_url_for,
+    permalink_style_for,
+    post_index_url_for,
+    post_url_for,
+    tag_segment_for,
+    tag_url_for,
+)
+
+_PUBLIC = (PostStatus.PUBLISHED, PostStatus.UNLISTED)
 
 
 def upsert_redirect(
@@ -93,7 +106,9 @@ def _turn_off_outdated_rules(
     A post renamed and renamed back has one at its own address. It does
     nothing while the post answers there, but would win from the PREFIX rule
     once the blog moves, and lead to where the post was in between. The rule
-    of a post that did move on stays. Pages: `_redirect_pages_below`.
+    of a post that did move on stays. So a draft's address only counts if the
+    rule there leads back to it.
+    Pages: `_redirect_pages_below`.
     """
     session.flush()  # callers may not have, and this reads the tables
     rules = session.scalars(
@@ -106,22 +121,131 @@ def _turn_off_outdated_rules(
         )
     ).all()
     urls: list[str | None] = [new]
+    offline: set[str] = set()
     site = session.get(Site, site_id)
     if posts_move and rules and site is not None and post_index_url_for(site, db=session) == new:
-        posts = select(Post.slug, Post.published_at).where(
-            Post.site_id == site_id,
-            Post.status.in_((PostStatus.PUBLISHED, PostStatus.UNLISTED)),
-        )
-        for slug, published_at in session.execute(posts):
-            urls.append(post_url_for(site, slug, published_at=published_at, db=session))
+        posts = select(Post.slug, Post.published_at, Post.status).where(Post.site_id == site_id)
+        for slug, published_at, status in session.execute(posts):
+            url = post_url_for(site, slug, published_at=published_at, db=session)
+            if status in _PUBLIC:
+                urls.append(url)
+            elif url:
+                offline.add(unquote(url))
         for slug in session.scalars(select(Tag.slug).where(Tag.site_id == site_id)):
             urls.append(tag_url_for(site, slug, db=session))
     # Rules hold decoded addresses, except for posts imported with an encoded slug.
     moved = {unquote(url) for url in urls if url}
     for rule in rules:
-        if unquote(new + rule.source_path[len(old) :]) in moved:
+        url = unquote(new + rule.source_path[len(old) :])
+        if url in moved or (
+            url in offline
+            and rule.source_path in edit_rules_lead_to(session, site_id, rule.source_path)
+        ):
             rule.active = False
     session.flush()
+
+
+def edit_rules_lead_to(session: Any, site_id: int, path: str) -> set[str]:
+    """Every address the rules left by edits lead to from `path`, one after another."""
+    found: set[str] = set()
+    while True:
+        row = session.execute(
+            select(Redirect.source_path, Redirect.target)
+            .where(
+                Redirect.site_id == site_id,
+                Redirect.active,
+                Redirect.source.in_(RedirectSource.FROM_EDITS),
+                or_(
+                    and_(Redirect.match_type == MatchType.EXACT, Redirect.source_path == path),
+                    and_(
+                        Redirect.match_type == MatchType.PREFIX,
+                        func.substr(path, 1, func.length(Redirect.source_path))
+                        == Redirect.source_path,
+                    ),
+                ),
+            )
+            .order_by(Redirect.match_type, func.length(Redirect.source_path).desc())  # exact first
+            .limit(1)
+        ).first()
+        if row is None:
+            return found
+        path = row.target + path[len(row.source_path) :]
+        # A prefix rule can apply to its own result and make it longer.
+        if path in found or len(found) == 20:
+            return found
+        found.add(path)
+
+
+def rules_by_hand(session: Any, site_id: int) -> Callable[[str], bool]:
+    """A test for whether a rule no edit wrote applies to an address."""
+    rules = session.execute(
+        select(Redirect.match_type, Redirect.source_path).where(
+            Redirect.site_id == site_id,
+            Redirect.active,
+            Redirect.source.not_in(RedirectSource.FROM_EDITS),
+        )
+    ).all()
+    exact = {source for kind, source in rules if kind == MatchType.EXACT}
+    prefixes = tuple(source for kind, source in rules if kind == MatchType.PREFIX)
+    patterns = []
+    for kind, source in rules:
+        if kind == MatchType.REGEX:
+            with suppress(re.error):  # the resolver skips and logs those
+                patterns.append(re.compile(source))
+    return lambda path: (
+        path in exact or path.startswith(prefixes) or any(p.fullmatch(path) for p in patterns)
+    )
+
+
+def redirect_posts_from_root(session: Any, site: Site, *, style: str | None = None) -> None:
+    """Rules for posts and tags that were at `/`, when the blog stops being home.
+
+    One each: a PREFIX rule for `/` would catch every address of the site.
+    Rules made by hand stay. `style` is the permalink style the posts had, if
+    another page is the blog now.
+    """
+    session.flush()  # callers may not have, and this reads the tables
+    index = post_index_url_for(site, db=session)
+    if index is None or index == "/":
+        return
+    if style is None:
+        style = permalink_style_for(site, db=session)
+    by_hand = rules_by_hand(session, site.id)
+
+    def add(old: str, new: str | None, match_type: str = MatchType.EXACT) -> None:
+        if new is not None and not by_hand(old):
+            upsert_redirect(
+                session,
+                site_id=site.id,
+                source_path=old,
+                target=new,
+                match_type=match_type,
+                source=RedirectSource.HOME_PAGE_CHANGE,
+                posts_move=False,
+            )
+
+    posts = select(Post.slug, Post.published_at, Post.status).where(
+        Post.site_id == site.id,
+        or_(Post.status.in_(_PUBLIC), Post.published_at.is_not(None)),
+    )
+    for slug, published_at, status in session.execute(posts).all():
+        old = "/" + "/".join([*_permalink_date_segments(published_at, style), slug]) + "/"
+        # An offline post may not take over the old address of another one.
+        if status in _PUBLIC or not edit_rules_lead_to(session, site.id, old):
+            add(old, post_url_for(site, slug, published_at=published_at, db=session))
+    segment = tag_segment_for(site)
+    for slug in session.scalars(select(Tag.slug).where(Tag.site_id == site.id)).all():
+        add(f"/{segment}/{slug}/", tag_url_for(site, slug, db=session))
+    # The feeds of the tags, and the archive. A page may have had that name.
+    for name in (segment, "archive"):
+        page_moved = select(Redirect.id).where(
+            Redirect.site_id == site.id,
+            Redirect.source_path == f"/{name}/",
+            Redirect.source != RedirectSource.HOME_PAGE_CHANGE,
+            Redirect.active,
+        )
+        if session.scalar(page_moved.limit(1)) is None:
+            add(f"/{name}/", f"{index}{name}/", MatchType.PREFIX)
 
 
 def redirect_home_page(session: Any, page: Page, *, posts_move: bool = True) -> None:

@@ -6,6 +6,7 @@ import logging
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Barrier
 
 import pytest
@@ -15,9 +16,13 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from bragi.contrib.notfound import plugin
+from bragi.contrib.notfound.queries import covered_by_redirect, needs_triage
 from bragi.core.models.not_found import NotFound, NotFoundStatus
+from bragi.core.models.redirect import MatchType, Redirect
 from bragi.core.models.site import Site
+from bragi.core.time import naive_utcnow
 from bragi.settings import Settings, settings
+from tests.conftest import make_test_user
 from tests.integration.test_notfound import (
     HOST_A,
     HOST_B,
@@ -334,7 +339,7 @@ def test_capacity_notice_uses_existing_plugin_surface(
         ]
 
 
-def test_prune_only_dismissed_or_exact_redirect_covered_and_preserves_ignored(
+def test_prune_only_dismissed_or_covered_and_preserves_ignored(
     patched_file_session_locals: sessionmaker[Session],
     limits: list[float],
 ) -> None:
@@ -384,6 +389,7 @@ def test_prune_only_dismissed_or_exact_redirect_covered_and_preserves_ignored(
                     match_type=match,
                     active=active,
                     source=RedirectSource.MANUAL,
+                    created_at=naive_utcnow() - timedelta(days=1),  # /prefix/ was visited since
                 )
             )
         db.commit()
@@ -617,3 +623,44 @@ def test_ignored_capacity_recovery_requires_explicit_cleanup(patched_file_sessio
         (a, "/ignored-0/", "open", 1),
         (b, "/ignored-other/", "ignored", 1),
     }
+
+
+@pytest.mark.parametrize(
+    ("rule_age", "active", "source", "status", "left"),
+    [
+        (1, True, "manual", "open", ["/tagsoup/", "/tags2/"]),
+        (3, True, "manual", "open", ["/tags/old/", "/tagsoup/", "/tags2/"]),  # visited since
+        (1, False, "manual", "open", ["/tags/old/", "/tagsoup/", "/tags2/"]),
+        (1, True, "slug-change", "open", ["/tags/old/", "/tagsoup/", "/tags2/"]),
+        (1, True, "manual", "ignored", ["/tags/old/", "/tagsoup/", "/tags2/"]),
+    ],
+)
+def test_prefix_redirect_handles_the_404s_seen_before_it(
+    db_session: Session, rule_age: int, active: bool, source: str, status: str, left: list[str]
+) -> None:
+    site = Site(slug="a", hostname="a.test", title="A", owner_user_id=make_test_user(db_session).id)
+    db_session.add(site)
+    db_session.flush()
+    now = naive_utcnow()
+    for path in ("/tags/old/", "/tagsoup/", "/tags2/"):
+        seen = now - timedelta(days=2)
+        db_session.add(
+            NotFound(site_id=site.id, path=path, status=status, first_seen=seen, last_seen=seen)
+        )
+    db_session.add(
+        Redirect(
+            site_id=site.id,
+            source_path="/tags/",
+            target="/tag/",
+            match_type=MatchType.PREFIX,
+            active=active,
+            source=source,
+            created_at=now - timedelta(days=rule_age),
+        )
+    )
+    db_session.commit()
+    if status == "open":
+        listed = db_session.scalars(select(NotFound.path).where(needs_triage(site.id))).all()
+        assert sorted(listed) == sorted(left)
+    handled = (NotFound.status == "open") & covered_by_redirect()
+    assert sorted(db_session.scalars(select(NotFound.path).where(~handled))) == sorted(left)

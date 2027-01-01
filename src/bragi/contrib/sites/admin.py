@@ -37,7 +37,7 @@ from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.models.site import Site
 from bragi.core.models.site_alias import SiteAlias
 from bragi.core.permissions import accessible_sites_for, require_role, resolve_site_or_abort
-from bragi.core.redirects import redirect_home_page
+from bragi.core.redirects import redirect_home_page, redirect_posts_from_root
 from bragi.core.renditions import (
     featured_image_thumb_key as _image_thumb_key,
 )
@@ -274,6 +274,8 @@ def _sync_home_page_redirect(
                 )
                 .values(target=old_url)
             )
+            if old_page.kind == PageKind.POST_INDEX:
+                redirect_posts_from_root(db, db.get(Site, site_id))
     if new_home_page_id is not None:
         new_page = db.get(Page, new_home_page_id)
         if new_page is not None:
