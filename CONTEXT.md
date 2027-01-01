@@ -746,9 +746,9 @@ that hides a dead link to `/files/.vimrc` too, but stops most of the probes.
 soft-dismissed (a later recorded hit reopens them) or permanently ignored.
 The admin list also hides open rows covered by active redirects,
 using a correlated `NOT EXISTS` to preserve pagination. A prefix redirect
-only counts if it was made after the record's last visit: the ones that
+only counts if someone made it after the record's last visit: the ones that
 renames leave behind also match addresses that never existed, and would hide
-every new dead link below the blog. Regex redirects are not consulted. All retained statuses count toward capacity,
+(and let the cleanup delete) every dead link below the blog. Regex redirects are not consulted. All retained statuses count toward capacity,
 and the admin shows a count and a cached capacity warning.
 
 `bragi notfound prune --site <slug>` explicitly deletes dismissed records

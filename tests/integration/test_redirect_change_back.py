@@ -1029,7 +1029,112 @@ def test_rule_by_hand_at_the_address_of_a_post_of_the_home_page(
 
 
 def test_home_page_becomes_the_blog(blog: Blog, db_session_factory: sessionmaker[Session]) -> None:
+    for slug in ("new", "hello"):
+        blog.slug("post", slug)
     _make_home(db_session_factory, blog.ids["docs"])
     blog.make_index("docs")
-    for path in ("/blog/hello/", "/docs/hello/"):
+    for path in ("/blog/hello/", "/blog/new/"):
         assert blog.lands_on(path) == "/hello/"
+
+
+@pytest.mark.parametrize("edit", [{"slug": "old"}, {"parent_id": "docs"}])
+@pytest.mark.parametrize(
+    ("source", "target", "match_type"),
+    [("/about/", "/x/", "prefix"), (r"/about/(\w+)/", "/x/", "regex")],
+)
+def test_wide_rule_by_hand_for_a_retired_section(
+    blog: Blog,
+    db_session_factory: sessionmaker[Session],
+    edit: dict[str, str],
+    source: str,
+    target: str,
+    match_type: str,
+) -> None:
+    for name in ("about", "child"):
+        blog._save(name, status="draft")
+    _add_rules(db_session_factory, (source, target, match_type))
+    path = "/about/child/"
+    before = blog.delivery.get(path, base_url=HOST).location
+    blog._save("about", **({"parent_id": str(blog.ids["docs"])} if "parent_id" in edit else edit))
+    assert blog.delivery.get(path, base_url=HOST).location == before
+
+
+def test_renaming_the_older_of_two_pages_with_one_address(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    """The newer one answers after that, but visitors knew the older one."""
+    blog.slug("child", "c")
+    with db_session_factory() as db:
+        _page(db, "child", blog.ids["about"])
+        _page(db, "about")
+        db.commit()
+    blog.slug("about", "new")
+    assert blog.lands_on("/about/child/") == "/new/child/"
+
+
+def _add_draft_post(factory: sessionmaker[Session], post_id: int, slug: str) -> None:
+    with factory() as db:
+        post = db.get(Post, post_id)
+        assert post is not None
+        db.add(Post(site_id=post.site_id, author_id=post.author_id, title="Draft", slug=slug))
+        db.commit()
+
+
+def test_draft_post_with_the_old_slug_of_a_page_below_the_blog(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    blog.move("child", "blog")
+    _add_draft_post(db_session_factory, blog.ids["post"], "child")
+    blog.slug("child", "b")
+    blog.slug("blog", "journal")
+    assert blog.lands_on("/blog/child/") == "/journal/b/"
+
+
+def test_draft_page_with_the_old_address_of_a_post(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    with db_session_factory() as db:
+        blog.ids["below"] = _page(db, "hello", blog.ids["blog"])
+        db.commit()
+    blog._save("below", status="draft")
+    blog.slug("post", "new")
+    blog.move("below", "docs")
+    assert blog.lands_on("/blog/hello/") == "/blog/new/"
+
+
+def test_page_named_like_the_tags_keeps_its_old_address(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    blog.slug("x", "tag")
+    _make_home(db_session_factory, blog.ids["blog"])
+    blog.move("x", "docs")
+    _make_home(db_session_factory, blog.ids["docs"])
+    assert blog.lands_on("/tag/") == "/docs/tag/"
+
+
+def test_dated_posts_of_a_home_page_blog_when_another_page_becomes_the_blog(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    with db_session_factory() as db:
+        index = db.get(Page, blog.ids["blog"])
+        assert index is not None
+        index.extra_settings = {"permalink_style": "year"}
+        db.commit()
+    _set_post(db_session_factory, blog.ids["post"], published_at=datetime(2020, 1, 2))
+    _make_home(db_session_factory, blog.ids["blog"])
+    assert blog.delivery.get("/2020/hello/", base_url=HOST).status_code == 200
+    blog.make_index("x")
+    assert blog.lands_on("/2020/hello/") == "/x/hello/"
+
+
+def test_imported_tag_and_archive_when_the_blog_stops_being_the_home_page(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    """WordPress imports have tags with a percent-encoded slug."""
+    _tag(blog, db_session_factory, "caf%C3%A9")
+    _make_home(db_session_factory, blog.ids["blog"])
+    for path in ("/tag/caf%25C3%25A9/", "/archive/"):
+        assert blog.delivery.get(path, base_url=HOST).status_code == 200
+    _make_home(db_session_factory, blog.ids["docs"])
+    assert blog.lands_on("/tag/caf%25C3%25A9/") == "/blog/tag/caf%25C3%25A9/"
+    assert blog.lands_on("/archive/") == "/blog/archive/"

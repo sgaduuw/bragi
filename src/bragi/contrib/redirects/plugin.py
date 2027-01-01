@@ -40,17 +40,19 @@ from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.models.site import Site
 from bragi.core.redirects import (
     edit_rules_lead_to,
-    has_rule,
     redirect_home_page,
     redirect_posts_from_root,
+    rules_by_hand,
     upsert_redirect,
 )
 from bragi.core.safe_urls import safe_external_url, safe_relative_path
 from bragi.core.time import naive_utcnow
 from bragi.core.url import (
     invalidate_post_index_cache,
+    normalize_permalink_style,
     page_url_for,
     post_index_page_for,
+    post_index_url_for,
     post_url_for,
     published_page_at,
     served_page_ids,
@@ -330,8 +332,9 @@ def _redirect_pages_below(
     if parents:
         parent = published_page_at(session, site.id, parents)
         online = online and parent is not None and parent.id == old_parent_id
-    # Of two pages with one address, the other one may have answered.
-    online = online and published_page_at(session, site.id, [*parents, leaf]) is None
+    # Of two pages with one address, the older one answered.
+    other = published_page_at(session, site.id, [*parents, leaf])
+    online = online and (other is None or other.id > item.id)
     below = [(item, old_path, online)]
     offline: list[tuple[Page, str]] = []
     done: set[int] = set()
@@ -370,24 +373,27 @@ def _redirect_pages_below(
     if offline:
         # After the others, whose rules tell where an old address leads now.
         pages = session.scalars(select(Page).where(Page.site_id == site.id)).all()
-        addresses = {page.id: page_url_for(page, db=session) for page in pages}
+        addresses = {"/", *(page_url_for(page, db=session) for page in pages)}
+        for slug, published_at in session.execute(
+            select(Post.slug, Post.published_at).where(Post.site_id == site.id)
+        ):
+            url = post_url_for(site, slug, published_at=published_at, db=session)
+            addresses.add(url or "/")
+        by_hand = rules_by_hand(session, site.id)
         for page, path in offline:
-            _keep_address(session, site, page, path, addresses)
+            if not by_hand(path):
+                _keep_address(session, site, page, path, addresses)
 
 
-def _keep_address(
-    session: Any, site: Site, page: Page, old_path: str, addresses: dict[int, str]
-) -> None:
+def _keep_address(session: Any, site: Site, page: Page, old_path: str, addresses: set[str]) -> None:
     """A rule from `old_path` for a page visitors can't open now, but could before.
 
     Without one the address is lost once the page is online again. It doesn't
-    replace a rule made by hand, or one that leads to other content.
+    replace a rule that leads to other content, or to the page already.
+    `addresses` are those of all content.
     """
-    new_path = addresses[page.id]
-    if old_path == new_path or has_rule(session, site.id, old_path, by_hand=True):
-        return
-    others = {url for page_id, url in addresses.items() if page_id != page.id} | {"/"}
-    if edit_rules_lead_to(session, site.id, old_path) & (others | {new_path}):
+    new_path = page_url_for(page, db=session)
+    if old_path == new_path or edit_rules_lead_to(session, site.id, old_path) & addresses:
         return
     was_public = page.status == PageStatus.PUBLISHED or session.scalar(
         select(PageRevision.id)
@@ -565,9 +571,6 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
                     session, site, item, old_path, item.parent_id, online=was_published
                 )
                 _redirect_home_page(session, site, item)
-        if kind_changed and new_kind == PageKind.POST_INDEX and site.home_page_id == item.id:
-            # The former blog leads here, and its posts are at `/` now.
-            redirect_home_page(session, item, posts_move=False)
         if kind_changed and old_kind == PageKind.POST_INDEX and new_kind != PageKind.POST_INDEX:
             # Demotion: the page's subtree no longer hosts
             # posts/tags. Insert a PREFIX redirect to the
@@ -584,7 +587,7 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
             new_post_index = post_index_page_for(site, db=session)
             if new_post_index is not None and new_post_index.id != item.id:
                 old_prefix_path = page_url_for(item, db=session)
-                new_index_path = page_url_for(new_post_index, db=session)
+                new_index_path = post_index_url_for(site, db=session) or "/"
                 if old_prefix_path != new_index_path:
                     _upsert_redirect(
                         session,
@@ -596,4 +599,5 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
                         posts_move=site.home_page_id != item.id,
                     )
                 if site.home_page_id == item.id:
-                    redirect_posts_from_root(session, site)
+                    style = normalize_permalink_style(item.extra_settings.get("permalink_style"))
+                    redirect_posts_from_root(session, site, style=style)

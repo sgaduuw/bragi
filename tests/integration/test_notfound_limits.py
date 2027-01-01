@@ -626,16 +626,17 @@ def test_ignored_capacity_recovery_requires_explicit_cleanup(patched_file_sessio
 
 
 @pytest.mark.parametrize(
-    ("rule_age", "active", "status", "left"),
+    ("rule_age", "active", "source", "status", "left"),
     [
-        (1, True, "open", ["/tagsoup/", "/tags2/"]),
-        (3, True, "open", ["/tags/old/", "/tagsoup/", "/tags2/"]),  # visited since
-        (1, False, "open", ["/tags/old/", "/tagsoup/", "/tags2/"]),
-        (1, True, "ignored", ["/tags/old/", "/tagsoup/", "/tags2/"]),
+        (1, True, "manual", "open", ["/tagsoup/", "/tags2/"]),
+        (3, True, "manual", "open", ["/tags/old/", "/tagsoup/", "/tags2/"]),  # visited since
+        (1, False, "manual", "open", ["/tags/old/", "/tagsoup/", "/tags2/"]),
+        (1, True, "slug-change", "open", ["/tags/old/", "/tagsoup/", "/tags2/"]),
+        (1, True, "manual", "ignored", ["/tags/old/", "/tagsoup/", "/tags2/"]),
     ],
 )
 def test_prefix_redirect_handles_the_404s_seen_before_it(
-    db_session: Session, rule_age: int, active: bool, status: str, left: list[str]
+    db_session: Session, rule_age: int, active: bool, source: str, status: str, left: list[str]
 ) -> None:
     site = Site(slug="a", hostname="a.test", title="A", owner_user_id=make_test_user(db_session).id)
     db_session.add(site)
@@ -653,6 +654,7 @@ def test_prefix_redirect_handles_the_404s_seen_before_it(
             target="/tag/",
             match_type=MatchType.PREFIX,
             active=active,
+            source=source,
             created_at=now - timedelta(days=rule_age),
         )
     )

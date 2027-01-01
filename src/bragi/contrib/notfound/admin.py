@@ -2,7 +2,7 @@
 
 Mounted under /admin/sites/<site_slug>/not-found on the admin app.
 Lists the OPEN 404s the delivery app recorded for the site (minus
-any whose path an active EXACT redirect now covers, computed at query
+any whose path an active redirect now covers, computed at query
 time), each with a suggested fix and one-click actions: create a
 redirect, mark it Gone (410), deep-link into new-page / new-post with
 the slug pre-filled, or dismiss it.

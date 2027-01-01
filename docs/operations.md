@@ -191,7 +191,8 @@ bragi notfound prune --site blog
 For Compose, prefix the commands with `docker compose exec admin`.
 Cleanup removes dismissed records and records covered by active
 redirects, including Gone (410). A prefix redirect covers the records last
-seen before you made it; regex redirects don't count. It preserves ignored records and unresolved
+seen before you made it; the ones bragi makes after a rename don't count, and
+neither do regex redirects. It preserves ignored records and unresolved
 open records, and doesn't wait 30 days. Pruning loses the removed records'
 hit history; a later eligible 404 can create a new record.
 
