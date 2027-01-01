@@ -23,7 +23,8 @@ A `bragi-tasks` sidecar owns `bragi db upgrade` on start
 enters a sleeper loop that dispatches periodic CMS commands:
 `scheduled-publish` (publishes due scheduled posts), `embeds rerender-pending`,
 `webmentions send-pending`,
-`activitypub send-pending`, `db analyze` (daily), and `db vacuum`
+`activitypub send-pending`, `indexnow send-pending`, `media process-renditions`,
+`notfound prune-old` (at the start and daily), `db analyze` (daily), and `db vacuum`
 (weekly). The admin and delivery services gate their start on
 the sidecar's healthcheck, which checks for `/data/.migrated`.
 That marker persists across deployments, so it does not prove that an
@@ -177,7 +178,7 @@ per window, at most two warnings for these reasons. Recorded hit counts and
 timestamps are therefore incomplete. The capacity probe walks the site index up
 to the configured row cap, so measure its cost before substantially raising the cap.
 
-The task runner deletes handled records once a day: those dismissed or covered
+The task runner deletes handled records when it starts and once a day after that: those dismissed or covered
 by an active exact redirect, including Gone (410), and last seen more than
 30 days ago. Open and ignored records stay. To reclaim capacity sooner, dismiss
 unwanted records or create redirects, then preview and run the cleanup of a site:

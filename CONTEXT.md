@@ -751,7 +751,7 @@ optional removal, and `--include-ignored --yes` confirms losing their suppressio
 and history so the store can recover from capacity occupied by ignores. Those
 paths can be recorded again.
 
-The task runner calls `bragi notfound prune-old` daily: the ordinary cleanup for
+The task runner calls `bragi notfound prune-old` at its start and daily: the ordinary cleanup for
 all sites, for records last seen more than 30 days ago. Up to 1.58.0 nothing ran
 by itself, and two production sites sat at 2.5 times the cap with mostly dismissed
 records, so new dead links went unnoticed for months. Age is `last_seen`, not

@@ -1,4 +1,4 @@
-"""Explicit cleanup of handled 404 records."""
+"""Cleanup of handled 404 records."""
 
 from __future__ import annotations
 

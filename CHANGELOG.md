@@ -7,7 +7,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
-- Dismissed 404s, and ones with a redirect for their exact address, are deleted 30 days after the last visit, by the background task once a day. They kept counting toward the limit of 1,000 per site, and a full site records no new ones. Open and ignored 404s stay. Set `NOTFOUND_PRUNE_EVERY` (seconds) on the task runner for another rhythm.
+- Dismissed 404s, and ones with a redirect for their exact address, are deleted 30 days after the last visit, by the background task when it starts and once a day after that. They kept counting toward the limit of 1,000 per site, and a full site records no new ones. Open and ignored 404s stay. Set `NOTFOUND_PRUNE_EVERY` (seconds) on the task runner for another rhythm.
 - More addresses that only bots ask for stay out of the 404 list, such as `/.env.production`, `/api/.env` and `/wp-config.php.bak`. Ones recorded earlier stay until you dismiss them. If you set `BRAGI_NOTFOUND_BLOCKLIST`, your own list still replaces the default.
 
 ## [1.58.0] - 2026-12-30
