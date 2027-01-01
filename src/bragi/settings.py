@@ -305,19 +305,48 @@ class Settings(BaseSettings):
     # JSON, e.g. BRAGI_NOTFOUND_BLOCKLIST='["/wp-*","*.php"]'. Note:
     # `.well-known/*` is deliberately NOT blocked (security.txt,
     # webfinger live there). `*.php`/`*.asp*` are safe to drop because
-    # bragi content is slug-based and never ends in those.
+    # bragi content is slug-based and never ends in those. A pattern that
+    # could match a slug or a former download hides a real dead link, so the
+    # other files are listed by name.
     notfound_blocklist: list[str] = [
         "/wp-admin/*",
         "/wp-login.php",
         "/wp-content/*",
         "/wp-includes/*",
+        "/wp-json/*",
+        "/wp-config.*",
         "/xmlrpc.php",
         "*.php",
         "*.asp",
         "*.aspx",
-        "/.env",
-        "/.git/*",
-        "/.aws/*",
+        "*.axd",
+        "*.php[.~]*",  # backup copies; not /index.php/..., old permalinks
+        "*/.[!w]*",  # hidden files and folders, except `.well-known`
+        "/config.js*",
+        "/config.xml",
+        "/config.y*ml",
+        "/docker-compose.y*ml",
+        "/env.js*",
+        "/env-config.js",
+        "/runtime-config.js",
+        "/settings.json",
+        "/secrets.json",
+        "*credentials.json",
+        "/firebase-*.json",
+        "/gcp-*.json",
+        "/server.key",
+        "/backup.*",
+        "/database.sql",
+        "/dump.sql",
+        "*.tfstate",
+        "*/laravel.log",
+        "/server-status",
+        "/actuator/*",
+        "/telescope/*",
+        "/_profiler/*",
+        "*/_environment",
+        "/@vite/*",
+        "/___proxy_subdomain*",
         "/vendor/*",
         "/cgi-bin/*",
         "/phpmyadmin/*",

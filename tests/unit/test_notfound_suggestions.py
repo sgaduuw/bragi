@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import pytest
+
 from bragi.contrib.notfound.blocklist import is_blocklisted
 from bragi.contrib.notfound.suggestions import Candidate, suggest
+from bragi.settings import Settings
 
 
 def _pub(slug: str, url: str) -> Candidate:
@@ -68,3 +71,78 @@ def test_blocklist_matches_case_insensitively_and_globs() -> None:
     assert is_blocklisted("/.env", patterns)
     assert not is_blocklisted("/real-post/", patterns)
     assert not is_blocklisted("/.well-known/security.txt", patterns)
+
+
+_BLOCKLIST = Settings.model_fields["notfound_blocklist"].default
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/.env",
+        "/.env.production",
+        "/.env~",
+        "/api/v1/.env",
+        "/.ENV.bak",
+        "/.git/config",
+        "/blog/.git/HEAD",
+        "/.aws/credentials",
+        "/.ssh/id_rsa",
+        "/.npmrc",
+        "/.svn/wc.db",
+        "/.DS_Store",
+        "/wp-config.php.bak",
+        "/wp-config.php~",
+        "/.wp-config.php.swp",
+        "/wp-config.txt",
+        "/wp-json/wp/v2/posts",
+        "/info.php.bak",
+        "/config.json",
+        "/config.yml",
+        "/env.js",
+        "/runtime-config.js",
+        "/credentials.json",
+        "/application_default_credentials.json",
+        "/firebase-adminsdk.json",
+        "/gcp-key.json",
+        "/docker-compose.yml",
+        "/database.sql",
+        "/backup.tar.gz",
+        "/terraform.tfstate",
+        "/storage/logs/laravel.log",
+        "/actuator/heapdump",
+        "/telescope/requests",
+        "/_profiler/phpinfo",
+        "/@vite/env",
+        "/webroot/index.php/_environment",
+        "/trace.axd",
+        "/___proxy_subdomain_whm/login",
+    ],
+)
+def test_known_probes_are_not_recorded(path: str) -> None:
+    assert is_blocklisted(path, _BLOCKLIST)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/.well-known/security.txt",
+        "/about/",
+        "/2004/why-debian-sucks/",
+        "/2009/wp-config-tips/",
+        "/environment/",
+        "/backup/",
+        "/config/",
+        "/tags/puppet/",
+        "/index.php/2009/12/old-post/",
+        "/feed.json",
+        "/favicon.ico",
+        "/sitemap.txt",
+        "/covers/spam.webp",
+        "/content/images/2004/10/SP-0.2.tar.gz",
+        "/files/dump-analysis.sql",
+        "/2004/post/__GHOST_URL__/",
+    ],
+)
+def test_addresses_that_may_be_dead_links_are_recorded(path: str) -> None:
+    assert not is_blocklisted(path, _BLOCKLIST)

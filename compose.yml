@@ -25,11 +25,12 @@ services:
   # to published), embeds rerender-pending (retries failed embed
   # cards), webmentions send-pending (ships queued outbound
   # webmentions), activitypub send-pending (delivers signed AP
-  # activities), db analyze (daily), db vacuum (weekly). See
+  # activities), notfound prune-old (daily), db analyze (daily),
+  # db vacuum (weekly). See
   # docker/scheduler.sh for the loop body and the env-overridable
   # cadence knobs (SCHEDULED_PUBLISH_EVERY, EMBEDS_RERENDER_EVERY,
-  # WEBMENTIONS_SEND_EVERY, ACTIVITYPUB_SEND_EVERY, ANALYZE_EVERY,
-  # VACUUM_EVERY, all in seconds).
+  # WEBMENTIONS_SEND_EVERY, ACTIVITYPUB_SEND_EVERY,
+  # NOTFOUND_PRUNE_EVERY, ANALYZE_EVERY, VACUUM_EVERY, all in seconds).
   #
   # Reuses the bragi-admin image since the `cms` CLI is registered
   # on the admin app. Web containers gate their start on this
@@ -54,6 +55,7 @@ services:
       # EMBEDS_RERENDER_EVERY: "600"
       # WEBMENTIONS_SEND_EVERY: "300"
       # ACTIVITYPUB_SEND_EVERY: "60"
+      # NOTFOUND_PRUNE_EVERY: "86400"
       # ANALYZE_EVERY: "86400"
       # VACUUM_EVERY: "604800"
     volumes:
