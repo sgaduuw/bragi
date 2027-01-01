@@ -733,7 +733,8 @@ availability boundary: novel paths are subject to the same row and rate
 limits. `.well-known/*` is absent from the default list so security.txt
 and webfinger misses remain visible, but operators can block it. A glob that
 could match a slug or a former download (`*.sql`, `*.json`, `/info`) hides a
-real dead link, so such files are listed by name.
+real dead link, so such files are listed by name. The exception is hidden files (`*/.[!w]*`):
+that hides a dead link to `/files/.vimrc` too, but stops most of the probes.
 
 **Why "handled" is computed, not a stored status.** Open rows can be
 soft-dismissed (a later recorded hit reopens them) or permanently ignored.
