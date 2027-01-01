@@ -6,14 +6,15 @@
 </div>
 <p class="muted">Addresses visitors asked for that do not exist. Redirect them, create the missing
   content, or clear them. Known scanner probes are left out, and recording is rate-limited, so
-  counts are a minimum.
+  counts are a minimum. Dismissed and redirected ones are deleted 30 days after the last visit.
   <span id="notfound-capacity">Retained records: {{ retained }} / {{ capacity }}</span></p>
 {% if not recording_enabled %}
 <p class="banner banner--warning">404 recording is disabled in the server configuration. Existing records are kept.</p>
 {% endif %}
 {% if retained >= capacity %}
 <p id="notfound-capacity-warning" class="banner banner--warning" role="status">Capacity reached. New paths are no longer recorded.
-   Run 404 record cleanup to remove dismissed or redirected records, or raise the configured limit.
+   Run <code>bragi notfound prune --site {{ site.slug }}</code> to remove dismissed and redirected records now,
+   dismiss more of them, or raise the configured limit.
    Ignored records also count toward capacity. To deliberately remove their suppression and hit history,
    preview with <code>bragi notfound prune --site {{ site.slug }} --include-ignored --dry-run</code>,
    then confirm with <code>bragi notfound prune --site {{ site.slug }} --include-ignored --yes</code>.

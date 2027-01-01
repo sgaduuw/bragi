@@ -217,7 +217,7 @@ def admin_tasks(site: Site, session: Session) -> list[AdminTask]:
 
 @hookimpl
 def register_cli_command(group: click.Group) -> None:
-    """Add explicit, site-scoped 404 record cleanup."""
+    """Add the 404 record cleanup."""
     from bragi.contrib.notfound.cli import notfound_group
 
     group.add_command(notfound_group)

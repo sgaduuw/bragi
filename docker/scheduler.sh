@@ -15,10 +15,12 @@
 #   ACTIVITYPUB_SEND_EVERY       default 60      ; sign + deliver pending AP outbox rows
 #   INDEXNOW_SEND_EVERY          default 60      ; drain debounced IndexNow ping queue
 #   RENDITIONS_PROCESS_EVERY     default 60      ; drain pending image-rendition rows
+#   NOTFOUND_PRUNE_EVERY         default 86400   ; drop handled 404s after 30 days (daily)
 #   ANALYZE_EVERY                default 86400   ; refresh sqlite_stat1 (daily)
 #   VACUUM_EVERY                 default 604800  ; compact DB + collapse WAL (weekly)
 #
-# Timing is relative to container start, not wall-clock; fine for a
+# Timing is relative to container start, not wall-clock (NOTFOUND_PRUNE
+# also runs at the start); fine for a
 # personal-CMS workload. Sleeps 10s between ticks, tighter than the
 # fastest cadence so the loop is responsive after a task that ran
 # longer than its slot.
@@ -35,6 +37,7 @@ WEBMENTIONS_SEND_EVERY=${WEBMENTIONS_SEND_EVERY:-300}
 ACTIVITYPUB_SEND_EVERY=${ACTIVITYPUB_SEND_EVERY:-60}
 INDEXNOW_SEND_EVERY=${INDEXNOW_SEND_EVERY:-60}
 RENDITIONS_PROCESS_EVERY=${RENDITIONS_PROCESS_EVERY:-60}
+NOTFOUND_PRUNE_EVERY=${NOTFOUND_PRUNE_EVERY:-86400}
 ANALYZE_EVERY=${ANALYZE_EVERY:-86400}
 VACUUM_EVERY=${VACUUM_EVERY:-604800}
 
@@ -144,6 +147,7 @@ last_webmentions_send=$now
 last_activitypub_send=$now
 last_indexnow_send=$now
 last_renditions_process=$now
+last_notfound_prune=0  # right away: cheap, and a container restarted daily gets there too
 last_analyze=$now
 last_vacuum=$now
 
@@ -178,6 +182,11 @@ while true; do
     if [ $((now - last_renditions_process)) -ge "$RENDITIONS_PROCESS_EVERY" ]; then
         run "renditions-process" bragi media process-renditions
         last_renditions_process=$(date +%s)
+    fi
+
+    if [ $((now - last_notfound_prune)) -ge "$NOTFOUND_PRUNE_EVERY" ]; then
+        run "notfound-prune"     bragi notfound prune-old
+        last_notfound_prune=$(date +%s)
     fi
 
     if [ $((now - last_analyze)) -ge "$ANALYZE_EVERY" ]; then
