@@ -37,11 +37,7 @@ from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.models.site import Site
 from bragi.core.models.site_alias import SiteAlias
 from bragi.core.permissions import accessible_sites_for, require_role, resolve_site_or_abort
-from bragi.core.redirects import (
-    redirect_home_page,
-    redirect_posts_from_root,
-    redirect_tag_segment,
-)
+from bragi.core.redirects import redirect_home_page, redirect_posts_from_root
 from bragi.core.renditions import (
     featured_image_thumb_key as _image_thumb_key,
 )
@@ -51,7 +47,7 @@ from bragi.core.renditions import (
 from bragi.core.security import current_user, is_superuser
 from bragi.core.storage_refs import remove_unused_files, rendition_key
 from bragi.core.themes import rendition_target_content_type, resolved_widths
-from bragi.core.url import page_url_for, tag_segment_for
+from bragi.core.url import former_tag_segments, page_url_for, tag_segment_for
 from bragi.settings import settings
 
 bp = Blueprint(
@@ -693,7 +689,9 @@ def _render_edit_form(site: Site, db: Session, form_action: str) -> ResponseRetu
     if submitted_settings:
         old_segment = tag_segment_for(site)
         site.extra_settings = dict(site.extra_settings or {}) | submitted_settings
-        redirect_tag_segment(db, site, old_segment)
+        if tag_segment_for(site) != old_segment:
+            former = {*former_tag_segments(site), old_segment}
+            site.extra_settings = site.extra_settings | {"former_tag_segments": sorted(former)}
 
     slug = site.slug
     db.commit()

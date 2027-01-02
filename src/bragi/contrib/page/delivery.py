@@ -306,7 +306,7 @@ def render_post(site: Site, post_slug: str, *, require_dateless: bool = False) -
     permalink from, so `post_url_for` emits its flat URL even under a
     dated style, and this lets that flat URL resolve. A post that DOES
     have a date returns None here (its real URL is the dated one, so its
-    flat URL is the accepted 404 fallout).
+    flat URL redirects).
     """
     with SessionLocal() as db:
         post = db.execute(

@@ -8,7 +8,8 @@ order against the `redirects` table (all site-scoped + active):
    of the request path is appended to the target.
 3. REGEX match, first row whose pattern fully matches the path;
    capture groups expand into the target via `\\1`, `\\2`, ...
-4. No rule at all: a post whose address has other date parts now.
+4. No rule at all, or only ones from edits that go round in a circle: see
+   `_address_in_blog`.
 
 A bad regex (uncompilable pattern) is skipped with a warning so
 one malformed row never 500s the resolver.
@@ -29,7 +30,7 @@ from typing import Any, cast
 from urllib.parse import quote, unquote, urlsplit
 
 from flask import Blueprint, Flask, Response, g, has_app_context
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, select, update
 
 from bragi.api import NavItem, RedirectTarget, hookimpl
 from bragi.contrib.redirects.admin import bp as redirect_admin_bp
@@ -39,7 +40,9 @@ from bragi.core.models.page_revision import PageRevision
 from bragi.core.models.post import Post, PostStatus
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.models.site import Site
+from bragi.core.models.tag import Tag
 from bragi.core.redirects import (
+    MAX_REDIRECT_HOPS,
     edit_rules_lead_to,
     redirect_home_page,
     redirect_posts_from_root,
@@ -50,6 +53,7 @@ from bragi.core.redirects import (
 from bragi.core.safe_urls import safe_external_url, safe_relative_path
 from bragi.core.time import naive_utcnow
 from bragi.core.url import (
+    former_tag_segments,
     invalidate_post_index_cache,
     normalize_permalink_style,
     page_url_for,
@@ -57,6 +61,7 @@ from bragi.core.url import (
     post_url_for,
     published_page_at,
     served_page_ids,
+    tag_segment_for,
     valid_permalink_date_segments,
 )
 
@@ -116,6 +121,11 @@ def _resolve_exact(session: Any, site_id: int, path: str) -> Redirect | None:
     )
 
 
+def _quote_tail(tail: str) -> str:
+    """A piece of a decoded path as part of a URL. Imported tags contain a `%`."""
+    return re.sub("[%?#]", lambda m: quote(m[0]), tail)
+
+
 def _resolve_prefix(session: Any, site_id: int, path: str) -> tuple[Redirect, str] | None:
     """Find the longest active PREFIX rule whose source_path the
     request path starts with. Returns `(row, resolved_target)`
@@ -147,9 +157,7 @@ def _resolve_prefix(session: Any, site_id: int, path: str) -> tuple[Redirect, st
     )
     if row is None:
         return None
-    # The target is a URL and `path` is decoded. Imported tags contain a `%`.
-    tail = re.sub("[%?#]", lambda m: quote(m[0]), path[len(row.source_path) :])
-    return row, row.target + tail
+    return row, row.target + _quote_tail(path[len(row.source_path) :])
 
 
 def _resolve_regex(session: Any, site_id: int, path: str) -> tuple[Redirect, str] | None:
@@ -196,15 +204,24 @@ def _resolve_regex(session: Any, site_id: int, path: str) -> tuple[Redirect, str
     return None
 
 
-def _post_with_another_date(session: Any, site: Any, path: str) -> str | None:
-    """The address of the post at `path`, if only the date parts differ.
+def _address_in_blog(session: Any, site: Any, path: str, *, in_circle: bool) -> str | None:
+    """Where a post or tag is now, if the blog built its addresses differently before.
 
-    They do after the blog got another permalink style, or another page with
-    another style became the blog. A slug is unique in its site.
+    Either the tag segment had another name, or a post's date parts differ: the
+    blog got another permalink style, or a page with another one became the
+    blog. A post's slug is unique in its site. Of the addresses `in_circle`,
+    only the one with the tag's current slug is right; without rules, one may
+    follow for a tag that was renamed later.
     """
     index = post_index_url_for(site, db=session)
     if index is None or not path.startswith(index):
         return None
+    first, _, rest = path[len(index) :].partition("/")
+    if rest and first in former_tag_segments(site):
+        tag = select(Tag.id).where(Tag.site_id == site.id, Tag.slug == rest.partition("/")[0])
+        if in_circle and session.scalar(tag) is None:
+            return None
+        return f"{index}{tag_segment_for(site)}/{_quote_tail(rest)}"
     *dates, slug = path[len(index) :].strip("/").split("/")
     if len(dates) > 3 or not valid_permalink_date_segments(dates):
         return None
@@ -221,12 +238,21 @@ def _post_with_another_date(session: Any, site: Any, path: str) -> str | None:
     return url if url is not None and unquote(url) != path else None
 
 
+def _never_ends(session: Any, site_id: int, path: str) -> bool:
+    """Whether the rules from `path` go round in a circle without passing a page."""
+    found = edit_rules_lead_to(session, site_id, path)
+    return (path in found or len(found) == MAX_REDIRECT_HOPS) and not any(
+        published_page_at(session, site_id, unquote(address).strip("/").split("/"))
+        for address in found
+    )
+
+
 @hookimpl
 def resolve_redirect(site: Any, path: str) -> RedirectTarget | None:
     """Look up `path` in the redirects table for the given site.
 
-    Resolution order: exact -> longest prefix -> first regex match -> a post
-    with other date parts.
+    Resolution order: exact -> longest prefix -> first regex match ->
+    `_address_in_blog`.
     Returns None when nothing matches; the core middleware then
     falls through to a real 404. `site=None` short-circuits to
     None (no site context, nothing to look up against).
@@ -244,11 +270,20 @@ def resolve_redirect(site: Any, path: str) -> RedirectTarget | None:
             regex_hit = _resolve_regex(session, site.id, path)
             if regex_hit is not None:
                 row, resolved_target = regex_hit
+        # Something was renamed and renamed back, or a rule applies to its own result.
+        circle = (
+            row is not None
+            and row.source in RedirectSource.FROM_EDITS
+            and _never_ends(session, site.id, path)
+        )
+        if row is None or circle:
+            url = _address_in_blog(session, site, path, in_circle=circle)
+            if url is not None:
+                return RedirectTarget(
+                    target=url, status_code=301, source=RedirectSource.SLUG_CHANGE
+                )
         if row is None or resolved_target is None:
-            url = _post_with_another_date(session, site, path)
-            if url is None:
-                return None
-            return RedirectTarget(target=url, status_code=301, source=RedirectSource.SLUG_CHANGE)
+            return None
         # A 410 never sends its target to the browser.
         if row.status_code != 410 and not _keeps_host(row.target, resolved_target):
             return None
@@ -437,8 +472,10 @@ def _keep_address(session: Any, site: Site, page: Page, old_path: str, addresses
         Redirect.source.in_(RedirectSource.FROM_EDITS),
         Redirect.active,
     )
-    if page.status == PageStatus.PUBLISHED or session.scalar(
-        select(or_(was_public.exists(), is_target.exists()))
+    if (
+        page.status == PageStatus.PUBLISHED
+        or session.scalar(was_public.limit(1))
+        or session.scalar(is_target.limit(1))
     ):
         _upsert_redirect(
             session,
@@ -482,7 +519,7 @@ def _posts_come_online(session: Any, site: Site, index: Page) -> None:
     ).all()
     for source in sources:
         if url in edit_rules_lead_to(session, site.id, source):
-            turn_off_outdated_rules(session, site.id, source, url)
+            turn_off_outdated_rules(session, site.id, source, url, keep_working=True)
 
 
 @hookimpl

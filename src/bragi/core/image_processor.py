@@ -63,7 +63,7 @@ def _probe(data: bytes) -> ImageMetadata | None:
             # pixels landscape with an Orientation tag; without this
             # transpose, `width` and `height` come back swapped and
             # the rendition ladder picks the wrong target widths.
-            oriented = _eight_bit(ImageOps.exif_transpose(img) or img)
+            oriented = ImageOps.exif_transpose(img) or img
             return ImageMetadata(width=oriented.width, height=oriented.height, format=img.format)
     except Exception as exc:  # noqa: BLE001 -- Pillow raises many kinds for broken files
         # Truncated upload, wrong content-type guess, or a format
@@ -77,7 +77,9 @@ def _eight_bit(img: Image.Image) -> Image.Image:
     """16-bit greyscale as 8-bit. Pillow's own conversion makes nearly all of it white."""
     if not img.mode.startswith("I;16"):
         return img
-    return img.convert("I").point(lambda value: value * (1 / 256)).convert("L")
+    grey = img.convert("I").point(lambda value: value * (1 / 256)).convert("L")
+    grey.info.pop("transparency", None)  # a 16-bit value, which could hide another shade
+    return grey
 
 
 def _resize(data: bytes, target_width: int) -> bytes | None:

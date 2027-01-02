@@ -36,9 +36,10 @@ def test_resize_and_encode_round_trips(target_format: str) -> None:
         assert img.height == 16
 
 
-def test_16_bit_greyscale_keeps_its_brightness() -> None:
+@pytest.mark.parametrize("options", [{}, {"transparency": 0x0040}])
+def test_16_bit_greyscale_keeps_its_brightness(options: dict[str, int]) -> None:
     src = io.BytesIO()
-    Image.new("I;16", (64, 64), 0x4000).save(src, format="PNG")
+    Image.new("I;16", (64, 64), 0x4000).save(src, format="PNG", **options)
     made = [
         resize_and_encode(src.getvalue(), target_width=32, target_format=f)
         for f in ("original", "webp", "avif")
@@ -46,9 +47,10 @@ def test_16_bit_greyscale_keeps_its_brightness() -> None:
     for data in (*made, _resize(src.getvalue(), 32), square_png(src.getvalue(), 32)):
         assert data is not None
         with Image.open(io.BytesIO(data)) as img:
-            grey = img.convert("RGB").getpixel((5, 5))
+            grey = img.convert("RGBA").getpixel((5, 5))
         assert isinstance(grey, tuple)
         assert abs(grey[0] - 0x40) <= 2
+        assert grey[3] == 255
 
 
 def test_pillow_encodes_avif_without_a_plugin() -> None:

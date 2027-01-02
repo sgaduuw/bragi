@@ -665,7 +665,6 @@ Sources of redirect rows:
 - Pages that are offline while their address changes, if a revision says
   they were public before. Rules made by hand, and ones that lead to other
   content, are left alone: nobody could open the page there at that moment.
-- Another name for the folder of the tags (`tag_segment`): one prefix rule.
 - Manual admin entries; bulk CSV import / export.
 - Plugins via `resolve_redirect` for dynamic computed redirects
   (legacy URL patterns too numerous to enumerate as rows).
@@ -677,8 +676,11 @@ Resolution order in the request pipeline:
    a post.
 2. Plugin `resolve_redirect()` hook; first non-None wins.
 3. Redirects table: exact, then prefix (longest-first), then regex.
-   As last resort a public post with that slug whose address has other date
-   parts: no row is needed when the blog gets another permalink style.
+   As last resort the blog's own earlier addresses (`_address_in_blog`): a
+   public post with that slug but other date parts, or a former name of the
+   tag segment (kept in `Site.extra_settings`). Rows for those would have to
+   follow every move of the blog. Also if rules left by edits only go round
+   in a circle there.
 4. Follow the chain to its end, stopping at the first target that serves
    content (rules from earlier edits may lead on from an address that
    is live again); loop detected gets logged and served as 500, or as a

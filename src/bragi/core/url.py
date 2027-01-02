@@ -428,6 +428,15 @@ def tag_segment_for(site: Site) -> str:
     return raw
 
 
+def former_tag_segments(site: Site) -> list[str]:
+    """Earlier names of the tag segment, whose addresses redirect to the current one.
+
+    Names and no redirects: those would have to follow every move of the blog.
+    """
+    former = site.extra_settings.get("former_tag_segments", [])
+    return [name for name in former if name != tag_segment_for(site)]
+
+
 def tag_url_for(site: Site, tag_slug: str, *, db: Session | None = None) -> str | None:
     """Build a tag listing URL under the site's post_index prefix.
 

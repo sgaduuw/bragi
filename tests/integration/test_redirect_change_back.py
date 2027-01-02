@@ -11,7 +11,6 @@ from unittest.mock import patch
 from urllib.parse import unquote
 
 import pytest
-from bs4 import BeautifulSoup
 from flask.testing import FlaskClient
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
@@ -25,7 +24,7 @@ from bragi.core.models.post import Post
 from bragi.core.models.redirect import Redirect
 from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag
-from tests.conftest import csrf_token, save_page
+from tests.conftest import csrf_token, form_values, save_page
 from tests.integration import test_restore_promote_guards as guards
 from tests.integration.test_slug_clashes import _page
 
@@ -1186,21 +1185,9 @@ def test_no_post_behind_an_address_with_a_date(
 
 def _save_site(blog: Blog, **changes: str) -> None:
     path = "/admin/sites/blog/current/edit"
-    form = BeautifulSoup(blog.client.get(path).data, "html.parser").select_one(
-        "form:has([name=hostname])"
+    resp = blog.client.post(
+        path, data=form_values(blog.client, path, "form:has([name=hostname])") | changes
     )
-    assert form is not None
-    data = {
-        str(i["name"]): str(i.get("value", ""))
-        for i in form.select("input[name]")
-        if i.get("type") != "checkbox" or i.has_attr("checked")
-    }
-    for box in form.select("select[name]"):
-        chosen = box.select_one("option[selected]") or box.select_one("option")
-        data[str(box["name"])] = str(chosen.get("value", "")) if chosen else ""
-    for area in form.select("textarea[name]"):
-        data[str(area["name"])] = area.get_text()
-    resp = blog.client.post(path, data=data | changes)
     assert resp.status_code == 302, resp.text
 
 
@@ -1230,20 +1217,165 @@ def test_imported_tag_when_the_blog_is_renamed(
     assert blog.lands_on("/blog/tag/caf%25C3%25A9/") == "/journal/tag/caf%25C3%25A9/"
 
 
-@pytest.mark.parametrize("edit", [{}, {"slug": "later"}])
+@pytest.mark.parametrize("edit", ["", "rename", "move parent"])
 def test_draft_page_becomes_the_blog_and_goes_online_later(
-    blog: Blog, db_session_factory: sessionmaker[Session], edit: dict[str, str]
+    blog: Blog, db_session_factory: sessionmaker[Session], edit: str
 ) -> None:
     for slug in ("new", "hello"):
         blog.slug("post", slug)
     with db_session_factory() as db:
-        blog.ids["next"] = _page(db, "next")
+        blog.ids["next"] = _page(db, "next", blog.ids["docs"])
         db.execute(update(Page).where(Page.id == blog.ids["next"]).values(status="draft"))
         db.commit()
     blog._save("next", status="draft", kind="post_index", acknowledge_swap="1")
     assert blog.delivery.get("/blog/", base_url=HOST).status_code == 200
-    if edit:
-        blog._save("next", status="draft", kind="post_index", **edit)
+    new = "/docs/next/"
+    if edit == "rename":
+        blog._save("next", slug="later")
+        new = "/docs/later/"
+    elif edit == "move parent":
+        blog.slug("docs", "manual")
+        new = "/manual/next/"
     blog._save("next", status="published", kind="post_index")
     for path in ("/blog/hello/", "/blog/new/"):
-        assert blog.lands_on(path) == f"/{edit.get('slug', 'next')}/hello/"
+        assert blog.lands_on(path) == f"{new}hello/"
+
+
+def _folder(blog: Blog, name: str) -> None:
+    _save_site(blog, setting_tag_segment=name)
+
+
+@pytest.mark.parametrize("home", ["", "before", "after"])
+def test_blog_moves_after_the_folder_of_the_tags_was_renamed_and_back(
+    blog: Blog, db_session_factory: sessionmaker[Session], home: str
+) -> None:
+    _tag(blog, db_session_factory, "red")
+    if home == "before":
+        _make_home(db_session_factory, blog.ids["blog"])
+    for name in ("topics", "tag"):
+        _folder(blog, name)
+    if home == "before":
+        _make_home(db_session_factory, None)
+        old, new = "/", "/blog/"
+    elif home == "after":
+        _make_home(db_session_factory, blog.ids["blog"])
+        old, new = "/blog/", "/"
+    else:
+        blog.slug("blog", "journal")
+        old, new = "/blog/", "/journal/"
+    for path in ("tag/red/", "tag/red/feed.xml", "topics/red/"):
+        assert blog.lands_on(old + path) == new + path.replace("topics", "tag")
+
+
+def test_blog_and_folder_of_the_tags_renamed_and_back_interleaved(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _tag(blog, db_session_factory, "red")
+    _folder(blog, "topics")
+    blog.slug("blog", "journal")
+    _folder(blog, "tag")
+    blog.slug("blog", "blog")
+    blog.slug("blog", "third")
+    for path in ("/blog/tag/", "/blog/topics/", "/journal/topics/", "/journal/tag/"):
+        assert blog.lands_on(f"{path}red/") == "/third/tag/red/"
+
+
+def test_folder_of_the_tags_leaves_other_rules_alone(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _tag(blog, db_session_factory, "red")
+    _add_rules(
+        db_session_factory,
+        ("/blog/tag/red/", "/docs/", "exact"),
+        (r"/blog/tag/(b.+)/", "/x/", "regex"),
+    )
+    _folder(blog, "topics")
+    assert blog.lands_on("/blog/tag/red/") == "/docs/"
+    assert blog.lands_on("/blog/tag/blue/") == "/x/"
+    blog.slug("x", "topics")
+    for parent in ("blog", "docs"):
+        blog.move("x", parent)
+    _folder(blog, "labels")
+    assert blog.lands_on("/blog/topics/") == "/docs/topics/"
+
+
+def test_tag_renamed_after_its_folder(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _tag(blog, db_session_factory, "red")
+    _folder(blog, "topics")
+    with db_session_factory() as db:
+        tag_id = db.scalars(select(Tag.id)).one()
+    path = "/admin/sites/blog/tags/"
+    token = csrf_token(blog.client, path=path)
+    data = {"_csrf_token": token, "label": "blue", "slug": "blue"}
+    assert blog.client.post(f"{path}{tag_id}/rename", data=data).status_code == 302
+    assert blog.lands_on("/blog/tag/red/") == "/blog/topics/blue/"
+
+
+def test_blog_taken_offline_and_back_keeps_its_rules(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Another post has the old slug by then."""
+    blog.slug("post", "new")
+    blog.slug("blog", "next")
+    _add_draft_post(db_session_factory, blog.ids["post"], "hello")
+    with db_session_factory() as db:
+        db.execute(update(Post).where(Post.slug == "hello").values(status="published"))
+        db.commit()
+    assert blog.lands_on("/blog/hello/") == "/next/new/"
+    for status in ("draft", "published"):
+        blog._save("blog", status=status)
+    assert blog.lands_on("/blog/hello/") == "/next/new/"
+
+
+@pytest.mark.parametrize("change", ["blog", "post", "below"])
+def test_another_date_after_something_was_renamed_and_back(
+    blog: Blog, db_session_factory: sessionmaker[Session], change: str
+) -> None:
+    _style(db_session_factory, blog.ids["blog"], "year")
+    _set_post(db_session_factory, blog.ids["post"], published_at=datetime(2020, 1, 2))
+    new = "/blog/hello/"
+    if change == "below":
+        blog.move("x", "blog")
+        blog._save("x", kind="post_index", acknowledge_swap="1")
+        new = "/blog/x/hello/"
+    else:
+        own = "hello" if change == "post" else "blog"
+        for slug in ("other", own):
+            blog.slug(change, slug)
+        _style(db_session_factory, blog.ids["blog"], "flat")
+    assert blog.lands_on("/blog/2020/hello/") == new
+
+
+def test_post_of_another_site_has_no_address_here(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    with db_session_factory() as db:
+        author = db.scalars(select(Post.author_id)).one()
+        other = Site(
+            slug="other",
+            hostname="other.example.com",
+            title="Other",
+            canonical_url="",
+            owner_user_id=author,
+        )
+        db.add(other)
+        db.flush()
+        db.add(
+            Post(site_id=other.id, author_id=author, title="T", slug="there", status="published")
+        )
+        db.commit()
+    assert blog.delivery.get("/blog/2020/there/", base_url=HOST).status_code == 404
+
+
+def test_page_moved_below_the_blog_on_the_home_page(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    """The rules form a circle, but the page answers in the middle of it."""
+    _style(db_session_factory, blog.ids["blog"], "year")
+    _set_post(db_session_factory, blog.ids["post"], published_at=datetime(2020, 1, 2))
+    _make_home(db_session_factory, blog.ids["blog"])
+    blog.slug("x", "hello")
+    blog.move("x", "blog")
+    assert blog.lands_on("/hello/") == "/blog/hello/"

@@ -25,6 +25,7 @@ from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag
 from bragi.core.url import (
     _permalink_date_segments,
+    former_tag_segments,
     page_url_for,
     permalink_style_for,
     post_index_url_for,
@@ -32,6 +33,10 @@ from bragi.core.url import (
     tag_segment_for,
     tag_url_for,
 )
+
+# Far more than a page is renamed in practice, so a chain that gets here
+# has no end.
+MAX_REDIRECT_HOPS = 20
 
 _PUBLIC = (PostStatus.PUBLISHED, PostStatus.UNLISTED)
 
@@ -99,7 +104,13 @@ def upsert_redirect(
 
 
 def turn_off_outdated_rules(
-    session: Any, site_id: int, old: str, new: str, posts_move: bool = True
+    session: Any,
+    site_id: int,
+    old: str,
+    new: str,
+    posts_move: bool = True,
+    *,
+    keep_working: bool = False,
 ) -> None:
     """Turn off rules left by edits for content that moves from `old` to `new`.
 
@@ -108,6 +119,7 @@ def turn_off_outdated_rules(
     once the blog moves, and lead to where the post was in between. The rule
     of a post that did move on stays. So a draft's address only counts if the
     rule there leads back to it.
+    With `keep_working`, so does one that leads to a post or tag.
     Pages: `_redirect_pages_below`.
     """
     session.flush()  # callers may not have, and this reads the tables
@@ -123,8 +135,7 @@ def turn_off_outdated_rules(
     urls: list[str | None] = [new]
     offline: set[str] = set()
     site = session.get(Site, site_id)
-    index = post_index_url_for(site, db=session) if posts_move and rules and site else None
-    if site is not None and index and new in (index, f"{index}{tag_segment_for(site)}/"):
+    if posts_move and rules and site is not None and post_index_url_for(site, db=session) == new:
         posts = select(Post.slug, Post.published_at, Post.status).where(Post.site_id == site_id)
         for slug, published_at, status in session.execute(posts):
             url = post_url_for(site, slug, published_at=published_at, db=session)
@@ -138,6 +149,8 @@ def turn_off_outdated_rules(
     moved = {unquote(url) for url in urls if url}
     for rule in rules:
         url = unquote(new + rule.source_path[len(old) :])
+        if keep_working and edit_rules_lead_to(session, site_id, rule.source_path) & moved:
+            continue
         if url in moved or (
             url in offline
             and rule.source_path in edit_rules_lead_to(session, site_id, rule.source_path)
@@ -172,7 +185,7 @@ def edit_rules_lead_to(session: Any, site_id: int, path: str) -> set[str]:
             return found
         path = row.target + path[len(row.source_path) :]
         # A prefix rule can apply to its own result and make it longer.
-        if path in found or len(found) == 20:
+        if path in found or len(found) == MAX_REDIRECT_HOPS:
             return found
         found.add(path)
 
@@ -238,7 +251,7 @@ def redirect_posts_from_root(session: Any, site: Site, *, style: str | None = No
     for slug in session.scalars(select(Tag.slug).where(Tag.site_id == site.id)).all():
         add(f"/{segment}/{slug}/", tag_url_for(site, slug, db=session))
     # The feeds of the tags, and the archive. A page may have had that name.
-    for name in (segment, "archive"):
+    for name in (segment, *former_tag_segments(site), "archive"):
         page_moved = select(Redirect.id).where(
             Redirect.site_id == site.id,
             Redirect.source_path == f"/{name}/",
@@ -247,22 +260,6 @@ def redirect_posts_from_root(session: Any, site: Site, *, style: str | None = No
         )
         if session.scalar(page_moved.limit(1)) is None:
             add(f"/{name}/", f"{index}{name}/", MatchType.PREFIX)
-
-
-def redirect_tag_segment(session: Any, site: Site, old_segment: str) -> None:
-    """Lead the addresses of tags to the segment that `site` uses for them now."""
-    index = post_index_url_for(site, db=session)
-    old, new = f"{index}{old_segment}/", f"{index}{tag_segment_for(site)}/"
-    if index is None or old == new or rules_by_hand(session, site.id)(old):
-        return
-    upsert_redirect(
-        session,
-        site_id=site.id,
-        source_path=old,
-        target=new,
-        match_type=MatchType.PREFIX,
-        source=RedirectSource.TAG_CHANGE,
-    )
 
 
 def redirect_home_page(session: Any, page: Page, *, posts_move: bool = True) -> None:
