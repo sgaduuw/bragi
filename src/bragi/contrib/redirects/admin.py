@@ -16,6 +16,7 @@ form accepts any of them.
 from __future__ import annotations
 
 from typing import cast
+from urllib.parse import unquote
 
 from flask import (
     Blueprint,
@@ -70,11 +71,16 @@ def _form_from_request() -> dict[str, object]:
         status_code = int(raw_status)
     except ValueError:
         status_code = -1  # forces validation failure below
+    source_path = (request.form.get("source_path") or "").strip()
+    match_type = (request.form.get("match_type") or MatchType.EXACT).strip()
+    if match_type != MatchType.REGEX:
+        # Browsers copy an address encoded, and requests are matched decoded.
+        source_path = unquote(source_path)
     return {
-        "source_path": (request.form.get("source_path") or "").strip(),
+        "source_path": source_path,
         "target": (request.form.get("target") or "").strip(),
         "status_code": status_code,
-        "match_type": (request.form.get("match_type") or MatchType.EXACT).strip(),
+        "match_type": match_type,
         "active": request.form.get("active") == "on",
         "note": (request.form.get("note") or "").strip() or None,
     }
