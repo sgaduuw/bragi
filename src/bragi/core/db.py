@@ -49,7 +49,7 @@ if not slow_write_logger.handlers:
 # scopes to writes and skips read transactions. Write-CTEs (WITH ...
 # DELETE) are not caught; rare in bragi and not worth the false-positive
 # risk of flagging read CTEs.
-_WRITE_KEYWORDS = ("INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER", "DROP")
+_WRITE_KEYWORDS = ("BEGIN IMM", "INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER", "DROP")
 
 
 @event.listens_for(Engine, "connect")
@@ -70,9 +70,8 @@ def _sqlite_pragmas(dbapi_connection: Any, _connection_record: Any) -> None:
 
 @event.listens_for(Engine, "begin")
 def _txn_begin(conn: Any) -> None:
-    """Mark the start of a transaction for held= timing."""
-    conn.info["_bragi_txn_start"] = time.perf_counter()
-    conn.info["_bragi_txn_wrote"] = False
+    """Forget the timing of an earlier transaction that was rolled back."""
+    conn.info.pop("_bragi_write_start", None)
 
 
 @event.listens_for(Engine, "before_cursor_execute")
@@ -84,17 +83,16 @@ def _txn_mark_write(
     context: Any,
     executemany: bool,
 ) -> None:
-    """Flag the transaction as a write when it emits a mutating statement."""
+    """Start held= timing when the transaction takes the write lock."""
     if statement.lstrip()[:10].upper().startswith(_WRITE_KEYWORDS):
-        conn.info["_bragi_txn_wrote"] = True
+        conn.info.setdefault("_bragi_write_start", time.perf_counter())
 
 
 @event.listens_for(Engine, "commit")
 def _txn_commit(conn: Any) -> None:
     """On a write transaction's commit, log held=Nms when over threshold."""
-    start = conn.info.pop("_bragi_txn_start", None)
-    wrote = conn.info.pop("_bragi_txn_wrote", False)
-    if start is None or not wrote:
+    start = conn.info.pop("_bragi_write_start", None)
+    if start is None:
         return
     held_ms = int((time.perf_counter() - start) * 1000)
     if held_ms >= settings.slow_write_warn_ms:

@@ -39,6 +39,17 @@ def slugify(text: str) -> str:
     return hyphenated.strip("-")
 
 
+def slug_pattern(saved: str) -> str:
+    """The `pattern` of a slug field: what `slugify` makes, or the saved slug.
+
+    Imported slugs (`café`) and hand-made ones (`/`) break the rule, and the
+    browser would refuse to save anything else on that post or page. The `-`
+    needs its backslash: browsers skip the whole check without it.
+    """
+    escaped = "".join(f"\\u{{{ord(char):x}}}" for char in saved)
+    return rf"[a-z0-9\-]+|{escaped}"  # the fields are required, so empty is fine
+
+
 def _disambiguate_slug(base: str, taken: set[str]) -> str:
     """Return the first slug in the sequence `base`, `base-2`, `base-3`, ...
     that is not in `taken`. Pure-Python; the caller assembles `taken`."""

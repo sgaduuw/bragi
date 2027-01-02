@@ -4,6 +4,7 @@
    Variables (passed via `with` from page_edit.html, or directly by the
    recompute_slug_preview endpoint):
      slug       : current slug string
+     page       : the page or working copy, whose saved slug stays valid
      full_path  : full path the slug resolves to (optional)
      error      : recompute error message (optional)
      is_edit    : whether this is an existing page (button only then)
@@ -18,7 +19,7 @@
      standalone /team/. #}
   <div class="slug-input-row">
     {% if parent_path %}<span class="slug-prefix" aria-hidden="true"><code>{{ parent_path }}</code></span>{% endif %}
-    <input type="text" name="slug" id="slug" required pattern="[a-z0-9-]+"
+    <input type="text" name="slug" id="slug" required pattern="{{ (page.slug if page else request.args.get('slug', ''))|slug_pattern }}" title="Lowercase letters a-z, digits and hyphens"
            value="{{ slug }}">
     {% if is_edit %}
     <button type="button" class="btn secondary"

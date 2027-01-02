@@ -12,7 +12,7 @@
   {% if not is_edit or 'slug' in editable %}
   <fieldset>
     <label for="slug">Slug</label>
-    <input type="text" name="slug" id="slug" required pattern="[a-z0-9-]+"
+    <input type="text" name="slug" id="slug" required pattern="{{ (site.slug if site else '')|slug_pattern }}" title="Lowercase letters a-z, digits and hyphens"
            value="{{ form.get('slug', '') }}">
     <small>Short identifier; used as a stable handle in imports and CLI.</small>
   </fieldset>

@@ -6,6 +6,10 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- The slug fields of posts, pages, sites and datasets refuse anything but `a-z`, `0-9` and `-` again. Browsers skipped that check, so you could save `New Slug`, or a page as `a/b`, which then has no address. A slug that is already in use, such as an imported `café`, stays valid.
+- The "slow write transaction" warning counts from when the database lock is requested. It included the time spent waiting for other websites while nothing was locked.
+
 ## [1.60.2] - 2027-01-02
 
 ### Fixed

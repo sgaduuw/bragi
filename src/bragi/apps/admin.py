@@ -31,6 +31,7 @@ from bragi.core.registry import Registry
 from bragi.core.render.markdown import install_app_renderer
 from bragi.core.render.transforms import TransformRegistry
 from bragi.core.security import current_user
+from bragi.core.text import slug_pattern
 from bragi.plugins import create_plugin_manager
 from bragi.settings import assert_secret_key_safe, settings
 
@@ -355,6 +356,7 @@ def create_admin_app() -> Flask:
     install_app_renderer(app, pm.hook.register_markdown_extension())
 
     app.jinja_env.globals["permission_allows"] = permission_allows
+    app.jinja_env.filters["slug_pattern"] = slug_pattern
 
     # Expose registry-derived bits to every template (admin chrome,
     # logged-in user). Plugins that need additional template

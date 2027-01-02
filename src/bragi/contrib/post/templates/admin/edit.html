@@ -25,7 +25,7 @@
       data-recovery-entity="post:{{ live_id or 'new' }}"
       data-recovery-context="{{ 'working-copy' if is_wc else 'live' }}"
       data-recovery-conflict="{{ 'true' if g.editor_conflict else 'false' }}"
-      action="{% if is_wc %}{{ url_for('post_admin.save_post_working_copy', post_id=live_id) }}{% elif is_edit %}{{ urls.live }}{% else %}{{ url_for('post_admin.new_post') }}{% endif %}">
+      action="{% if is_wc %}{{ url_for('post_admin.save_post_working_copy', post_id=live_id) }}{% elif is_edit %}{{ urls.live }}{% else %}{{ url_for('post_admin.new_post', slug=request.args.get('slug')) }}{% endif %}">
   <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="_edit_token" value="{{ edit_token }}">
   {% with noun="post", item=post, list_url=url_for('post_admin.list_posts') %}{% include "admin/_editor_head.html" %}{% endwith %}
@@ -40,7 +40,7 @@
 
       <fieldset>
         <label for="slug">Slug</label>
-        <input type="text" name="slug" id="slug" required pattern="[a-z0-9-]+"
+        <input type="text" name="slug" id="slug" required pattern="{{ (post.slug if post else request.args.get('slug', ''))|slug_pattern }}" title="Lowercase letters a-z, digits and hyphens"
                value="{{ form.get('slug', '') }}">
         {# A working copy inserts its redirect when promoted, see the head. #}
         {% if is_edit and not is_wc %}

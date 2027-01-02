@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -11,10 +13,13 @@ from flask.testing import FlaskClient
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
+import bragi
 from bragi.apps.delivery import create_delivery_app
 from bragi.core.models.page import Page
 from bragi.core.models.page_working_copy import PageWorkingCopy
+from bragi.core.models.post import Post
 from bragi.core.models.site import Site
+from bragi.core.text import slug_pattern
 from bragi.settings import settings
 from tests.conftest import csrf_token, save_page
 from tests.integration import test_admin_link_permissions as links
@@ -457,3 +462,72 @@ def test_an_empty_site_invites_a_first_page(client: FlaskClient) -> None:
     soup = _soup(client)
     assert "No pages yet" in soup.get_text()
     assert soup.select_one("table, .list-bar, .bulk-actions-bar") is None
+
+
+def _accepted(html: str, *slugs: str) -> list[bool]:
+    """Which slugs the browser lets you save in this form."""
+    field = BeautifulSoup(html, "html.parser").select_one("#slug")
+    assert field is not None
+    # Python has no \\u{...}, which a browser reads as one literal character.
+    pattern = re.sub(
+        r"\\u\{(\w+)\}", lambda m: re.escape(chr(int(m[1], 16))), str(field["pattern"])
+    )
+    return [bool(re.fullmatch(pattern, slug)) for slug in slugs]
+
+
+@pytest.mark.parametrize("slug", ["/", "caf\u00e9", "what?", "a+b"])
+@pytest.mark.parametrize("kind", ["pages", "posts"])
+def test_the_editor_accepts_the_saved_slug(
+    client: FlaskClient, db_session: Session, pages: dict[str, Page], kind: str, slug: str
+) -> None:
+    row: Page | Post = _add(db_session, slug)
+    if kind == "posts":
+        row = Post(site_id=row.site_id, slug=slug, title="T", author_id=row.author_id)
+        db_session.add(row)
+        db_session.commit()
+    url = f"/admin/sites/blog/{kind}/{row.id}/edit"
+    html = client.get(url).text
+    tried = (slug, "new-slug", "New Slug", "a/b")
+    assert _accepted(html, *tried) == [True, True, False, False]
+    # A preview shows what you typed, which doesn't make it valid.
+    form = {
+        str(field["name"]): str(field.get("value", ""))
+        for field in BeautifulSoup(html, "html.parser").select("form.editor input[name]")
+    }
+    form |= {"slug": "New Slug", "_metadata_preview": "1"}
+    resp = client.post(url, data=form)
+    assert resp.status_code == 200 and 'value="New Slug"' in resp.text
+    assert _accepted(resp.text, *tried) == [True, True, False, False]
+
+
+@pytest.mark.parametrize("kind", ["pages", "posts"])
+def test_a_new_item_accepts_the_address_from_the_404_list(client: FlaskClient, kind: str) -> None:
+    html = client.get(f"/admin/sites/blog/{kind}/new?slug=Old%20Name").text
+    assert _accepted(html, "Old Name", "new-slug", "New Slug") == [True, True, False]
+    form = BeautifulSoup(html, "html.parser").select_one("form.editor")
+    assert form is not None
+    data = {"slug": "Old Name", "_csrf_token": csrf_token(client)}
+    html = client.post(str(form["action"]), data=data).text  # no title
+    assert _accepted(html, "Old Name", "new-slug", "New Slug") == [True, True, False]
+    html = client.get(f"/admin/sites/blog/{kind}/new").text
+    assert _accepted(html, "new-slug", "New Slug") == [True, False]
+
+
+def test_recompute_keeps_the_saved_slug_valid(client: FlaskClient, db_session: Session) -> None:
+    page = _add(db_session, "caf\u00e9")
+    resp = client.post(
+        f"/admin/sites/blog/pages/{page.id}/recompute-slug-preview",
+        data={"title": "New", "_csrf_token": csrf_token(client)},
+    )
+    assert resp.status_code == 200
+    assert _accepted(resp.text, "caf\u00e9", "new", "New Slug") == [True, True, False]
+
+
+def test_browsers_understand_the_patterns_of_the_forms() -> None:
+    """One `-` at the end of a class without a backslash, and they check nothing."""
+    templates = list(Path(bragi.__file__).parent.rglob("*.html"))
+    patterns = [
+        p for t in templates for p in re.findall(r'pattern="([^"]*)"', t.read_text("utf-8"))
+    ]
+    assert len(patterns) >= 7
+    assert [p for p in [*patterns, slug_pattern("a")] if re.search(r"[^\\]-\]", p)] == []
