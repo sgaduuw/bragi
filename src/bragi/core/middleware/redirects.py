@@ -48,10 +48,8 @@ from werkzeug.wrappers import Response
 
 from bragi.core.errors import render_error
 from bragi.core.models.redirect import RedirectSource
+from bragi.core.redirects import MAX_REDIRECT_HOPS
 
-# Far more than a page is renamed in practice, so a chain that gets here
-# has no end.
-MAX_REDIRECT_HOPS = 20
 # A regex rule can double the address with every hop.
 MAX_ADDED_LENGTH = 2048
 

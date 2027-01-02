@@ -73,6 +73,15 @@ def _probe(data: bytes) -> ImageMetadata | None:
         return None
 
 
+def _eight_bit(img: Image.Image) -> Image.Image:
+    """16-bit greyscale as 8-bit. Pillow's own conversion makes nearly all of it white."""
+    if not img.mode.startswith("I;16"):
+        return img
+    grey = img.convert("I").point(lambda value: value * (1 / 256)).convert("L")
+    grey.info.pop("transparency", None)  # a 16-bit value, which could hide another shade
+    return grey
+
+
 def _resize(data: bytes, target_width: int) -> bytes | None:
     """Rescale `data` to fit `target_width`, preserving aspect ratio.
 
@@ -93,7 +102,7 @@ def _resize(data: bytes, target_width: int) -> bytes | None:
             # phone photo with Orientation=6 in EXIF comes out rotated
             # 90° because the browser's auto-rotate is consumed at
             # display time on the original, not at resample time here.
-            oriented = ImageOps.exif_transpose(img) or img
+            oriented = _eight_bit(ImageOps.exif_transpose(img) or img)
             if oriented.width <= target_width:
                 # Don't upscale; the source already covers this slot.
                 return None
@@ -126,7 +135,7 @@ def square_png(data: bytes, size: int) -> bytes | None:
     try:
         with Image.open(io.BytesIO(data), formats=_PILLOW_FORMATS) as img:
             # Pillow doesn't smooth these modes when it scales.
-            small = img.convert("RGBA") if img.mode in {"P", "1"} else img
+            small = img.convert("RGBA") if img.mode in {"P", "1"} else _eight_bit(img)
             small.thumbnail((size, size))
             upright = (ImageOps.exif_transpose(small) or small).convert("RGBA")
             side = max(upright.size)
@@ -214,7 +223,7 @@ def resize_and_encode(
             # because exif_transpose returns a fresh Image without
             # the format attribute.
             source_format = img.format
-            oriented = ImageOps.exif_transpose(img) or img
+            oriented = _eight_bit(ImageOps.exif_transpose(img) or img)
             if oriented.width <= target_width:
                 return None
             target_height = round(oriented.height * target_width / oriented.width)

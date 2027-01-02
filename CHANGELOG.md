@@ -6,6 +6,15 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- Old addresses of posts keep working when the blog gets another date style in its addresses, or when a page with another style becomes the blog. `/blog/2026/01/hello/` gave a 404 after a change to years only. A redirect you made for the old address still wins.
+- Changing the name of the tag folder under Site settings leads the old tag addresses to the new ones, also when you change the home page in the same save. They gave a 404. For a name you changed before this version, add a prefix redirect by hand, such as `/blog/tag/` to `/blog/topics/`.
+- Old addresses of posts work after a draft page becomes the blog and is published later, unless the former blog was the home page. They gave a 404.
+- Old addresses of tags from a WordPress import with encoded characters work after the blog is renamed or moved.
+- Icons and smaller versions made from a 16-bit greyscale image are no longer almost completely white. For images you already have, use the button to make all smaller versions again under Media.
+- The ActivityPub profile tells other servers when to try again if the database is locked.
+- Requests to open `/webmentions` and `/actor/inbox` in a browser stay out of the 404 list. If you set `BRAGI_NOTFOUND_BLOCKLIST`, your own list still replaces the default.
+
 ## [1.60.0] - 2027-01-02
 
 ### Added

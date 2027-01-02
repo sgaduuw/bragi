@@ -17,6 +17,7 @@ from flask import Blueprint, abort, g, jsonify, request
 from flask.typing import ResponseReturnValue
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
+from werkzeug.exceptions import ServiceUnavailable
 
 from bragi.contrib.activitypub.activities import (
     actor_document,
@@ -111,7 +112,7 @@ def actor() -> ResponseReturnValue:
         ensure_keypair(site)
     except OperationalError:
         LOG.exception("Failed to store the ActivityPub key of site %s", site.slug)
-        abort(503)
+        raise ServiceUnavailable(retry_after=5) from None
     with SessionLocal() as db:
         keypair = db.get_one(SiteKeypair, site.id)
         public_pem = keypair.public_key_pem

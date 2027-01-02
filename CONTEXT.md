@@ -675,8 +675,12 @@ Resolution order in the request pipeline:
    default; otherwise renaming a slug could accidentally orphan
    a post.
 2. Plugin `resolve_redirect()` hook; first non-None wins.
-3. Redirects table: exact, then prefix (longest-first), then regex
-   as last resort.
+3. Redirects table: exact, then prefix (longest-first), then regex.
+   As last resort the blog's own earlier addresses (`_address_in_blog`): a
+   public post with that slug but other date parts, or a former name of the
+   tag segment (kept in `Site.extra_settings`). Rows for those would have to
+   follow every move of the blog. Also if rules left by edits only go round
+   in a circle there.
 4. Follow the chain to its end, stopping at the first target that serves
    content (rules from earlier edits may lead on from an address that
    is live again); loop detected gets logged and served as 500, or as a

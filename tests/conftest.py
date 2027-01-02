@@ -125,14 +125,11 @@ def csrf_token(client: FlaskClient, *, path: str = "/auth/login") -> str:
     return token
 
 
-def save_page(client: FlaskClient, page_id: int, *, site_slug: str = "blog", **changes: str) -> Any:
-    """Save a page in its editor with `changes`, the rest as the form has it."""
+def form_values(client: FlaskClient, path: str, selector: str) -> dict[str, str]:
+    """What a browser would send for the form at `path`."""
     from bs4 import BeautifulSoup
 
-    path = f"/admin/sites/{site_slug}/pages/{page_id}/edit"
-    form = BeautifulSoup(client.get(path).data, "html.parser").select_one(
-        "form[data-editor-recovery]"
-    )
+    form = BeautifulSoup(client.get(path).data, "html.parser").select_one(selector)
     assert form is not None
     data = {
         str(i["name"]): str(i.get("value", ""))
@@ -141,11 +138,16 @@ def save_page(client: FlaskClient, page_id: int, *, site_slug: str = "blog", **c
     }
     for select_ in form.select("select[name]"):
         chosen = select_.select_one("option[selected]") or select_.select_one("option")
-        assert chosen is not None
-        data[str(select_["name"])] = str(chosen.get("value", ""))
+        data[str(select_["name"])] = str(chosen.get("value", "")) if chosen else ""
     for area in form.select("textarea[name]"):
         data[str(area["name"])] = area.get_text()
-    return client.post(path, data=data | changes)
+    return data
+
+
+def save_page(client: FlaskClient, page_id: int, *, site_slug: str = "blog", **changes: str) -> Any:
+    """Save a page in its editor with `changes`, the rest as the form has it."""
+    path = f"/admin/sites/{site_slug}/pages/{page_id}/edit"
+    return client.post(path, data=form_values(client, path, "form[data-editor-recovery]") | changes)
 
 
 @pytest.fixture
