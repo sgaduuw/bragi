@@ -482,3 +482,40 @@ def test_redirects_nav_entry_registered(admin_app: Flask) -> None:
 
 def test_redirects_plugin_registers_admin_blueprint(admin_app: Flask) -> None:
     assert "redirect_admin" in admin_app.blueprints
+
+
+@pytest.mark.parametrize(
+    ("match_type", "typed", "stored"),
+    [
+        ("exact", "/caf%C3%A9/", "/caf\u00e9/"),
+        ("prefix", "/caf%c3%a9/", "/caf\u00e9/"),
+        ("exact", "/50%/", "/50%/"),
+        ("exact", "/bad%FF/", "/bad\ufffd/"),
+        ("regex", "/a%20b/(.*)", "/a%20b/(.*)"),
+    ],
+)
+def test_a_pasted_source_path_is_stored_decoded(
+    admin_app: Flask,
+    db_session_factory: sessionmaker[Session],
+    match_type: str,
+    typed: str,
+    stored: str,
+) -> None:
+    """A browser copies an address encoded, and requests are matched decoded."""
+    client = admin_app.test_client()
+    _login(client)
+    url = "/admin/sites/blog/redirects/new"
+    data = {
+        "_csrf_token": csrf_token(client, path=url),
+        "source_path": typed,
+        "target": "/new/",
+        "status_code": "301",
+        "match_type": match_type,
+        "active": "on",
+    }
+    assert client.post(url, data=data).status_code == 302
+    with db_session_factory() as db:
+        assert db.scalars(select(Redirect.source_path)).all() == [stored]
+    if match_type != "regex":
+        resp = create_delivery_app().test_client().get(typed, base_url="https://blog.example.com")
+        assert (resp.status_code, resp.location) == (301, "/new/")

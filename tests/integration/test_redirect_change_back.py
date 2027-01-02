@@ -1444,3 +1444,32 @@ def test_blog_taken_offline_and_back_with_a_draft_at_an_old_address(
         blog._save("blog", status=status)
     for path in ("/blog/hello/", "/next/hello/"):
         assert blog.lands_on(path) == "/next/x/"
+
+
+@pytest.mark.parametrize("edit", ["", "rename", "move parent"])
+@pytest.mark.parametrize("style", ["flat", "year"])
+def test_draft_page_replaces_the_blog_on_the_home_page(
+    blog: Blog, db_session_factory: sessionmaker[Session], edit: str, style: str
+) -> None:
+    _tag(blog, db_session_factory, "red")
+    _set_post(db_session_factory, blog.ids["post"], published_at=datetime(2020, 1, 2))
+    _style(db_session_factory, blog.ids["blog"], "year")
+    _make_home(db_session_factory, blog.ids["blog"])
+    with db_session_factory() as db:
+        blog.ids["next"] = _page(db, "next", blog.ids["docs"])
+        db.execute(update(Page).where(Page.id == blog.ids["next"]).values(status="draft"))
+        db.commit()
+    _style(db_session_factory, blog.ids["next"], style)
+    blog._save("next", status="draft", kind="post_index", acknowledge_swap="1")
+    new = "/docs/next/"
+    if edit == "rename":
+        blog._save("next", slug="later")
+        new = "/docs/later/"
+    elif edit == "move parent":
+        blog.slug("docs", "manual")
+        new = "/manual/next/"
+    blog._save("next", status="published", kind="post_index")
+    post = "2020/hello/" if style == "year" else "hello/"
+    assert blog.lands_on("/2020/hello/") == new + post
+    for path in ("tag/red/", "tag/red/feed.xml", "archive/"):
+        assert blog.lands_on(f"/{path}") == new + path

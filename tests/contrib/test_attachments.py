@@ -4210,3 +4210,54 @@ def test_media_selection_works_without_javascript(admin_app, db_session_factory)
     assert checkbox is not None and checkbox["form"] == form["id"]
     assert checkbox["aria-label"] == "Select select.txt"
     assert b"bulk_select.js" not in response.data
+
+
+@pytest.mark.parametrize("button", ["regenerate-missing", "regenerate-all"])
+def test_images_without_a_size_are_measured(
+    admin_app: Flask,
+    db_session_factory: sessionmaker[Session],
+    tmp_attachments_root: Path,
+    button: str,
+) -> None:
+    """Older imports stored no width, so those images had no smaller versions."""
+    from bragi.core import storage
+    from bragi.core.models.attachment_rendition import AttachmentRendition
+
+    exif = Image.Exif()
+    exif[0x0112] = 6  # on its side
+    buffer = io.BytesIO()
+    Image.new("RGB", (1000, 2000)).save(buffer, format="JPEG", exif=exif)
+    files = {
+        "photo.jpg": ("image/jpeg", buffer.getvalue()),
+        "broken.jpg": ("image/jpeg", b"no image"),
+        "a.pdf": ("application/pdf", b"%PDF"),
+        "gone.jpg": ("image/jpeg", None),
+    }
+    with db_session_factory() as db:
+        site = db.scalars(select(Site).where(Site.slug == "blog")).one()
+        for name, (content_type, data) in files.items():
+            key = "f" * 64
+            if data is not None:
+                key, _ = storage.store_original(
+                    site.upload_folder, content_type=content_type, data=data
+                )
+            db.add(
+                Attachment(
+                    site_id=site.id,
+                    filename=name,
+                    content_type=content_type,
+                    size_bytes=10,
+                    storage_key=key,
+                )
+            )
+        db.commit()
+    client = admin_app.test_client()
+    _login(client)
+    token = csrf_token(client, path="/admin/sites/blog/attachments/")
+    url = f"/admin/sites/blog/attachments/{button}"
+    assert client.post(url, data={"_csrf_token": token}).status_code == 302
+    with db_session_factory() as db:
+        sizes = {a.filename: (a.width, a.height) for a in db.scalars(select(Attachment))}
+        assert sizes.pop("photo.jpg") == (2000, 1000)
+        assert set(sizes.values()) == {(None, None)}
+        assert len(db.scalars(select(AttachmentRendition)).all()) == 9

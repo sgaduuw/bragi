@@ -379,6 +379,7 @@ def _remake_renditions(db: Session, site: Site, app: Any) -> int:
     longer made. The others stay until the worker replaces them. Returns
     the number queued.
     """
+    _measure_images(db, site, app)
     keys = storage_keys_in_use(db, site.id)
     db.execute(
         sa_delete(AttachmentRendition).where(
@@ -391,6 +392,38 @@ def _remake_renditions(db: Session, site: Site, app: Any) -> int:
     db.commit()
     remove_unused_files(db, site.id, site.upload_folder, keys)
     return added
+
+
+def _measure_images(db: Session, site: Site, app: Any) -> None:
+    """Fill in the size of images that have none, as some importers stored them.
+
+    Call before anything is written: it reads files, and a write keeps the
+    database locked until the commit.
+    """
+    registry = app.extensions["registry"]
+    images = db.execute(
+        select(Attachment.id, Attachment.storage_key, Attachment.content_type).where(
+            Attachment.site_id == site.id, Attachment.width.is_(None)
+        )
+    ).all()
+    sizes = []
+    for id_, key, content_type in images:
+        processor = registry.image_processor_for(content_type)
+        if processor is None:
+            continue
+        try:
+            meta = processor.probe(storage_read_bytes(site.upload_folder, key))
+        except OSError:
+            continue  # the file is gone
+        if meta is not None:
+            sizes.append((id_, key, meta))
+    for id_, key, meta in sizes:
+        # Compare the file too: SQLite reuses the id of a deleted image.
+        db.execute(
+            update(Attachment)
+            .where(Attachment.id == id_, Attachment.storage_key == key)
+            .values(width=meta.width, height=meta.height)
+        )
 
 
 def _enqueue_missing_renditions(db: Session, site: Site, app: Any) -> int:
@@ -462,14 +495,15 @@ def regenerate_missing(site_slug: str) -> None:
     already present. The worker
     (`bragi media process-renditions`) drains them later.
 
-    Non-image attachments (no `width` recorded on the row) are
-    skipped.
+    Images without a recorded size are measured first; other files
+    are skipped.
     """
     with SessionLocal() as db:
         site = db.execute(select(Site).where(Site.slug == site_slug)).scalar_one_or_none()
         if site is None:
             click.echo(f"No site with slug {site_slug!r}.", err=True)
             raise click.exceptions.Exit(1)
+        _measure_images(db, site, current_app)
         added = _enqueue_missing_renditions(db, site, current_app)
         db.commit()
     click.echo(f"Enqueued {added} pending rendition(s) for site {site_slug!r}.")

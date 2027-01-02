@@ -464,7 +464,10 @@ def _keep_address(session: Any, site: Site, page: Page, old_path: str, addresses
     # The former blog leads to a draft that took over its posts.
     is_target = select(Redirect.id).where(
         Redirect.site_id == site.id,
-        Redirect.target == old_path,
+        # A blog that was the home page has rules for its posts only.
+        Redirect.target.startswith(old_path, autoescape=True)
+        if page.kind == PageKind.POST_INDEX
+        else Redirect.target == old_path,
         Redirect.source.in_(RedirectSource.FROM_EDITS),
         Redirect.active,
     )
@@ -714,4 +717,4 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
                     )
                 if site.home_page_id == item.id:
                     style = normalize_permalink_style(item.extra_settings.get("permalink_style"))
-                    redirect_posts_from_root(session, site, style=style)
+                    redirect_posts_from_root(session, site, style=style, blog=new_post_index)

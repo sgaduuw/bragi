@@ -6,6 +6,12 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- A redirect works if you paste its source path from a browser, such as `/caf%C3%A9/`. It was saved that way and never matched. Save an existing redirect like that again to repair it.
+- Images from older imports without a stored size get smaller versions when you choose "Make missing sizes" or "Remake all sizes" under Media. They were skipped.
+- Old addresses of posts and tags work after a draft page replaces the blog on the home page and is published later. They gave a 404.
+- If removing unused files fails, the log line is no longer thousands of file names long.
+
 ## [1.60.1] - 2027-01-02
 
 ### Fixed

@@ -396,3 +396,16 @@ def test_a_remade_size_never_shows_a_half_written_file(
         storage.store_rendition("blog", key, width=8, format_slug="webp", data=b"new one")
         assert reader.read() == b"old"
     assert storage.read_bytes("blog", f"{key}/8/webp") == b"new one"
+
+
+def test_a_failed_clean_up_logs_a_short_line(
+    db_session: Session,  # noqa: F811
+    site_id: int,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    backend = replace(storage.LocalStorageBackend, remove=lambda *_: 1 / 0)
+    monkeypatch.setattr(storage, "resolve", lambda: backend)
+    remove_unused_files(db_session, site_id, "new", [f"{n:064}" for n in range(5000)])
+    [record] = caplog.records
+    assert "5000" in record.getMessage() and len(record.getMessage()) < 1000

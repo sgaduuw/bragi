@@ -14,7 +14,7 @@ import re
 from collections.abc import Callable
 from contextlib import suppress
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from sqlalchemy import and_, func, or_, select
 
@@ -26,6 +26,7 @@ from bragi.core.models.tag import Tag
 from bragi.core.url import (
     _permalink_date_segments,
     former_tag_segments,
+    normalize_permalink_style,
     page_url_for,
     permalink_style_for,
     post_index_url_for,
@@ -212,23 +213,30 @@ def rules_by_hand(session: Any, site_id: int) -> Callable[[str], bool]:
     )
 
 
-def redirect_posts_from_root(session: Any, site: Site, *, style: str | None = None) -> None:
+def redirect_posts_from_root(
+    session: Any, site: Site, *, style: str | None = None, blog: Page | None = None
+) -> None:
     """Rules for posts and tags that were at `/`, when the blog stops being home.
 
     One each: a PREFIX rule for `/` would catch every address of the site.
-    Rules made by hand stay. `style` is the permalink style the posts had, if
-    another page is the blog now.
+    Rules made by hand stay. If another page is the blog now, pass it as `blog`
+    and the permalink style the posts had as `style`. A draft counts too: the
+    rules work once it is published.
     """
     session.flush()  # callers may not have, and this reads the tables
     index = post_index_url_for(site, db=session)
+    new_style = permalink_style_for(site, db=session)
+    if index is None and blog is not None:
+        index = page_url_for(blog, db=session)
+        new_style = normalize_permalink_style(blog.extra_settings.get("permalink_style"))
     if index is None or index == "/":
         return
     if style is None:
-        style = permalink_style_for(site, db=session)
+        style = new_style
     by_hand = rules_by_hand(session, site.id)
 
-    def add(old: str, new: str | None, match_type: str = MatchType.EXACT) -> None:
-        if new is not None and not by_hand(old):
+    def add(old: str, new: str, match_type: str = MatchType.EXACT) -> None:
+        if not by_hand(old):
             upsert_redirect(
                 session,
                 site_id=site.id,
@@ -244,13 +252,17 @@ def redirect_posts_from_root(session: Any, site: Site, *, style: str | None = No
         or_(Post.status.in_(_PUBLIC), Post.published_at.is_not(None)),
     )
     for slug, published_at, status in session.execute(posts).all():
-        old = "/" + "/".join([*_permalink_date_segments(published_at, style), slug]) + "/"
+        old, tail = (
+            "/".join([*_permalink_date_segments(published_at, s), slug]) + "/"
+            for s in (style, new_style)
+        )
+        old = f"/{old}"
         # An offline post may not take over the old address of another one.
         if status in _PUBLIC or not edit_rules_lead_to(session, site.id, old):
-            add(old, post_url_for(site, slug, published_at=published_at, db=session))
+            add(old, index + tail)
     segment = tag_segment_for(site)
     for slug in session.scalars(select(Tag.slug).where(Tag.site_id == site.id)).all():
-        add(f"/{segment}/{slug}/", tag_url_for(site, slug, db=session))
+        add(f"/{segment}/{slug}/", f"{index}{segment}/{quote(slug, safe=':')}/")
     # The feeds of the tags, and the archive. A page may have had that name.
     for name in (segment, *former_tag_segments(site), "archive"):
         page_moved = select(Redirect.id).where(
