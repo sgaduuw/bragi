@@ -687,8 +687,8 @@ def show_page(slug_path: str) -> ResponseReturnValue:
     #    is always the last segment and is unique per site, so the date
     #    parts are validated for shape but not matched against the post
     #    (the on-page canonical link dedupes an off-date URL). A flat URL
-    #    under a dated style does not resolve: a 404 is the accepted
-    #    fallout when the operator switches structure.
+    #    under a dated style does not resolve here: the redirects plugin
+    #    leads it to the current address, after any rule made by hand.
     depth = permalink_depth(permalink_style_for(site))
     if len(remainder) == depth + 1 and valid_permalink_date_segments(remainder[:depth]):
         response = render_post(site, remainder[-1])
@@ -700,7 +700,7 @@ def show_page(slug_path: str) -> ResponseReturnValue:
     # no dated URL to advertise, so `post_url_for` emits its flat
     # `<index>/<slug>/` even under a dated style. Resolve that here (only
     # when the post is genuinely dateless) so a post's advertised URL
-    # always works. A dated post's own flat URL still 404s (the fallout).
+    # always works. A dated post's own flat URL redirects, see above.
     if depth > 0 and len(remainder) == 1:
         response = render_post(site, remainder[0], require_dateless=True)
         if response is not None:

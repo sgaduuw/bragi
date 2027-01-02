@@ -11,7 +11,7 @@ import pytest
 from PIL import Image, features
 
 from bragi.core import image_processor
-from bragi.core.image_processor import resize_and_encode
+from bragi.core.image_processor import _resize, resize_and_encode, square_png
 
 
 def _make_png_bytes(width: int, height: int, color: str = "red") -> bytes:
@@ -34,6 +34,21 @@ def test_resize_and_encode_round_trips(target_format: str) -> None:
     with Image.open(io.BytesIO(out)) as img:
         assert img.width == 32
         assert img.height == 16
+
+
+def test_16_bit_greyscale_keeps_its_brightness() -> None:
+    src = io.BytesIO()
+    Image.new("I;16", (64, 64), 0x4000).save(src, format="PNG")
+    made = [
+        resize_and_encode(src.getvalue(), target_width=32, target_format=f)
+        for f in ("original", "webp", "avif")
+    ]
+    for data in (*made, _resize(src.getvalue(), 32), square_png(src.getvalue(), 32)):
+        assert data is not None
+        with Image.open(io.BytesIO(data)) as img:
+            grey = img.convert("RGB").getpixel((5, 5))
+        assert isinstance(grey, tuple)
+        assert abs(grey[0] - 0x40) <= 2
 
 
 def test_pillow_encodes_avif_without_a_plugin() -> None:

@@ -63,11 +63,11 @@ def upsert_redirect(
     can't stack a duplicate.
 
     A PREFIX rule turns off the EXACT rules earlier edits left for the
-    content that moves along, see `_turn_off_outdated_rules`. Pass
+    content that moves along, see `turn_off_outdated_rules`. Pass
     `posts_move=False` if the posts were not below `source_path`.
     """
     if match_type == MatchType.PREFIX:
-        _turn_off_outdated_rules(session, site_id, source_path, target, posts_move)
+        turn_off_outdated_rules(session, site_id, source_path, target, posts_move)
     existing = session.execute(
         select(Redirect).where(
             Redirect.site_id == site_id,
@@ -98,8 +98,8 @@ def upsert_redirect(
     session.flush()
 
 
-def _turn_off_outdated_rules(
-    session: Any, site_id: int, old: str, new: str, posts_move: bool
+def turn_off_outdated_rules(
+    session: Any, site_id: int, old: str, new: str, posts_move: bool = True
 ) -> None:
     """Turn off rules left by edits for content that moves from `old` to `new`.
 
@@ -123,7 +123,8 @@ def _turn_off_outdated_rules(
     urls: list[str | None] = [new]
     offline: set[str] = set()
     site = session.get(Site, site_id)
-    if posts_move and rules and site is not None and post_index_url_for(site, db=session) == new:
+    index = post_index_url_for(site, db=session) if posts_move and rules and site else None
+    if site is not None and index and new in (index, f"{index}{tag_segment_for(site)}/"):
         posts = select(Post.slug, Post.published_at, Post.status).where(Post.site_id == site_id)
         for slug, published_at, status in session.execute(posts):
             url = post_url_for(site, slug, published_at=published_at, db=session)
@@ -246,6 +247,22 @@ def redirect_posts_from_root(session: Any, site: Site, *, style: str | None = No
         )
         if session.scalar(page_moved.limit(1)) is None:
             add(f"/{name}/", f"{index}{name}/", MatchType.PREFIX)
+
+
+def redirect_tag_segment(session: Any, site: Site, old_segment: str) -> None:
+    """Lead the addresses of tags to the segment that `site` uses for them now."""
+    index = post_index_url_for(site, db=session)
+    old, new = f"{index}{old_segment}/", f"{index}{tag_segment_for(site)}/"
+    if index is None or old == new or rules_by_hand(session, site.id)(old):
+        return
+    upsert_redirect(
+        session,
+        site_id=site.id,
+        source_path=old,
+        target=new,
+        match_type=MatchType.PREFIX,
+        source=RedirectSource.TAG_CHANGE,
+    )
 
 
 def redirect_home_page(session: Any, page: Page, *, posts_move: bool = True) -> None:

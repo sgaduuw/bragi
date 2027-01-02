@@ -11,6 +11,7 @@ from unittest.mock import patch
 from urllib.parse import unquote
 
 import pytest
+from bs4 import BeautifulSoup
 from flask.testing import FlaskClient
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
@@ -1138,3 +1139,111 @@ def test_imported_tag_and_archive_when_the_blog_stops_being_the_home_page(
     _make_home(db_session_factory, blog.ids["docs"])
     assert blog.lands_on("/tag/caf%25C3%25A9/") == "/blog/tag/caf%25C3%25A9/"
     assert blog.lands_on("/archive/") == "/blog/archive/"
+
+
+def _style(factory: sessionmaker[Session], page_id: int, style: str) -> None:
+    with factory() as db:
+        index = db.get(Page, page_id)
+        assert index is not None
+        index.extra_settings = {"permalink_style": style}
+        db.commit()
+
+
+@pytest.mark.parametrize("change", ["style", "other index", "rename and style"])
+def test_posts_get_another_date_in_their_address(
+    blog: Blog, db_session_factory: sessionmaker[Session], change: str
+) -> None:
+    _style(db_session_factory, blog.ids["blog"], "year_month")
+    _set_post(db_session_factory, blog.ids["post"], published_at=datetime(2020, 1, 2))
+    assert blog.delivery.get("/blog/2020/01/hello/", base_url=HOST).status_code == 200
+    if change == "rename and style":
+        blog.slug("post", "new")
+    if change == "other index":
+        blog.make_index("x")
+        new = "/x/hello/"
+    else:
+        _style(db_session_factory, blog.ids["blog"], "year")
+        new = "/blog/2020/new/" if change == "rename and style" else "/blog/2020/hello/"
+    assert blog.lands_on("/blog/2020/01/hello/") == new
+
+
+def test_rule_by_hand_wins_from_the_date_in_an_address(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _add_rules(db_session_factory, ("/blog/2020/hello/", "/docs/", "exact"))
+    assert blog.lands_on("/blog/2020/hello/") == "/docs/"
+
+
+@pytest.mark.parametrize(
+    "path", ["/blog/nodate/hello/", "/blog/2020/draft/", "/2020/hello/", "/blog/2020/1/2/3/hello/"]
+)
+def test_no_post_behind_an_address_with_a_date(
+    blog: Blog, db_session_factory: sessionmaker[Session], path: str
+) -> None:
+    _add_draft_post(db_session_factory, blog.ids["post"], "draft")
+    assert blog.delivery.get(path, base_url=HOST).status_code == 404
+
+
+def _save_site(blog: Blog, **changes: str) -> None:
+    path = "/admin/sites/blog/current/edit"
+    form = BeautifulSoup(blog.client.get(path).data, "html.parser").select_one(
+        "form:has([name=hostname])"
+    )
+    assert form is not None
+    data = {
+        str(i["name"]): str(i.get("value", ""))
+        for i in form.select("input[name]")
+        if i.get("type") != "checkbox" or i.has_attr("checked")
+    }
+    for box in form.select("select[name]"):
+        chosen = box.select_one("option[selected]") or box.select_one("option")
+        data[str(box["name"])] = str(chosen.get("value", "")) if chosen else ""
+    for area in form.select("textarea[name]"):
+        data[str(area["name"])] = area.get_text()
+    resp = blog.client.post(path, data=data | changes)
+    assert resp.status_code == 302, resp.text
+
+
+@pytest.mark.parametrize("home", [False, True])
+def test_folder_of_the_tags_gets_another_name(
+    blog: Blog, db_session_factory: sessionmaker[Session], home: bool
+) -> None:
+    """The tag was renamed and back, which leaves a rule at its own address."""
+    _tag(blog, db_session_factory, "red", "blue", "red")
+    if home:
+        _make_home(db_session_factory, blog.ids["blog"])
+    old = "/tag/" if home else "/blog/tag/"
+    assert blog.delivery.get(f"{old}red/", base_url=HOST).status_code == 200
+    _save_site(blog, setting_tag_segment="topics", home_page_id="")
+    for path in (f"{old}red/", f"{old}blue/"):
+        assert blog.lands_on(path) == "/blog/topics/red/"
+    _save_site(blog, setting_tag_segment="tag", home_page_id="")
+    assert blog.lands_on("/blog/topics/red/") == "/blog/tag/red/"
+    assert blog.delivery.get("/blog/tag/dead/", base_url=HOST).status_code == 404
+
+
+def test_imported_tag_when_the_blog_is_renamed(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _tag(blog, db_session_factory, "caf%C3%A9")
+    blog.slug("blog", "journal")
+    assert blog.lands_on("/blog/tag/caf%25C3%25A9/") == "/journal/tag/caf%25C3%25A9/"
+
+
+@pytest.mark.parametrize("edit", [{}, {"slug": "later"}])
+def test_draft_page_becomes_the_blog_and_goes_online_later(
+    blog: Blog, db_session_factory: sessionmaker[Session], edit: dict[str, str]
+) -> None:
+    for slug in ("new", "hello"):
+        blog.slug("post", slug)
+    with db_session_factory() as db:
+        blog.ids["next"] = _page(db, "next")
+        db.execute(update(Page).where(Page.id == blog.ids["next"]).values(status="draft"))
+        db.commit()
+    blog._save("next", status="draft", kind="post_index", acknowledge_swap="1")
+    assert blog.delivery.get("/blog/", base_url=HOST).status_code == 200
+    if edit:
+        blog._save("next", status="draft", kind="post_index", **edit)
+    blog._save("next", status="published", kind="post_index")
+    for path in ("/blog/hello/", "/blog/new/"):
+        assert blog.lands_on(path) == f"/{edit.get('slug', 'next')}/hello/"
