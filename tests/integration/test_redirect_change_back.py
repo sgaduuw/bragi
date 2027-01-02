@@ -1424,3 +1424,23 @@ def test_dead_links_stay_cheap_after_many_renames(
     with patch.object(redirects, "_never_ends") as never_ends:
         assert blog.delivery.get("/blog/dead/", base_url=HOST).status_code == 404
     never_ends.assert_not_called()
+
+
+def test_blog_taken_offline_and_back_with_a_draft_at_an_old_address(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    """The rules go round in a circle that passes the post."""
+    for key, slug in (
+        ("post", "x"),
+        ("blog", "next"),
+        ("post", "hello"),
+        ("blog", "blog"),
+        ("post", "x"),
+        ("blog", "next"),
+    ):
+        blog.slug(key, slug)
+    _add_draft_post(db_session_factory, blog.ids["post"], "hello")
+    for status in ("draft", "published"):
+        blog._save("blog", status=status)
+    for path in ("/blog/hello/", "/next/hello/"):
+        assert blog.lands_on(path) == "/next/x/"

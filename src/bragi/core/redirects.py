@@ -153,7 +153,9 @@ def turn_off_outdated_rules(
             rule.active = False
         elif url in moved or url in offline:
             led_to = edit_rules_lead_to(session, site_id, rule.source_path)
-            if not led_to & moved if url in moved else rule.source_path in led_to:
+            if keep_working and led_to & moved:
+                continue
+            if url in moved or rule.source_path in led_to:
                 rule.active = False
     session.flush()
 
