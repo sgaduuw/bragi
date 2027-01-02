@@ -1379,3 +1379,48 @@ def test_page_moved_below_the_blog_on_the_home_page(
     blog.slug("x", "hello")
     blog.move("x", "blog")
     assert blog.lands_on("/hello/") == "/blog/hello/"
+
+
+def test_folder_of_the_tags_gets_a_third_name(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _tag(blog, db_session_factory, "red")
+    for name in ("topics", "labels"):
+        _folder(blog, name)
+    for path in ("/blog/tag/red/", "/blog/topics/red/"):
+        assert blog.lands_on(path) == "/blog/labels/red/"
+
+
+@pytest.mark.parametrize("value", [None, 5, "tag", [None, 5, {}]])
+def test_broken_list_of_former_folders(
+    blog: Blog, db_session_factory: sessionmaker[Session], value: object
+) -> None:
+    with db_session_factory() as db:
+        db.scalars(select(Site)).one().extra_settings = {"former_tag_segments": value}
+        db.commit()
+    assert blog.delivery.get("/blog/a/b/", base_url=HOST).status_code == 404
+    _tag(blog, db_session_factory, "red")
+    _folder(blog, "topics")
+    assert blog.lands_on("/blog/tag/red/") == "/blog/topics/red/"
+
+
+def test_rule_by_hand_wins_from_a_circle_at_the_same_address(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _style(db_session_factory, blog.ids["blog"], "year")
+    _set_post(db_session_factory, blog.ids["post"], published_at=datetime(2020, 1, 2))
+    for slug in ("journal", "blog"):
+        blog.slug("blog", slug)
+    _style(db_session_factory, blog.ids["blog"], "flat")
+    _add_rules(db_session_factory, ("/blog/2020/hello/", "/docs/", "exact"))
+    assert blog.lands_on("/blog/2020/hello/") == "/docs/"
+
+
+def test_dead_links_stay_cheap_after_many_renames(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    for slug in ("b", "c", "d", "e", "blog"):
+        blog.slug("blog", slug)
+    with patch.object(redirects, "_never_ends") as never_ends:
+        assert blog.delivery.get("/blog/dead/", base_url=HOST).status_code == 404
+    never_ends.assert_not_called()

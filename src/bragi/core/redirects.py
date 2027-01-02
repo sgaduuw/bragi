@@ -149,13 +149,12 @@ def turn_off_outdated_rules(
     moved = {unquote(url) for url in urls if url}
     for rule in rules:
         url = unquote(new + rule.source_path[len(old) :])
-        if keep_working and edit_rules_lead_to(session, site_id, rule.source_path) & moved:
-            continue
-        if url in moved or (
-            url in offline
-            and rule.source_path in edit_rules_lead_to(session, site_id, rule.source_path)
-        ):
+        if url in moved and not keep_working:
             rule.active = False
+        elif url in moved or url in offline:
+            led_to = edit_rules_lead_to(session, site_id, rule.source_path)
+            if not led_to & moved if url in moved else rule.source_path in led_to:
+                rule.active = False
     session.flush()
 
 

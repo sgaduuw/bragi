@@ -270,15 +270,11 @@ def resolve_redirect(site: Any, path: str) -> RedirectTarget | None:
             regex_hit = _resolve_regex(session, site.id, path)
             if regex_hit is not None:
                 row, resolved_target = regex_hit
-        # Something was renamed and renamed back, or a rule applies to its own result.
-        circle = (
-            row is not None
-            and row.source in RedirectSource.FROM_EDITS
-            and _never_ends(session, site.id, path)
-        )
-        if row is None or circle:
-            url = _address_in_blog(session, site, path, in_circle=circle)
-            if url is not None:
+        if row is None or row.source in RedirectSource.FROM_EDITS:
+            url = _address_in_blog(session, site, path, in_circle=row is not None)
+            # Something was renamed and renamed back, or a rule applies to its own
+            # result. Checked last: it costs a query for every step.
+            if url is not None and (row is None or _never_ends(session, site.id, path)):
                 return RedirectTarget(
                     target=url, status_code=301, source=RedirectSource.SLUG_CHANGE
                 )
