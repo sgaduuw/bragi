@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from sqlalchemy import create_engine, text
 
@@ -65,3 +66,34 @@ def test_held_logging_skips_read_only_transaction(monkeypatch) -> None:
         db.slow_write_logger.removeHandler(handler)
     # The CREATE transaction logs; the SELECT-only transaction does not.
     assert sum("held=" in m for m in records) == 1, records
+
+
+def test_held_logging_leaves_out_the_time_before_the_first_write(monkeypatch) -> None:
+    from bragi.core import db
+    from bragi.settings import settings
+
+    monkeypatch.setattr(settings, "slow_write_warn_ms", 200)
+    records: list[str] = []
+    handler = logging.Handler()
+    handler.emit = lambda record: records.append(record.getMessage())  # type: ignore[method-assign]
+    db.slow_write_logger.addHandler(handler)
+    try:
+        eng = create_engine("sqlite:///:memory:", future=True)
+        with eng.connect() as conn:
+            conn.execute(text("CREATE TABLE t (id INTEGER PRIMARY KEY)"))
+            conn.commit()
+            conn.execute(text("INSERT INTO t (id) VALUES (1)"))
+            time.sleep(0.3)
+            conn.rollback()  # never held until a commit
+            conn.execute(text("SELECT * FROM t")).all()
+            time.sleep(0.3)  # waiting for another website
+            conn.execute(text("INSERT INTO t (id) VALUES (1)"))
+            conn.commit()
+            assert records == []
+            conn.execute(text("INSERT INTO t (id) VALUES (2)"))
+            time.sleep(0.3)
+            conn.execute(text("INSERT INTO t (id) VALUES (3)"))
+            conn.commit()
+    finally:
+        db.slow_write_logger.removeHandler(handler)
+    assert len(records) == 1, records

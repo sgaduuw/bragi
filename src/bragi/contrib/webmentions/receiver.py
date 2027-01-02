@@ -70,6 +70,16 @@ MAX_SOURCE_BYTES = 1_000_000  # 1 MiB cap on the fetched source body
 bp = Blueprint("webmentions_receiver", __name__)
 
 
+@bp.route("/webmentions", methods=["GET"])
+def explain() -> ResponseReturnValue:
+    """Crawlers follow the address every page advertises; keep that out of the 404s."""
+    return (
+        "Send webmentions here with POST.\n",
+        405,
+        {"Allow": "POST", "Content-Type": "text/plain"},
+    )
+
+
 @bp.route("/webmentions", methods=["POST"])
 def receive() -> ResponseReturnValue:
     """Accept a webmention. Returns 202 on accept, 400 on bad input.

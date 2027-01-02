@@ -18,7 +18,7 @@
      standalone /team/. #}
   <div class="slug-input-row">
     {% if parent_path %}<span class="slug-prefix" aria-hidden="true"><code>{{ parent_path }}</code></span>{% endif %}
-    <input type="text" name="slug" id="slug" required pattern="[a-z0-9-]+"
+    <input type="text" name="slug" id="slug" required pattern="{{ slug|slug_pattern }}" title="Lowercase letters a-z, digits and hyphens"
            value="{{ slug }}">
     {% if is_edit %}
     <button type="button" class="btn secondary"

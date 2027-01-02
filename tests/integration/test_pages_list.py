@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -11,10 +13,13 @@ from flask.testing import FlaskClient
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
+import bragi
 from bragi.apps.delivery import create_delivery_app
 from bragi.core.models.page import Page
 from bragi.core.models.page_working_copy import PageWorkingCopy
+from bragi.core.models.post import Post
 from bragi.core.models.site import Site
+from bragi.core.text import slug_pattern
 from bragi.settings import settings
 from tests.conftest import csrf_token, save_page
 from tests.integration import test_admin_link_permissions as links
@@ -457,3 +462,35 @@ def test_an_empty_site_invites_a_first_page(client: FlaskClient) -> None:
     soup = _soup(client)
     assert "No pages yet" in soup.get_text()
     assert soup.select_one("table, .list-bar, .bulk-actions-bar") is None
+
+
+@pytest.mark.parametrize("slug", ["/", "caf\u00e9", "what?", "a+b", "plain"])
+@pytest.mark.parametrize("kind", ["pages", "posts"])
+def test_the_editor_accepts_the_slug_it_has_now(
+    client: FlaskClient, db_session: Session, pages: dict[str, Page], kind: str, slug: str
+) -> None:
+    row: Page | Post = _add(db_session, slug)
+    if kind == "posts":
+        row = Post(site_id=row.site_id, slug=slug, title="T", author_id=row.author_id)
+        db_session.add(row)
+        db_session.commit()
+    resp = client.get(f"/admin/sites/blog/{kind}/{row.id}/edit")
+    field = BeautifulSoup(resp.data, "html.parser").select_one("#slug")
+    assert field is not None and field["value"] == slug
+    # Python has no \\u{...}, which a browser reads as one literal character.
+    pattern = re.sub(
+        r"\\u\{(\w+)\}", lambda m: re.escape(chr(int(m[1], 16))), str(field["pattern"])
+    )
+    assert [
+        bool(re.fullmatch(pattern, value)) for value in (slug, "new-slug", "New Slug", slug + "!")
+    ] == [True, True, False, False]
+
+
+def test_browsers_understand_the_patterns_of_the_forms() -> None:
+    """One `-` at the end of a class without a backslash, and they check nothing."""
+    templates = list(Path(bragi.__file__).parent.rglob("*.html"))
+    patterns = [
+        p for t in templates for p in re.findall(r'pattern="([^"]*)"', t.read_text("utf-8"))
+    ]
+    assert len(patterns) >= 7
+    assert [p for p in [*patterns, slug_pattern("a")] if re.search(r"[^\\]-\]", p)] == []

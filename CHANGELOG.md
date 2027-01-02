@@ -6,6 +6,11 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- The slug fields of posts, pages, sites and datasets refuse anything but `a-z`, `0-9` and `-` again. Browsers skipped that check, so you could save `New Slug`, or `a/b`, which no address reaches. A slug that is already in use, such as an imported `café`, stays valid.
+- Visiting `/webmentions` says that it only takes webmentions, and no longer fills the list of 404s. Crawlers go there because every page mentions that address.
+- The "slow write transaction" warning counts from the first write. It included the time spent waiting for other websites while nothing was locked.
+
 ## [1.60.2] - 2027-01-02
 
 ### Fixed

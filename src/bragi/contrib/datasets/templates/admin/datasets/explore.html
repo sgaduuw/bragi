@@ -44,7 +44,7 @@
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
       <label for="q-name">Name</label>
       <input type="text" name="name" id="q-name" required
-             pattern="[a-z0-9][a-z0-9-]*" title="lowercase letters, digits, hyphens">
+             pattern="[a-z0-9][a-z0-9\-]*" title="lowercase letters, digits, hyphens">
       <label for="q-sql">SQL</label>
       <textarea name="sql" id="q-sql" rows="4" required
                 style="width: 100%; font-family: monospace;"></textarea>

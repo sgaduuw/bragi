@@ -40,7 +40,7 @@
 
       <fieldset>
         <label for="slug">Slug</label>
-        <input type="text" name="slug" id="slug" required pattern="[a-z0-9-]+"
+        <input type="text" name="slug" id="slug" required pattern="{{ form.get('slug', '')|slug_pattern }}" title="Lowercase letters a-z, digits and hyphens"
                value="{{ form.get('slug', '') }}">
         {# A working copy inserts its redirect when promoted, see the head. #}
         {% if is_edit and not is_wc %}
