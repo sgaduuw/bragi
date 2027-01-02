@@ -15,8 +15,10 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from urllib.parse import urlencode
 
 import pytest
+from bs4 import BeautifulSoup
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import select
@@ -30,7 +32,7 @@ from bragi.core.models.local_credential import LocalCredential
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.models.site import Site
 from bragi.core.models.user import User
-from tests.conftest import csrf_token
+from tests.conftest import csrf_token, form_values
 
 EMAIL = "ada@example.com"
 PASSWORD = "correct-horse-battery-staple"
@@ -482,3 +484,65 @@ def test_redirects_nav_entry_registered(admin_app: Flask) -> None:
 
 def test_redirects_plugin_registers_admin_blueprint(admin_app: Flask) -> None:
     assert "redirect_admin" in admin_app.blueprints
+
+
+@pytest.mark.parametrize(
+    ("match_type", "typed", "stored"),
+    [
+        ("exact", "/caf%C3%A9/", "/caf\u00e9/"),
+        ("prefix", "/caf%c3%a9/", "/caf\u00e9/"),
+        ("exact", "/50%/", "/50%/"),
+        ("exact", "/bad%FF/", "/bad\ufffd/"),
+        ("regex", "/a%20b/(.*)", "/a%20b/(.*)"),
+    ],
+)
+def test_a_pasted_source_path_is_stored_decoded(
+    admin_app: Flask,
+    db_session_factory: sessionmaker[Session],
+    match_type: str,
+    typed: str,
+    stored: str,
+) -> None:
+    """A browser copies an address encoded, and requests are matched decoded."""
+    client = admin_app.test_client()
+    _login(client)
+    url = "/admin/sites/blog/redirects/new"
+    data = {
+        "_csrf_token": csrf_token(client, path=url),
+        "source_path": typed,
+        "target": "/new/",
+        "status_code": "301",
+        "match_type": match_type,
+        "active": "on",
+    }
+    assert client.post(url, data=data).status_code == 302
+    with db_session_factory() as db:
+        assert db.scalars(select(Redirect.source_path)).all() == [stored]
+    if match_type != "regex":
+        resp = create_delivery_app().test_client().get(typed, base_url="https://blog.example.com")
+        assert (resp.status_code, resp.location) == (301, "/new/")
+
+
+@pytest.mark.parametrize("match_type", ["exact", "prefix", "regex"])
+@pytest.mark.parametrize("source", ["/tag/caf%c3%a9/", "/a%25b/", "/50%/", "/caf\u00e9/"])
+def test_saving_the_form_unchanged_keeps_the_source_path(
+    admin_app: Flask, db_session_factory: sessionmaker[Session], source: str, match_type: str
+) -> None:
+    """Tags of an old import have a literal escape in their address."""
+    client = admin_app.test_client()
+    _login(client)
+    selector = "form:has([name=source_path])"
+    query = urlencode({"source_path": source, "match_type": match_type, "target": "/new/"})
+    data = form_values(client, f"/admin/sites/blog/redirects/new?{query}", selector)
+    assert client.post("/admin/sites/blog/redirects/new", data=data).status_code == 302
+    with db_session_factory() as db:
+        row = db.scalars(select(Redirect)).one()
+        assert row.source_path == source
+        url = f"/admin/sites/blog/redirects/{row.id}/edit"
+    data = form_values(client, url, selector)
+    invalid = client.post(url, data=data | {"target": ""})
+    shown = BeautifulSoup(invalid.data, "html.parser").select_one("#source_path")
+    assert shown is not None and shown["value"] == data["source_path"]
+    assert client.post(url, data=data).status_code == 302
+    with db_session_factory() as db:
+        assert db.scalars(select(Redirect.source_path)).one() == source

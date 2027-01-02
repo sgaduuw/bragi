@@ -10,9 +10,11 @@
 
   <fieldset>
     <label for="source_path">Source path</label>
+    {# Saving decodes it, except for a regex: show a literal % encoded. #}
+    {% set source = form.get('source_path', '') %}
     <input type="text" name="source_path" id="source_path" required
            pattern="/.*" placeholder="/old-url/"
-           value="{{ form.get('source_path', '') }}">
+           value="{{ source if form.get('match_type') == 'regex' else source | replace('%', '%25') }}">
     <small>Must start with <code>/</code>. The hostname is implied by the site.</small>
   </fieldset>
 

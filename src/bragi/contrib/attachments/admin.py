@@ -43,6 +43,7 @@ from werkzeug.utils import secure_filename
 from bragi.api import Crumb, set_breadcrumbs
 from bragi.contrib.attachments.cli import (
     _enqueue_missing_renditions,
+    _measure_images,
     _remake_renditions,
 )
 from bragi.contrib.attachments.delivery import build_attachment_response
@@ -242,6 +243,7 @@ def regenerate_missing(site_slug: str) -> ResponseReturnValue:
     with SessionLocal() as db:
         site = resolve_site_or_abort(db, site_slug)
         require_role("editor", site.id)
+        _measure_images(db, site, current_app)
         added = _enqueue_missing_renditions(db, site, current_app)
         db.commit()
     flash(f"Image sizes queued: {added}.", "success")

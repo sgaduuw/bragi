@@ -677,7 +677,8 @@ Resolution order in the request pipeline:
 2. Plugin `resolve_redirect()` hook; first non-None wins.
 3. Redirects table: exact, then prefix (longest-first), then regex.
    As last resort the blog's own earlier addresses (`_address_in_blog`): a
-   public post with that slug but other date parts, or a former name of the
+   public post with that slug but other date parts, its address from when the
+   blog was the home page (unless a page has that name), or a former name of the
    tag segment (kept in `Site.extra_settings`). Rows for those would have to
    follow every move of the blog. Also if rules left by edits only go round
    in a circle there.

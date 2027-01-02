@@ -47,7 +47,9 @@ def remove_unused_files(db: Session, site_id: int, folder: str, keys: Iterable[s
         db.commit()
     except Exception:
         db.rollback()
-        logger.exception("Unused files may be left in %r: %s", folder, sorted(keys))
+        logger.exception(
+            "Unused files may be left in %r (%d): %.500s", folder, len(keys), sorted(keys)
+        )
 
 
 def storage_keys_in_use(db: Session, site_id: int) -> set[str]:
