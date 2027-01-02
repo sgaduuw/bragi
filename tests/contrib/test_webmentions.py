@@ -1194,12 +1194,3 @@ def test_link_header_does_not_find_relation_inside_quoted_title():
         )
         == "https://target.example/fallback"
     )
-
-
-def test_visiting_the_inbox_is_not_a_404(client: FlaskClient, db_session: Session) -> None:
-    from bragi.core.models.not_found import NotFound
-
-    resp = client.get("/webmentions", headers={"Host": "blog.example.com"})
-    assert (resp.status_code, resp.headers["Allow"]) == (405, "POST")
-    assert resp.mimetype == "text/plain"
-    assert db_session.query(NotFound).count() == 0

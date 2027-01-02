@@ -68,7 +68,7 @@ def test_held_logging_skips_read_only_transaction(monkeypatch) -> None:
     assert sum("held=" in m for m in records) == 1, records
 
 
-def test_held_logging_leaves_out_the_time_before_the_first_write(monkeypatch) -> None:
+def test_held_logging_leaves_out_the_time_before_the_lock(monkeypatch) -> None:
     from bragi.core import db
     from bragi.settings import settings
 
@@ -94,6 +94,12 @@ def test_held_logging_leaves_out_the_time_before_the_first_write(monkeypatch) ->
             time.sleep(0.3)
             conn.execute(text("INSERT INTO t (id) VALUES (3)"))
             conn.commit()
+            assert len(records) == 1, records
+            conn.rollback()
+            conn.execute(text("BEGIN IMMEDIATE"))  # as the editors do
+            time.sleep(0.3)
+            conn.execute(text("INSERT INTO t (id) VALUES (4)"))
+            conn.commit()
     finally:
         db.slow_write_logger.removeHandler(handler)
-    assert len(records) == 1, records
+    assert len(records) == 2, records

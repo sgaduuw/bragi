@@ -464,9 +464,20 @@ def test_an_empty_site_invites_a_first_page(client: FlaskClient) -> None:
     assert soup.select_one("table, .list-bar, .bulk-actions-bar") is None
 
 
-@pytest.mark.parametrize("slug", ["/", "caf\u00e9", "what?", "a+b", "plain"])
+def _accepted(html: str, *slugs: str) -> list[bool]:
+    """Which slugs the browser lets you save in this form."""
+    field = BeautifulSoup(html, "html.parser").select_one("#slug")
+    assert field is not None
+    # Python has no \\u{...}, which a browser reads as one literal character.
+    pattern = re.sub(
+        r"\\u\{(\w+)\}", lambda m: re.escape(chr(int(m[1], 16))), str(field["pattern"])
+    )
+    return [bool(re.fullmatch(pattern, slug)) for slug in slugs]
+
+
+@pytest.mark.parametrize("slug", ["/", "caf\u00e9", "what?", "a+b"])
 @pytest.mark.parametrize("kind", ["pages", "posts"])
-def test_the_editor_accepts_the_slug_it_has_now(
+def test_the_editor_accepts_the_saved_slug(
     client: FlaskClient, db_session: Session, pages: dict[str, Page], kind: str, slug: str
 ) -> None:
     row: Page | Post = _add(db_session, slug)
@@ -474,16 +485,37 @@ def test_the_editor_accepts_the_slug_it_has_now(
         row = Post(site_id=row.site_id, slug=slug, title="T", author_id=row.author_id)
         db_session.add(row)
         db_session.commit()
-    resp = client.get(f"/admin/sites/blog/{kind}/{row.id}/edit")
-    field = BeautifulSoup(resp.data, "html.parser").select_one("#slug")
-    assert field is not None and field["value"] == slug
-    # Python has no \\u{...}, which a browser reads as one literal character.
-    pattern = re.sub(
-        r"\\u\{(\w+)\}", lambda m: re.escape(chr(int(m[1], 16))), str(field["pattern"])
+    url = f"/admin/sites/blog/{kind}/{row.id}/edit"
+    html = client.get(url).text
+    tried = (slug, "new-slug", "New Slug", "a/b")
+    assert _accepted(html, *tried) == [True, True, False, False]
+    # A preview shows what you typed, which doesn't make it valid.
+    form = {
+        str(field["name"]): str(field.get("value", ""))
+        for field in BeautifulSoup(html, "html.parser").select("form.editor input[name]")
+    }
+    form |= {"slug": "New Slug", "_metadata_preview": "1"}
+    resp = client.post(url, data=form)
+    assert resp.status_code == 200 and 'value="New Slug"' in resp.text
+    assert _accepted(resp.text, *tried) == [True, True, False, False]
+
+
+@pytest.mark.parametrize("kind", ["pages", "posts"])
+def test_a_new_item_accepts_the_address_from_the_404_list(client: FlaskClient, kind: str) -> None:
+    html = client.get(f"/admin/sites/blog/{kind}/new?slug=Old%20Name").text
+    assert _accepted(html, "Old Name", "new-slug", "New Slug") == [True, True, False]
+    html = client.get(f"/admin/sites/blog/{kind}/new").text
+    assert _accepted(html, "new-slug", "New Slug") == [True, False]
+
+
+def test_recompute_keeps_the_saved_slug_valid(client: FlaskClient, db_session: Session) -> None:
+    page = _add(db_session, "caf\u00e9")
+    resp = client.post(
+        f"/admin/sites/blog/pages/{page.id}/recompute-slug-preview",
+        data={"title": "New", "_csrf_token": csrf_token(client)},
     )
-    assert [
-        bool(re.fullmatch(pattern, value)) for value in (slug, "new-slug", "New Slug", slug + "!")
-    ] == [True, True, False, False]
+    assert resp.status_code == 200
+    assert _accepted(resp.text, "caf\u00e9", "new", "New Slug") == [True, True, False]
 
 
 def test_browsers_understand_the_patterns_of_the_forms() -> None:

@@ -49,7 +49,7 @@ if not slow_write_logger.handlers:
 # scopes to writes and skips read transactions. Write-CTEs (WITH ...
 # DELETE) are not caught; rare in bragi and not worth the false-positive
 # risk of flagging read CTEs.
-_WRITE_KEYWORDS = ("INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER", "DROP")
+_WRITE_KEYWORDS = ("BEGIN IMM", "INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER", "DROP")
 
 
 @event.listens_for(Engine, "connect")
@@ -83,7 +83,7 @@ def _txn_mark_write(
     context: Any,
     executemany: bool,
 ) -> None:
-    """Start held= timing at the first write: reading takes no write lock."""
+    """Start held= timing when the transaction takes the write lock."""
     if statement.lstrip()[:10].upper().startswith(_WRITE_KEYWORDS):
         conn.info.setdefault("_bragi_write_start", time.perf_counter())
 
