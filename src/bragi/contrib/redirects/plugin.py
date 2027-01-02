@@ -209,20 +209,31 @@ def _address_in_blog(session: Any, site: Any, path: str, *, in_circle: bool) -> 
 
     Either the tag segment had another name, or a post's date parts differ: the
     blog got another permalink style, or a page with another one became the
-    blog. A post's slug is unique in its site. Of the addresses `in_circle`,
-    only the one with the tag's current slug is right; without rules, one may
-    follow for a tag that was renamed later.
+    blog. Or the address is at `/`, from when the blog was the home page; a
+    draft that replaced it left no rules. A post's slug is unique in its site.
+    Of the addresses at `/` or `in_circle`, only the one with the tag's current
+    slug is right; otherwise a rule may follow for a tag that was renamed later.
     """
     index = post_index_url_for(site, db=session)
-    if index is None or not path.startswith(index):
+    if index is None:
         return None
-    first, _, rest = path[len(index) :].partition("/")
-    if rest and first in former_tag_segments(site):
-        tag = select(Tag.id).where(Tag.site_id == site.id, Tag.slug == rest.partition("/")[0])
-        if in_circle and session.scalar(tag) is None:
+    at_root = not path.startswith(index)
+    tail = path[1:] if at_root else path[len(index) :]
+    first, _, rest = tail.partition("/")
+    if at_root:
+        # That page may come online here.
+        page = select(Page.id).where(
+            Page.site_id == site.id, Page.parent_id.is_(None), Page.slug == first
+        )
+        if session.scalar(page.limit(1)) is not None:
             return None
-        return f"{index}{tag_segment_for(site)}/{_quote_tail(rest)}"
-    *dates, slug = path[len(index) :].strip("/").split("/")
+    segment = tag_segment_for(site)
+    if rest and (first in former_tag_segments(site) or (at_root and first == segment)):
+        tag = select(Tag.id).where(Tag.site_id == site.id, Tag.slug == rest.partition("/")[0])
+        if (in_circle or at_root) and session.scalar(tag) is None:
+            return None
+        return f"{index}{segment}/{_quote_tail(rest)}"
+    *dates, slug = tail.strip("/").split("/")
     if len(dates) > 3 or not valid_permalink_date_segments(dates):
         return None
     post = session.execute(
@@ -464,10 +475,7 @@ def _keep_address(session: Any, site: Site, page: Page, old_path: str, addresses
     # The former blog leads to a draft that took over its posts.
     is_target = select(Redirect.id).where(
         Redirect.site_id == site.id,
-        # A blog that was the home page has rules for its posts only.
-        Redirect.target.startswith(old_path, autoescape=True)
-        if page.kind == PageKind.POST_INDEX
-        else Redirect.target == old_path,
+        Redirect.target == old_path,
         Redirect.source.in_(RedirectSource.FROM_EDITS),
         Redirect.active,
     )
@@ -717,4 +725,4 @@ def on_post_updated(item: Any, before: dict[str, Any], after: dict[str, Any], se
                     )
                 if site.home_page_id == item.id:
                     style = normalize_permalink_style(item.extra_settings.get("permalink_style"))
-                    redirect_posts_from_root(session, site, style=style, blog=new_post_index)
+                    redirect_posts_from_root(session, site, style=style)

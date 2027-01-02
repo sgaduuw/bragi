@@ -15,8 +15,10 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from urllib.parse import urlencode
 
 import pytest
+from bs4 import BeautifulSoup
 from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import select
@@ -30,7 +32,7 @@ from bragi.core.models.local_credential import LocalCredential
 from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.models.site import Site
 from bragi.core.models.user import User
-from tests.conftest import csrf_token
+from tests.conftest import csrf_token, form_values
 
 EMAIL = "ada@example.com"
 PASSWORD = "correct-horse-battery-staple"
@@ -519,3 +521,28 @@ def test_a_pasted_source_path_is_stored_decoded(
     if match_type != "regex":
         resp = create_delivery_app().test_client().get(typed, base_url="https://blog.example.com")
         assert (resp.status_code, resp.location) == (301, "/new/")
+
+
+@pytest.mark.parametrize("match_type", ["exact", "prefix", "regex"])
+@pytest.mark.parametrize("source", ["/tag/caf%c3%a9/", "/a%25b/", "/50%/", "/caf\u00e9/"])
+def test_saving_the_form_unchanged_keeps_the_source_path(
+    admin_app: Flask, db_session_factory: sessionmaker[Session], source: str, match_type: str
+) -> None:
+    """Tags of an old import have a literal escape in their address."""
+    client = admin_app.test_client()
+    _login(client)
+    selector = "form:has([name=source_path])"
+    query = urlencode({"source_path": source, "match_type": match_type, "target": "/new/"})
+    data = form_values(client, f"/admin/sites/blog/redirects/new?{query}", selector)
+    assert client.post("/admin/sites/blog/redirects/new", data=data).status_code == 302
+    with db_session_factory() as db:
+        row = db.scalars(select(Redirect)).one()
+        assert row.source_path == source
+        url = f"/admin/sites/blog/redirects/{row.id}/edit"
+    data = form_values(client, url, selector)
+    invalid = client.post(url, data=data | {"target": ""})
+    shown = BeautifulSoup(invalid.data, "html.parser").select_one("#source_path")
+    assert shown is not None and shown["value"] == data["source_path"]
+    assert client.post(url, data=data).status_code == 302
+    with db_session_factory() as db:
+        assert db.scalars(select(Redirect.source_path)).one() == source

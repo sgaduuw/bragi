@@ -397,33 +397,32 @@ def _remake_renditions(db: Session, site: Site, app: Any) -> int:
 def _measure_images(db: Session, site: Site, app: Any) -> None:
     """Fill in the size of images that have none, as some importers stored them.
 
-    Call before anything is written: it reads files, and a write keeps the
-    database locked until the commit.
+    Commits after each one: that keeps the database unlocked while it reads
+    files, and a request that takes too long can be continued.
     """
     registry = app.extensions["registry"]
+    folder = site.upload_folder
     images = db.execute(
         select(Attachment.id, Attachment.storage_key, Attachment.content_type).where(
             Attachment.site_id == site.id, Attachment.width.is_(None)
         )
     ).all()
-    sizes = []
     for id_, key, content_type in images:
         processor = registry.image_processor_for(content_type)
         if processor is None:
             continue
         try:
-            meta = processor.probe(storage_read_bytes(site.upload_folder, key))
+            meta = processor.probe(storage_read_bytes(folder, key))
         except OSError:
             continue  # the file is gone
         if meta is not None:
-            sizes.append((id_, key, meta))
-    for id_, key, meta in sizes:
-        # Compare the file too: SQLite reuses the id of a deleted image.
-        db.execute(
-            update(Attachment)
-            .where(Attachment.id == id_, Attachment.storage_key == key)
-            .values(width=meta.width, height=meta.height)
-        )
+            # Compare the file too: SQLite reuses the id of a deleted image.
+            db.execute(
+                update(Attachment)
+                .where(Attachment.id == id_, Attachment.storage_key == key)
+                .values(width=meta.width, height=meta.height)
+            )
+            db.commit()
 
 
 def _enqueue_missing_renditions(db: Session, site: Site, app: Any) -> int:

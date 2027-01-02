@@ -1174,7 +1174,7 @@ def test_rule_by_hand_wins_from_the_date_in_an_address(
 
 
 @pytest.mark.parametrize(
-    "path", ["/blog/nodate/hello/", "/blog/2020/draft/", "/2020/hello/", "/blog/2020/1/2/3/hello/"]
+    "path", ["/blog/nodate/hello/", "/blog/2020/draft/", "/2020/draft/", "/blog/2020/1/2/3/hello/"]
 )
 def test_no_post_behind_an_address_with_a_date(
     blog: Blog, db_session_factory: sessionmaker[Session], path: str
@@ -1471,5 +1471,34 @@ def test_draft_page_replaces_the_blog_on_the_home_page(
     blog._save("next", status="published", kind="post_index")
     post = "2020/hello/" if style == "year" else "hello/"
     assert blog.lands_on("/2020/hello/") == new + post
-    for path in ("tag/red/", "tag/red/feed.xml", "archive/"):
+    for path in ("tag/red/", "tag/red/feed.xml"):
         assert blog.lands_on(f"/{path}") == new + path
+    for dead in ("/tag/blue/", "/2020/gone/", "/gone/"):
+        assert blog.delivery.get(dead, base_url=HOST).status_code == 404
+
+
+def test_cancelled_draft_leaves_no_rules_for_the_blog_on_the_home_page(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    _tag(blog, db_session_factory, "red")
+    _set_post(db_session_factory, blog.ids["post"], published_at=datetime(2020, 1, 2))
+    _style(db_session_factory, blog.ids["blog"], "year")
+    _make_home(db_session_factory, blog.ids["blog"])
+    blog._save("x", status="draft", kind="post_index", acknowledge_swap="1")
+    path = f"/admin/sites/blog/pages/{blog.ids['x']}/"
+    data = {"_csrf_token": csrf_token(blog.client, path=path + "edit")}
+    assert blog.client.post(path + "delete", data=data).status_code == 302
+    blog._save("blog", kind="post_index")
+    _style(db_session_factory, blog.ids["blog"], "flat")
+    _folder(blog, "topics")
+    assert blog.lands_on("/2020/hello/") == "/hello/"
+    assert blog.lands_on("/tag/red/") == "/topics/red/"
+
+
+def test_an_offline_page_keeps_its_address_from_a_post_with_the_same_name(
+    blog: Blog, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Browsers would remember the redirect after the page is online."""
+    assert blog.lands_on("/hello/") == "/blog/hello/"
+    blog._save("x", slug="hello", status="draft")
+    assert blog.delivery.get("/hello/", base_url=HOST).status_code == 404
