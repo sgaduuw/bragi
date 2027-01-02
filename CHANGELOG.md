@@ -6,6 +6,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.60.1] - 2027-01-02
+
 ### Fixed
 - Old addresses of posts keep working when the blog gets another date style in its addresses, or when a page with another style becomes the blog. `/blog/2026/01/hello/` gave a 404 after a change to years only. A redirect you made for the old address still wins.
 - Changing the name of the tag folder under Site settings leads the old tag addresses to the new ones, also when you change the home page in the same save. They gave a 404. For a name you changed before this version, add a prefix redirect by hand, such as `/blog/tag/` to `/blog/topics/`.
