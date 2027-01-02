@@ -37,12 +37,12 @@ from bragi.core.models.redirect import MatchType, Redirect, RedirectSource
 from bragi.core.models.site import Site
 from bragi.core.models.site_alias import SiteAlias
 from bragi.core.permissions import accessible_sites_for, require_role, resolve_site_or_abort
-from bragi.core.redirects import redirect_home_page
+from bragi.core.redirects import redirect_home_page, redirect_posts_from_root
 from bragi.core.renditions import (
-    featured_image_thumb_key as _default_featured_image_thumb_key,
+    featured_image_thumb_key as _image_thumb_key,
 )
 from bragi.core.renditions import (
-    load_featured_image as _load_default_featured_image,
+    load_featured_image as _load_image,
 )
 from bragi.core.security import current_user, is_superuser
 from bragi.core.storage_refs import remove_unused_files, rendition_key
@@ -74,7 +74,15 @@ WRITING_SHOWN = 8
 # which addresses reach the site and are superuser-only. Plugin settings
 # opt in with `SiteSetting.site_admin_can_edit`.
 _SITE_ADMIN_FIELDS = frozenset(
-    {"title", "locale", "timezone", "theme", "home_page_id", "default_featured_image_id"}
+    {
+        "title",
+        "locale",
+        "timezone",
+        "theme",
+        "home_page_id",
+        "default_featured_image_id",
+        "icon_image_id",
+    }
 )
 _SITE_FIELDS = _SITE_ADMIN_FIELDS | {"slug", "hostname", "canonical_url"}
 
@@ -106,6 +114,7 @@ def _form_from_request() -> dict[str, str]:
         "theme": (request.form.get("theme") or "").strip(),
         "home_page_id": (request.form.get("home_page_id") or "").strip(),
         "default_featured_image_id": (request.form.get("default_featured_image_id") or "").strip(),
+        "icon_image_id": (request.form.get("icon_image_id") or "").strip(),
     }
 
 
@@ -150,18 +159,17 @@ def _published_pages_for(db: Any, site_id: int) -> list[Page]:
     )
 
 
-def _default_featured_image_id_or_error(
-    db: Any, raw: str, site_id: int
+def _image_id_or_error(
+    db: Any, raw: str, site_id: int, label: str
 ) -> tuple[int | None, str | None]:
-    """Resolve the form's `default_featured_image_id` value.
+    """Resolve an image field of the form; `label` names it in the error.
 
     Empty clears (None, None); a valid same-site attachment id
     resolves to (int, None); anything that doesn't exist or
     belongs to another site returns (None, message), the same for
     both so ids on other sites can't be probed. Same-site
     is the load-bearing check: without it a crafted POST could
-    point this site's default featured image at another tenant's
-    attachment.
+    point this site's image at another tenant's attachment.
     """
     if not raw:
         return None, None
@@ -170,7 +178,7 @@ def _default_featured_image_id_or_error(
     except ValueError, OverflowError:
         attachment = None
     if attachment is None or attachment.site_id != site_id:
-        return None, "Default featured image not found."
+        return None, f"{label} not found."
     return attachment.id, None
 
 
@@ -266,6 +274,8 @@ def _sync_home_page_redirect(
                 )
                 .values(target=old_url)
             )
+            if old_page.kind == PageKind.POST_INDEX:
+                redirect_posts_from_root(db, db.get(Site, site_id))
     if new_home_page_id is not None:
         new_page = db.get(Page, new_home_page_id)
         if new_page is not None:
@@ -553,6 +563,7 @@ def _render_edit_form(site: Site, db: Session, form_action: str) -> ResponseRetu
         "theme": site.theme or "",
         "home_page_id": str(site.home_page_id or ""),
         "default_featured_image_id": str(site.default_featured_image_id or ""),
+        "icon_image_id": str(site.icon_image_id or ""),
     }
 
     def render(
@@ -572,10 +583,10 @@ def _render_edit_form(site: Site, db: Session, form_action: str) -> ResponseRetu
             themes=_available_themes(),
             home_pages=_published_pages_for(db, site.id),
             form_action=form_action,
-            default_featured_image=_load_default_featured_image(db, image_id, site.id),
-            default_featured_image_thumb_key=_default_featured_image_thumb_key(
-                db, image_id, site.id
-            ),
+            default_featured_image=_load_image(db, image_id, site.id),
+            default_featured_image_thumb_key=_image_thumb_key(db, image_id, site.id),
+            icon_image=_load_image(db, form["icon_image_id"], site.id),
+            icon_image_thumb_key=_image_thumb_key(db, form["icon_image_id"], site.id),
             settings=settings,
             # Stored values, overridden with what was typed so the input
             # survives an error.
@@ -598,11 +609,16 @@ def _render_edit_form(site: Site, db: Session, form_action: str) -> ResponseRetu
     home_page_value, home_page_err = _home_page_id_or_error(db, form["home_page_id"], site.id)
     if home_page_err is not None:
         errors.append(home_page_err)
-    default_featured_image_value, default_featured_image_err = _default_featured_image_id_or_error(
-        db, form["default_featured_image_id"], site.id
+    default_featured_image_value, default_featured_image_err = _image_id_or_error(
+        db, form["default_featured_image_id"], site.id, "Default featured image"
     )
     if default_featured_image_err is not None:
         errors.append(default_featured_image_err)
+    icon_image_value, icon_image_err = _image_id_or_error(
+        db, form["icon_image_id"], site.id, "Site icon"
+    )
+    if icon_image_err is not None:
+        errors.append(icon_image_err)
 
     # Parse and validate plugin-setting fields from the submitted form.
     submitted_settings: dict[str, Any] = {}
@@ -659,6 +675,7 @@ def _render_edit_form(site: Site, db: Session, form_action: str) -> ResponseRetu
         "theme": theme_value,
         "home_page_id": home_page_value,
         "default_featured_image_id": default_featured_image_value,
+        "icon_image_id": icon_image_value,
     }
     for name in editable:
         setattr(site, name, values[name])

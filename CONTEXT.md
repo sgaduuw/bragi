@@ -659,6 +659,12 @@ Sources of redirect rows:
   "fixing a typo in a draft" case.
 - The home page: its own address leads to `/`. The rule is written when
   a page becomes the home page and when its address changes after that.
+  A blog that stops being the home page leaves one rule per post and tag:
+  their old addresses were directly below `/`, and a prefix rule for `/`
+  would catch the whole site.
+- Pages that are offline while their address changes, if a revision says
+  they were public before. Rules made by hand, and ones that lead to other
+  content, are left alone: nobody could open the page there at that moment.
 - Manual admin entries; bulk CSV import / export.
 - Plugins via `resolve_redirect` for dynamic computed redirects
   (legacy URL patterns too numerous to enumerate as rows).
@@ -738,13 +744,15 @@ that hides a dead link to `/files/.vimrc` too, but stops most of the probes.
 
 **Why "handled" is computed, not a stored status.** Open rows can be
 soft-dismissed (a later recorded hit reopens them) or permanently ignored.
-The admin list also hides open rows covered by active exact redirects,
-using a correlated `NOT EXISTS` to preserve pagination. Prefix/regex
-redirects are not consulted. All retained statuses count toward capacity,
+The admin list also hides open rows covered by active redirects,
+using a correlated `NOT EXISTS` to preserve pagination. A prefix redirect
+only counts if someone made it after the record's last visit: the ones that
+renames leave behind also match addresses that never existed, and would hide
+(and let the cleanup delete) every dead link below the blog. Regex redirects are not consulted. All retained statuses count toward capacity,
 and the admin shows a count and a cached capacity warning.
 
 `bragi notfound prune --site <slug>` explicitly deletes dismissed records
-or records currently covered by active exact redirects. `--dry-run` counts
+or records currently covered by active redirects. `--dry-run` counts
 candidates. The delete rechecks those predicates itself, preserving a
 concurrent Ignore during ordinary cleanup and never touching another site.
 Ignored records are retained by default. `--include-ignored --dry-run` previews
@@ -868,6 +876,12 @@ A few choices worth recording the reasoning on:
   is locked until someone opens it. Locked fields are skipped, not
   re-saved: an absent checkbox reads as "off", and an empty canonical
   URL would be filled in.
+- **The site icon is served at the addresses browsers ask for**
+  (`/favicon.ico`, `/apple-touch-icon*.png`), made from the chosen
+  image on the first request and kept in memory. So it needs no
+  rendition job and works in themes that don't know about it. The
+  `<link>` tags in `delivery/_site_icon.html` only add a version,
+  because browsers and proxies keep an old icon for long.
 - **AuditLog target is polymorphic** via `(target_type, target_id)`,
   weakly referenced. SQL FK can't enforce across tables;
   trade-off acceptable for audit data and lets every plugin emit

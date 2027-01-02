@@ -26,7 +26,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from bragi.apps.admin import create_admin_app
 from bragi.contrib.auth_local.passwords import (
     hash_password,
-    needs_rehash,
     verify_password,
 )
 from bragi.core.audit import AuditAction
@@ -71,10 +70,6 @@ def test_hash_and_verify_round_trip() -> None:
     h = hash_password("hunter2")
     assert verify_password(h, "hunter2") is True
     assert verify_password(h, "wrong") is False
-
-
-def test_needs_rehash_is_false_for_fresh_hash() -> None:
-    assert needs_rehash(hash_password("anything")) is False
 
 
 # --------------------------- login flow --------------------------

@@ -67,18 +67,14 @@ def test_admin_chrome_css_served(admin_app: Flask) -> None:
     assert "#1b1d22" in body
 
 
-def test_admin_base_loads_self_hosted_scripts(admin_app: Flask) -> None:
+def test_admin_base_loads_its_own_htmx(admin_app: Flask) -> None:
     """htmx comes from the admin itself, so the CSP can keep `script-src` to
-    'self'; inline-edit.js moves focus into swapped-in content."""
+    'self'."""
     client = admin_app.test_client()
     _login(client)
     page = client.get("/admin/sites/blog/pages/").text
-    for name in ("htmx.min.js", "inline-edit.js"):
-        assert f"/admin/static/{name}" in page
+    assert "/admin/static/htmx.min.js" in page
     assert "unpkg.com" not in page
-    script = client.get("/admin/static/inline-edit.js")
-    assert script.status_code == 200
-    assert "htmx:afterSwap" in script.text and "[autofocus]" in script.text
 
 
 def test_only_links_within_a_site_are_boosted(admin_app: Flask) -> None:

@@ -33,6 +33,7 @@ from bragi.contrib.attachments.admin import MISSING_ALT
 from bragi.contrib.attachments.admin import bp as attachment_admin_bp
 from bragi.contrib.attachments.cli import media_group
 from bragi.contrib.attachments.delivery import bp as attachment_delivery_bp
+from bragi.contrib.attachments.site_icon import bp as site_icon_bp
 from bragi.contrib.attachments.transforms import pictureify
 from bragi.core.db import SessionLocal
 from bragi.core.image_processor import PillowImageProcessor
@@ -121,6 +122,12 @@ def register_admin_blueprint() -> Blueprint:
 def register_delivery_blueprint() -> Blueprint:
     """Mount the attachment delivery Blueprint at /attachments/<key>."""
     return attachment_delivery_bp
+
+
+@hookimpl(specname="register_delivery_blueprint")
+def _register_site_icon_bp() -> Blueprint:
+    """Mount /favicon.ico and the Apple touch icon addresses."""
+    return site_icon_bp
 
 
 @hookimpl

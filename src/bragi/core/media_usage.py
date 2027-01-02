@@ -62,6 +62,7 @@ class MediaUsageInputs:
     canonical_url: str
     title: str
     default_featured_image_id: int | None
+    icon_image_id: int | None
     aliases: tuple[str, ...]
     attachments: tuple[tuple[int, str], ...]
     renditions: tuple[tuple[int, str | None], ...]
@@ -123,6 +124,7 @@ def media_usage_inputs(db: Session, site: Site) -> MediaUsageInputs:
         site.canonical_url,
         site.title,
         site.default_featured_image_id,
+        site.icon_image_id,
         tuple(
             db.scalars(
                 select(SiteAlias.hostname)
@@ -217,18 +219,22 @@ def media_usage(
                     source.content_id,
                 )
             )
-    if inputs.default_featured_image_id is not None:
-        refs.append(
-            MediaReference(
-                "site",
-                inputs.site_id,
-                inputs.title,
-                "site_default",
-                "default_featured_image_id",
-                attachments.get(inputs.default_featured_image_id),
-                inputs.default_featured_image_id,
+    for field, status, image_id in (
+        ("default_featured_image_id", "site_default", inputs.default_featured_image_id),
+        ("icon_image_id", "site_setting", inputs.icon_image_id),
+    ):
+        if image_id is not None:
+            refs.append(
+                MediaReference(
+                    "site",
+                    inputs.site_id,
+                    inputs.title,
+                    status,
+                    field,
+                    attachments.get(image_id),
+                    image_id,
+                )
             )
-        )
     return refs
 
 

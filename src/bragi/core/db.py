@@ -6,7 +6,8 @@ future deploy, see this handler as a no-op):
 
     PRAGMA foreign_keys = ON   (off by default; a known footgun)
     PRAGMA journal_mode = WAL  (concurrent reads alongside writes)
-    PRAGMA busy_timeout = 5000 (wait up to 5s on a write contention
+    PRAGMA busy_timeout        (`SQLITE_BUSY_TIMEOUT_MS`, 10s by
+                                 default: wait on a write contention
                                  instead of immediately raising
                                  `database is locked`; the sidecar
                                  + admin + delivery workers contend
@@ -132,9 +133,9 @@ SessionLocal._factory = sessionmaker(bind=engine, autoflush=False, autocommit=Fa
 
 
 def write_without_waiting(stmt: Executable) -> None:
-    """Run and commit one statement, for counters on the public site.
+    """Run and commit one statement, for writes during a visit to the public site.
 
-    A visitor shouldn't wait the full `busy_timeout` for a count, so a
+    A visitor shouldn't wait the full `busy_timeout` for those, so a
     database that stays locked raises after 50 ms.
     """
     # Use the configured session bind but own the Core connection until

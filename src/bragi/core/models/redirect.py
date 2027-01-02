@@ -25,8 +25,8 @@ class MatchType:
     """Match-type values for `Redirect.match_type`."""
 
     EXACT = "exact"
-    PREFIX = "prefix"  # reserved; not yet implemented in resolve_redirect
-    REGEX = "regex"  # reserved; not yet implemented in resolve_redirect
+    PREFIX = "prefix"
+    REGEX = "regex"
 
 
 class RedirectSource:

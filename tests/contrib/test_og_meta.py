@@ -291,7 +291,7 @@ def test_resolve_featured_image_id_rejects_cross_site_attachment(
     helper. Without it a crafted form POST could attach another
     tenant's attachment to this site's post, leaking the image
     through the OG meta on social previews. Same shape lives on the
-    sites admin's `_default_featured_image_id_or_error` and the page
+    sites admin's `_image_id_or_error` and the page
     admin's resolver; this test pins the post helper.
     """
     from sqlalchemy import select
