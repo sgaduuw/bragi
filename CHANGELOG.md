@@ -6,6 +6,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.60.2] - 2027-01-02
+
 ### Fixed
 - A redirect works if you paste its source path from a browser, such as `/caf%C3%A9/`. It was saved that way and never matched. To repair an existing one, type its source path again.
 - Images from older imports without a stored size get smaller versions when you choose "Make missing sizes" or "Remake all sizes" under Media. They were skipped.
