@@ -25,6 +25,7 @@ from bragi.core.models.site import Site
 from bragi.core.models.tag import Tag
 from bragi.core.url import (
     _permalink_date_segments,
+    former_tag_segments,
     page_url_for,
     permalink_style_for,
     post_index_url_for,
@@ -32,6 +33,10 @@ from bragi.core.url import (
     tag_segment_for,
     tag_url_for,
 )
+
+# Far more than a page is renamed in practice, so a chain that gets here
+# has no end.
+MAX_REDIRECT_HOPS = 20
 
 _PUBLIC = (PostStatus.PUBLISHED, PostStatus.UNLISTED)
 
@@ -63,11 +68,11 @@ def upsert_redirect(
     can't stack a duplicate.
 
     A PREFIX rule turns off the EXACT rules earlier edits left for the
-    content that moves along, see `_turn_off_outdated_rules`. Pass
+    content that moves along, see `turn_off_outdated_rules`. Pass
     `posts_move=False` if the posts were not below `source_path`.
     """
     if match_type == MatchType.PREFIX:
-        _turn_off_outdated_rules(session, site_id, source_path, target, posts_move)
+        turn_off_outdated_rules(session, site_id, source_path, target, posts_move)
     existing = session.execute(
         select(Redirect).where(
             Redirect.site_id == site_id,
@@ -98,8 +103,14 @@ def upsert_redirect(
     session.flush()
 
 
-def _turn_off_outdated_rules(
-    session: Any, site_id: int, old: str, new: str, posts_move: bool
+def turn_off_outdated_rules(
+    session: Any,
+    site_id: int,
+    old: str,
+    new: str,
+    posts_move: bool = True,
+    *,
+    keep_working: bool = False,
 ) -> None:
     """Turn off rules left by edits for content that moves from `old` to `new`.
 
@@ -108,6 +119,7 @@ def _turn_off_outdated_rules(
     once the blog moves, and lead to where the post was in between. The rule
     of a post that did move on stays. So a draft's address only counts if the
     rule there leads back to it.
+    With `keep_working`, so does one that leads to a post or tag.
     Pages: `_redirect_pages_below`.
     """
     session.flush()  # callers may not have, and this reads the tables
@@ -137,11 +149,14 @@ def _turn_off_outdated_rules(
     moved = {unquote(url) for url in urls if url}
     for rule in rules:
         url = unquote(new + rule.source_path[len(old) :])
-        if url in moved or (
-            url in offline
-            and rule.source_path in edit_rules_lead_to(session, site_id, rule.source_path)
-        ):
+        if url in moved and not keep_working:
             rule.active = False
+        elif url in moved or url in offline:
+            led_to = edit_rules_lead_to(session, site_id, rule.source_path)
+            if keep_working and led_to & moved:
+                continue
+            if url in moved or rule.source_path in led_to:
+                rule.active = False
     session.flush()
 
 
@@ -171,7 +186,7 @@ def edit_rules_lead_to(session: Any, site_id: int, path: str) -> set[str]:
             return found
         path = row.target + path[len(row.source_path) :]
         # A prefix rule can apply to its own result and make it longer.
-        if path in found or len(found) == 20:
+        if path in found or len(found) == MAX_REDIRECT_HOPS:
             return found
         found.add(path)
 
@@ -237,7 +252,7 @@ def redirect_posts_from_root(session: Any, site: Site, *, style: str | None = No
     for slug in session.scalars(select(Tag.slug).where(Tag.site_id == site.id)).all():
         add(f"/{segment}/{slug}/", tag_url_for(site, slug, db=session))
     # The feeds of the tags, and the archive. A page may have had that name.
-    for name in (segment, "archive"):
+    for name in (segment, *former_tag_segments(site), "archive"):
         page_moved = select(Redirect.id).where(
             Redirect.site_id == site.id,
             Redirect.source_path == f"/{name}/",

@@ -35,7 +35,8 @@ def test_first_visit_while_the_database_is_locked(
     with closing(sqlite3.connect(db_file, isolation_level=None)) as other:
         other.execute("BEGIN IMMEDIATE")
         start = monotonic()
-        assert client.get("/actor", base_url=HOST).status_code == 503
+        response = client.get("/actor", base_url=HOST)
+        assert (response.status_code, response.headers.get("Retry-After")) == (503, "5")
         assert monotonic() - start < 1.5
     assert client.get("/actor", base_url=HOST).status_code == 200
     with closing(sqlite3.connect(db_file, isolation_level=None)) as other:

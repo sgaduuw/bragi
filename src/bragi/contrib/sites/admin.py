@@ -47,7 +47,7 @@ from bragi.core.renditions import (
 from bragi.core.security import current_user, is_superuser
 from bragi.core.storage_refs import remove_unused_files, rendition_key
 from bragi.core.themes import rendition_target_content_type, resolved_widths
-from bragi.core.url import page_url_for
+from bragi.core.url import former_tag_segments, page_url_for, tag_segment_for
 from bragi.settings import settings
 
 bp = Blueprint(
@@ -687,7 +687,11 @@ def _render_edit_form(site: Site, db: Session, form_action: str) -> ResponseRetu
     # Apply validated plugin-settings changes (diff-only: only mutate
     # keys that actually changed, leave the other keys alone).
     if submitted_settings:
+        old_segment = tag_segment_for(site)
         site.extra_settings = dict(site.extra_settings or {}) | submitted_settings
+        if tag_segment_for(site) != old_segment:
+            former = {*former_tag_segments(site), old_segment}
+            site.extra_settings = site.extra_settings | {"former_tag_segments": sorted(former)}
 
     slug = site.slug
     db.commit()

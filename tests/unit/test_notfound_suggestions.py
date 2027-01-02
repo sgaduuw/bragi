@@ -117,6 +117,8 @@ _BLOCKLIST = Settings.model_fields["notfound_blocklist"].default
         "/webroot/index.php/_environment",
         "/trace.axd",
         "/___proxy_subdomain_whm/login",
+        "/webmentions",
+        "/actor/inbox",
     ],
 )
 def test_known_probes_are_not_recorded(path: str) -> None:

@@ -309,6 +309,8 @@ class Settings(BaseSettings):
     # could match a slug or a former download hides a real dead link, so the
     # other files are listed by name.
     notfound_blocklist: list[str] = [
+        "/webmentions",  # only takes POST
+        "/actor/inbox",  # likewise
         "/wp-admin/*",
         "/wp-content/*",
         "/wp-includes/*",

@@ -4,8 +4,8 @@ The blog-index (POST_INDEX) page carries a `permalink_style` in its
 `extra_settings`: flat (default), year, year_month, or year_month_day.
 It inserts the post's publish date (naive UTC) as leading path segments
 between the blog prefix and the slug. Covers the pure URL helpers, the
-forward+reverse delivery round-trip per style, the accepted 404 fallout
-for old flat URLs, and the admin persistence + kind-gating of the setting.
+forward+reverse delivery round-trip per style, the redirect
+from old flat URLs, and the admin persistence + kind-gating of the setting.
 """
 
 from __future__ import annotations
@@ -201,14 +201,14 @@ def test_dated_style_resolves_and_is_canonical(
     assert f"https://blog.example.com{path}" in body
 
 
-def test_flat_url_404s_under_dated_style(
+def test_flat_url_redirects_under_dated_style(
     delivery_app: Flask, db_session_factory: sessionmaker[Session]
 ) -> None:
-    """The accepted fallout: after switching to a dated style the old
-    flat URL no longer resolves."""
+    """After switching to a dated style the old flat URL leads to the new one."""
     _set_style(db_session_factory, "year")
     client = delivery_app.test_client()
-    assert client.get("/posts/hello/", headers=HOST).status_code == 404
+    resp = client.get("/posts/hello/", headers=HOST)
+    assert (resp.status_code, resp.location) == (301, "/posts/2026/hello/")
     # And the correct dated URL works.
     assert client.get("/posts/2026/hello/", headers=HOST).status_code == 200
 
@@ -240,12 +240,11 @@ def test_dateless_published_post_resolves_flat_under_dated_style(
 ) -> None:
     """A published post with no publish date has no dated URL, so its
     advertised flat URL must still resolve under a dated style (whereas a
-    dated post's flat URL 404s)."""
+    dated post's flat URL redirects)."""
     _set_style(db_session_factory, "year")
     client = delivery_app.test_client()
     assert client.get("/posts/undated/", headers=HOST).status_code == 200
-    # The dated post's flat URL is still the accepted fallout.
-    assert client.get("/posts/hello/", headers=HOST).status_code == 404
+    assert client.get("/posts/hello/", headers=HOST).status_code == 301
 
 
 def test_archive_still_wins_under_year_style(
