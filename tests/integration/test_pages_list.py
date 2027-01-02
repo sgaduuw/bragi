@@ -504,6 +504,11 @@ def test_the_editor_accepts_the_saved_slug(
 def test_a_new_item_accepts_the_address_from_the_404_list(client: FlaskClient, kind: str) -> None:
     html = client.get(f"/admin/sites/blog/{kind}/new?slug=Old%20Name").text
     assert _accepted(html, "Old Name", "new-slug", "New Slug") == [True, True, False]
+    form = BeautifulSoup(html, "html.parser").select_one("form.editor")
+    assert form is not None
+    data = {"slug": "Old Name", "_csrf_token": csrf_token(client)}
+    html = client.post(str(form["action"]), data=data).text  # no title
+    assert _accepted(html, "Old Name", "new-slug", "New Slug") == [True, True, False]
     html = client.get(f"/admin/sites/blog/{kind}/new").text
     assert _accepted(html, "new-slug", "New Slug") == [True, False]
 

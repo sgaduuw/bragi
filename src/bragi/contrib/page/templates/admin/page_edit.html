@@ -28,7 +28,7 @@
       data-recovery-entity="page:{{ live_id or 'new' }}"
       data-recovery-context="{{ 'working-copy' if is_wc else 'live' }}"
       data-recovery-conflict="{{ 'true' if g.editor_conflict else 'false' }}"
-      action="{% if is_wc %}{{ url_for('page_admin.save_page_working_copy', page_id=live_id) }}{% elif is_edit %}{{ urls.live }}{% else %}{{ url_for('page_admin.new_page') }}{% endif %}">
+      action="{% if is_wc %}{{ url_for('page_admin.save_page_working_copy', page_id=live_id) }}{% elif is_edit %}{{ urls.live }}{% else %}{{ url_for('page_admin.new_page', slug=request.args.get('slug')) }}{% endif %}">
   <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="_edit_token" value="{{ edit_token }}">
   {% if swap_pending %}<input type="hidden" name="acknowledge_swap" value="1">{% endif %}
